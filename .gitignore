@@ -37,3 +37,4 @@ supabase/.temp/
 
 # throwaway QA scaffolding (CDP probes + screenshots)
 scripts/
+.gstack/
