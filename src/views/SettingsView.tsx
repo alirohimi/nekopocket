@@ -405,9 +405,6 @@ export function SettingsView() {
                       : ''}{' '}
                     account ({auth.user.email}). Only ciphertext is stored.
                   </p>
-                  <button className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => void auth.signOut()}>
-                    Sign out
-                  </button>
                 </>
               ) : (
                 <p className="muted small" style={{ margin: 0 }}>
