@@ -21,8 +21,10 @@ picks which submenu shows under Portfolio, instead of a wall of content.
   Overview (nothing extra) · Capital Rebalancer · Portfolio Breakdown ·
   Accounts & Holdings · Add Account/Holding · Reserve, Goals & Auto-Invest ·
   FIRE & Projection.
-- The allocation dashboard (donut/pie + inspector + target strategy) stays
-  visible below the selected section in every case.
+- The allocation dashboard (Asset Allocation donut/pie + Combined Portfolio
+  inspector + Target Strategy) shows only under Overview; picking any other
+  section hides it, so the page holds just the picker + that section (the
+  4 KPI cards stay visible).
 - Existing jump flows keep working: header "+ Add Account / Holding",
   "+ New Account", and the per-row "Add holding to this account" action all
   select Add and smooth-scroll to the section bar.

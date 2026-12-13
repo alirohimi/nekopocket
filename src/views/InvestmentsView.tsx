@@ -2475,6 +2475,7 @@ export function InvestmentsView() {
       </div>
 
       {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
+      {section === 'overview' && (
       <div className="grid-12">
         <section className="card">
           <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
@@ -2721,6 +2722,7 @@ export function InvestmentsView() {
           </section>
         </div>
       </div>
+      )}
 
       {/* ==================== MODALS ==================== */}
       {editHolding && (

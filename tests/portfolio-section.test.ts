@@ -27,12 +27,17 @@ describe('Portfolio section dropdown', () => {
     }
   });
 
-  it('gates every Manage tab on section and never gates the dashboard', () => {
+  it('gates every Manage tab and the allocation dashboard on section', () => {
     expect(invSrc).toContain("{section === 'accounts' && (");
     expect(invSrc).toContain("{section === 'add' && (");
     expect(invSrc).toContain("{section === 'tools' && (");
     expect(invSrc).toContain("{section === 'fire' && (");
-    expect(invSrc).not.toContain("{section === 'overview'");
+    // The allocation dashboard (Asset Allocation + inspector + Target Strategy)
+    // is Overview-only; picking any other section hides it.
+    expect(invSrc).toContain("{section === 'overview' && (");
+    const gate = invSrc.indexOf("{section === 'overview' && (");
+    expect(invSrc.indexOf('MAIN 2-COL GRID')).toBeLessThan(gate);
+    expect(invSrc.indexOf('<div className="grid-12">')).toBeGreaterThan(gate);
   });
 
   it('routes every jump-to-Add flow through setSection', () => {
