@@ -52,7 +52,7 @@ const TESTING_PHASE_FALLBACK: LLMConfig | null = {
 const FREEllmapi_FALLBACK: LLMConfig | null = {
   provider: 'freellmapi',
   apiKey: '',
-  model: 'Mistral-Small-3.2-24B-Instruct-2506',
+  model: 'auto',
 };
 
 /**

@@ -375,7 +375,7 @@ export async function callLLM(
     // it so both "http://host/v1" and bare "http://host" forms work.
     // Fall back to the desktop default base URL if not configured.
     const DEFAULT_BASE = 'http://127.0.0.1:31415/v1';
-    const model = cfg.model?.trim() || 'Mistral-Small-3.2-24B-Instruct-2506';
+    const model = cfg.model?.trim() || 'auto';
     const rawBase = (cfg.baseUrl ?? DEFAULT_BASE).trim() || DEFAULT_BASE;
     const clean = rawBase.replace(/\/+$/, '');
     const url = /\/v\d+(?:beta)?$/.test(clean)

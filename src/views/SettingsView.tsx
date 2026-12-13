@@ -556,7 +556,7 @@ export function SettingsView() {
                     else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
                     else if (next === 'openai-compat') setTestResult(null);
                     else if (next === 'freellmapi') {
-                      if (!defModel.trim()) setDefModel('Mistral-Small-3.2-24B-Instruct-2506');
+                      if (!defModel.trim()) setDefModel('auto');
                       if (!defBaseUrl.trim()) setDefBaseUrl('http://127.0.0.1:31415/v1');
                     }
                   }}
@@ -699,9 +699,8 @@ export function SettingsView() {
                         { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
                       ],
                       freellmapi: [
-                        { id: 'Mistral-Small-3.2-24B-Instruct-2506', label: 'Mistral Small 3.2 24B' },
-                        { id: 'Meta-Llama-3_3-70B-Instruct', label: 'Llama 3.3 70B' },
-                        { id: 'gpt-4o-mini', label: 'GPT-4o-mini' },
+                        { id: 'auto', label: 'Auto (gateway default routing)' },
+                        { id: 'gpt-oss-20b', label: 'GPT-OSS 20B' },
                       ],
                     };
                     const list = presets[defProvider] ?? [];
