@@ -1,9 +1,13 @@
+# connect-src allows loopback HTTP for the FreeLLMAPI provider: that gateway is
+# a desktop app on http://127.0.0.1:31415, and without these sources the browser
+# refuses the request before it leaves the page (Safari surfaces it as an opaque
+# "Load failed"). Only loopback is added — never arbitrary http:// origins.
 /*
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https: wss: data: blob:; manifest-src 'self'; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https: wss: data: blob: http://127.0.0.1:* http://localhost:* http://[::1]:*; manifest-src 'self'; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'
 
 # Hashed build assets are content-addressed → cache forever.
 /assets/*

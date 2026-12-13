@@ -111,6 +111,32 @@ On a fresh local stack:
 Migration 0005 bootstraps `ichsanalir@gmail.com` as the default owner —
 edit it and `npm run db:reset` if your local owner email differs.
 
+## FreeLLMAPI provider (local desktop app)
+
+The **FreeLLMAPI** provider talks to a locally installed FreeLLMAPI desktop
+app over loopback: Base URL `http://127.0.0.1:31415/v1`, unified key
+(`freellmapi-…`), and a model the gateway actually serves (its `/v1/models`
+lists them). The gateway is OpenAI-compatible, so the standard
+`/v1/chat/completions` path is used.
+
+Two things must hold for requests from the **deployed** site to succeed:
+
+1. **CSP** — `public/_headers` allows loopback HTTP in `connect-src`
+   (`http://127.0.0.1:* http://localhost:* http://[::1]:*`). Without it the
+   browser refuses the fetch before it leaves the page and the UI shows an
+   opaque "Load failed".
+2. **CORS allowlist** — the desktop app only sends `Access-Control-Allow-Origin`
+   for allowed origins (defaults: `http://localhost:5173`, `http://127.0.0.1:5173`).
+   Launch it with the site origin allowed:
+   `DASHBOARD_ORIGINS=https://omniflow-6ih.pages.dev` (or any list, comma
+   separated). This must survive relaunches; the repo provides a
+   `launchctl` agent recipe (`~/Library/LaunchAgents/com.freellmapi.dashboard-origins.plist`
+   or run `launchctl setenv DASHBOARD_ORIGINS …` manually).
+
+The model presets in Settings → FreeLLMAPI list models verified against a
+local gateway; any other model ID is accepted as free text (pick from
+`http://127.0.0.1:31415/v1/models` or the gateway UI).
+
 ## Tests
 
 `npm test`. Note: the suite's 21 failing tests are **pre-existing at HEAD**

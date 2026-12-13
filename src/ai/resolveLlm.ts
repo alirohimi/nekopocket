@@ -34,12 +34,11 @@ export interface ResolveArgs {
 }
 
 // ---------------------------------------------------------------------------
-// FreeLLMAPI — OpenAI-compatible gateway at https://api.freellmapi.com/v1.
-// Uses the standard /v1/chat/completions endpoint. Models:
-//   claude-sonnet-4-5, gpt-4o, gpt-4o-mini
-// The relay (Supabase Edge Function) forwards server-side and stores nothing;
-// the key transits per-request and is the shared adaCode relay key. When the
-// real admin-set platform default row exists, it takes priority over this.
+// FreeLLMAPI — a locally-hosted OpenAI-compatible gateway (desktop app on
+// http://127.0.0.1:31415/v1) using the unified `freellmapi-…` key. Requests go
+// straight from the browser to loopback, so the page origin must be in the
+// app's CORS allowlist (DASHBOARD_ORIGINS at launch). When the real admin-set
+// platform default row exists, it takes priority over this.
 // ---------------------------------------------------------------------------
 const TESTING_PHASE_FALLBACK: LLMConfig | null = {
   provider: 'adacode',
@@ -53,7 +52,7 @@ const TESTING_PHASE_FALLBACK: LLMConfig | null = {
 const FREEllmapi_FALLBACK: LLMConfig | null = {
   provider: 'freellmapi',
   apiKey: '',
-  model: 'claude-sonnet-4-5',
+  model: 'Mistral-Small-3.2-24B-Instruct-2506',
 };
 
 /**

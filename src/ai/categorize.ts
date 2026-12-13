@@ -366,14 +366,17 @@ export async function callLLM(
   }
 
   if (cfg.provider === 'freellmapi') {
-    // FreeLLMAPI — OpenAI-compatible gateway at https://api.freellmapi.com/v1.
-    // Uses the standard /v1/chat/completions endpoint. Models:
-    //   claude-sonnet-4-5, gpt-4o, gpt-4o-mini
+    // FreeLLMAPI — a locally-hosted OpenAI-compatible gateway (the desktop app
+    // listens on http://127.0.0.1:31415, default base http://127.0.0.1:31415/v1).
+    // Uses the standard /v1/chat/completions endpoint with the unified
+    // `freellmapi-…` key; the model must be one the gateway actually serves
+    // (see its /v1/models, or the Settings presets).
     // The base URL comes from the platform-default row (base_url); normalize
-    // it so both "https://host/v1" and bare "https://host" forms work.
-    // Fall back to the default base URL if not configured.
-    const model = cfg.model?.trim() || 'claude-sonnet-4-5';
-    const rawBase = (cfg.baseUrl ?? 'https://api.freellmapi.com/v1').trim() || 'https://api.freellmapi.com/v1';
+    // it so both "http://host/v1" and bare "http://host" forms work.
+    // Fall back to the desktop default base URL if not configured.
+    const DEFAULT_BASE = 'http://127.0.0.1:31415/v1';
+    const model = cfg.model?.trim() || 'Mistral-Small-3.2-24B-Instruct-2506';
+    const rawBase = (cfg.baseUrl ?? DEFAULT_BASE).trim() || DEFAULT_BASE;
     const clean = rawBase.replace(/\/+$/, '');
     const url = /\/v\d+(?:beta)?$/.test(clean)
       ? `${clean}/chat/completions`
@@ -384,24 +387,42 @@ export async function callLLM(
           { type: 'text', text: user },
           ...imgs.map((d) => ({ type: 'image_url', image_url: { url: d } })),
         ];
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        max_tokens: maxTokens,
-        ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
-        ...openaiReasoningEffort(model, cfg.thinking),
-        messages: [
-          { role: 'system', content: sys },
-          { role: 'user', content },
-        ],
-      }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          max_tokens: maxTokens,
+          ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          ...openaiReasoningEffort(model, cfg.thinking),
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content },
+          ],
+        }),
+      });
+    } catch (e) {
+      // A rejected fetch here is a transport failure, not a provider error:
+      // FreeLLMAPI is a local desktop server, so the usual causes are (a) the
+      // app is not running on this machine, or (b) the page's origin is not in
+      // FreeLLMAPI's CORS allowlist — browsers report that as an opaque
+      // "Load failed"/"Failed to fetch" with no status code. Name both causes
+      // instead of surfacing the bare DOMException.
+      const raw = e instanceof Error ? e.message : String(e);
+      throw new Error(
+        `freellmapi: cannot reach ${url} ("${raw}"). The desktop app must be ` +
+          `running on this machine, and this site's origin must be allowed by ` +
+          `its CORS allowlist — launch it with ` +
+          `DASHBOARD_ORIGINS=${typeof location !== 'undefined' ? location.origin : '<origin>'} ` +
+          `(or point the Base URL at a CORS-open local proxy).`,
+      );
+    }
     if (!res.ok) throw new Error(`freellmapi ${res.status}: ${await apiErrorBody(res)}`);
     const j = await res.json();
     return j?.choices?.[0]?.message?.content ?? '';

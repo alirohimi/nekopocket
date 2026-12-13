@@ -555,7 +555,10 @@ export function SettingsView() {
                     else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
                     else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
                     else if (next === 'openai-compat') setTestResult(null);
-                    else if (next === 'freellmapi' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-5');
+                    else if (next === 'freellmapi') {
+                      if (!defModel.trim()) setDefModel('Mistral-Small-3.2-24B-Instruct-2506');
+                      if (!defBaseUrl.trim()) setDefBaseUrl('http://127.0.0.1:31415/v1');
+                    }
                   }}
                   options={[
                     { value: 'none', label: 'None (on-device rules)' },
@@ -594,13 +597,18 @@ export function SettingsView() {
                       <input
                         value={defBaseUrl}
                         onChange={(e) => setDefBaseUrl(e.target.value)}
-                        placeholder="https://api.freellmapi.com/v1"
+                        placeholder="http://127.0.0.1:31415/v1"
                         autoComplete="off"
                       />
                       <span className="muted small" style={{ marginTop: 4 }}>
-                        FreeLLMAPI OpenAI-compatible gateway. Uses the standard
-                        <code>/v1/chat/completions</code> endpoint. A bare host gets
-                        <code> /v1/chat/completions</code> appended automatically.
+                        FreeLLMAPI runs as a local desktop app, so this is a loopback
+                        address — <code>http://127.0.0.1:31415/v1</code> by default. Uses the
+                        standard <code>/v1/chat/completions</code> endpoint with the unified
+                        <code> freellmapi-…</code> key. A bare host gets
+                        <code> /v1</code> appended automatically. The site's origin must be in
+                        FreeLLMAPI's CORS allowlist (launch it with
+                        <code> DASHBOARD_ORIGINS</code>), otherwise requests fail before they
+                        reach the app.
                       </span>
                     </label>
                   )}
@@ -691,8 +699,8 @@ export function SettingsView() {
                         { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
                       ],
                       freellmapi: [
-                        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4 (5)' },
-                        { id: 'gpt-4o', label: 'GPT-4o' },
+                        { id: 'Mistral-Small-3.2-24B-Instruct-2506', label: 'Mistral Small 3.2 24B' },
+                        { id: 'Meta-Llama-3_3-70B-Instruct', label: 'Llama 3.3 70B' },
                         { id: 'gpt-4o-mini', label: 'GPT-4o-mini' },
                       ],
                     };
