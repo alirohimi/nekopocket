@@ -14,10 +14,15 @@ picks which submenu shows under Portfolio, instead of a wall of content.
 
 - **Landing view = dashboard only**: header, FX bar, override banner (when
   relevant), 4 KPI cards, allocation donut/pie + inspector.
-- **One dropdown below the dashboard** selects exactly one extra section:
+- **Section picker directly under the KPI cards** — above the tall allocation
+  dashboard so it is visible without scrolling (amended after the first live
+  pass: below the dashboard it landed off-screen on real data). It selects
+  exactly one extra section, rendered directly below the picker:
   Overview (nothing extra) · Capital Rebalancer · Portfolio Breakdown ·
   Accounts & Holdings · Add Account/Holding · Reserve, Goals & Auto-Invest ·
   FIRE & Projection.
+- The allocation dashboard (donut/pie + inspector + target strategy) stays
+  visible below the selected section in every case.
 - Existing jump flows keep working: header "+ Add Account / Holding",
   "+ New Account", and the per-row "Add holding to this account" action all
   select Add and smooth-scroll to the section bar.

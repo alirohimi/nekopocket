@@ -40,9 +40,13 @@ describe('Portfolio section dropdown', () => {
     expect(invSrc).not.toContain('setManageTab');
   });
 
-  it('renders the gated sections below the dropdown and the dashboard above it', () => {
+  it('puts the dropdown right after the KPI cards and the dashboard below it', () => {
     const dropdown = invSrc.indexOf('aria-label="Portfolio section"');
-    expect(dropdown).toBeGreaterThan(invSrc.indexOf('MAIN 2-COL GRID'));
+    const kpis = invSrc.indexOf('kpi-grid-4');
+    const grid = invSrc.indexOf('MAIN 2-COL GRID');
+    expect(kpis).toBeGreaterThan(-1);
+    expect(dropdown).toBeGreaterThan(kpis); // picker sits after the KPI cards...
+    expect(dropdown).toBeLessThan(grid); // ...and above the allocation dashboard (visible without scrolling)
     expect(invSrc.indexOf("{section === 'rebalancer' &&")).toBeGreaterThan(dropdown);
     expect(invSrc.indexOf("{section === 'breakdown' &&")).toBeGreaterThan(dropdown);
   });

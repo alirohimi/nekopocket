@@ -1574,254 +1574,6 @@ export function InvestmentsView() {
         </div>
       </section>
 
-      {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
-      <div className="grid-12">
-        <section className="card">
-          <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <h2 style={{ margin: 0 }}>Asset Allocation</h2>
-              <div className="small muted">
-                {activePie === 'account' ? 'By Account Bucket' : activePie === 'class' ? 'By Asset Class' : 'By Individual Holding'}
-                {excludeReserve ? ' · Portfolio Only (No Reserve)' : ' · Incl. Reserve'}
-              </div>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <div className="seg" role="tablist" aria-label="Allocation view">
-                <button type="button" aria-pressed={activePie === 'account'} onClick={() => { setActivePie('account'); setSelectedSlice(null); }}>By Account</button>
-                <button type="button" aria-pressed={activePie === 'class'} onClick={() => { setActivePie('class'); setSelectedSlice(null); }}>By Class</button>
-                <button type="button" aria-pressed={activePie === 'holding'} onClick={() => { setActivePie('holding'); setSelectedSlice(null); }}>By Holding</button>
-              </div>
-              <button
-                type="button"
-                className={`chip sm${excludeReserve ? ' on' : ''}`}
-                aria-pressed={excludeReserve}
-                onClick={() => { setExcludeReserve((v) => !v); setSelectedSlice(null); }}
-                title="Hide emergency reserve & cash accounts to view investment portfolio allocation only"
-                style={{ cursor: 'pointer', minHeight: 34 }}
-              >
-                {excludeReserve ? '✓ Portfolio Only' : 'Exclude Reserve'}
-              </button>
-            </div>
-          </div>
-
-          <AllocationPie
-            slices={pieSlices}
-            total={totalPieValue}
-            base={base}
-            mode={chartMode}
-            selectedKey={selectedSlice}
-            onSelect={setSelectedSlice}
-            formatValue={fmtDisplay}
-            title={activePie === 'account' ? 'buckets' : activePie === 'class' ? 'classes' : 'holdings'}
-          />
-        </section>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Selected Asset / Overall Detail Inspector */}
-          <section className="card">
-            <div className="row" style={{ alignItems: 'flex-start', marginBottom: 14 }}>
-              <div>
-                <span className="kpi-tag">{inspector.tag}</span>
-                <h2 style={{ margin: '8px 0 2px', fontSize: 20, fontWeight: 800 }}>{inspector.title}</h2>
-                <div className="small muted">{inspector.subtitle}</div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div className="small muted">Value Share</div>
-                <div className="font-display" style={{ fontSize: 24, fontWeight: 800 }}>
-                  {inspector.sharePct.toFixed(2)}%
-                </div>
-              </div>
-            </div>
-
-            <dl className="detail-dl">
-              <div className="detail-dl-row">
-                <dt>Current Value</dt>
-                <dd>{fmtDisplay(inspector.valueBase)}</dd>
-              </div>
-              <div className="detail-dl-row">
-                <dt>Net Deposits (Cost Basis)</dt>
-                <dd>{inspector.depositBase > 0 ? fmtDisplay(inspector.depositBase) : '—'}</dd>
-              </div>
-              <div className="detail-dl-row">
-                <dt>Net Profit / Loss</dt>
-                <dd style={{ color: inspector.pnlBase == null ? 'var(--muted)' : inspector.pnlBase >= 0 ? 'var(--good)' : 'var(--bad)' }}>
-                  {inspector.pnlBase != null
-                    ? `${inspector.pnlBase >= 0 ? '+' : '−'}${fmtDisplay(Math.abs(inspector.pnlBase))}${inspector.retPct != null ? ` (${inspector.retPct >= 0 ? '+' : '−'}${Math.abs(inspector.retPct).toFixed(2)}%)` : ''}`
-                    : '—'}
-                </dd>
-              </div>
-              <div className="detail-dl-row" style={{ paddingTop: 10, borderTop: '1px solid var(--line)', fontSize: 12 }}>
-                <dt>Other Currencies</dt>
-                <dd style={{ fontWeight: 600, color: 'var(--text-2)' }}>{otherCurrenciesLine(inspector.valueBase)}</dd>
-              </div>
-            </dl>
-          </section>
-
-          {/* Best-practice Target Strategy Card: visual mix bar, Actual vs Target drift, & validated custom editor */}
-          <section className="card">
-            <div className="row" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Target Strategy</h2>
-                <div className="small muted">Benchmark for portfolio &amp; AI Coach</div>
-              </div>
-              <div style={{ minWidth: 190 }}>
-                <ThemedSelect
-                  value={vault.prefs.coachStrategy ?? '60-40'}
-                  onChange={(v: string) => store.setPrefs({ coachStrategy: v })}
-                  options={Object.values(FAMED_STRATEGIES).map((s) => ({ value: s.key, label: s.name }))}
-                  aria-label="Portfolio strategy"
-                />
-              </div>
-            </div>
-            {(() => {
-              const key = vault.prefs.coachStrategy ?? '60-40';
-              const strat = FAMED_STRATEGIES[key as keyof typeof FAMED_STRATEGIES];
-              if (!strat) return null;
-              const custom = vault.prefs.targetAllocation ?? {};
-              const rawEntries = key === 'custom'
-                ? ASSET_CLASSES.map((cls) => [cls, (custom[cls] ?? 0) as number] as const).filter(([, w]) => w > 0)
-                : Object.entries(strat.allocation);
-              const weightSum = rawEntries.reduce((s, [, w]) => s + w, 0);
-              const totalPct = Math.round(weightSum * 100);
-              const PAL = ['#4f46e5', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b'];
-
-              return (
-                <>
-                  <p className="small muted" style={{ margin: '0 0 12px' }}>{strat.blurb}</p>
-
-                  {/* Visual stacked target allocation bar */}
-                  {rawEntries.length > 0 && weightSum > 0 && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        height: 8,
-                        borderRadius: 999,
-                        overflow: 'hidden',
-                        gap: 2,
-                        marginBottom: 14,
-                        background: 'var(--bg-2)',
-                      }}
-                      aria-label="Target allocation bar"
-                    >
-                      {rawEntries.map(([cls, w], i) => (
-                        <div
-                          key={cls}
-                          title={`${CLASS_LABEL[cls] ?? cls}: ${Math.round((w / weightSum) * 100)}%`}
-                          style={{
-                            width: `${(w / weightSum) * 100}%`,
-                            background: PAL[i % PAL.length],
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Actual vs Target drift breakdown (investments excluding reserve) */}
-                  {rawEntries.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      {rawEntries.map(([cls, w], i) => {
-                        const targetPct = weightSum > 0 ? (w / weightSum) * 100 : 0;
-                        const actualPct = actualClassMix.total > 0 ? actualClassMix.pct(cls) : null;
-                        const drift = actualPct != null ? actualPct - targetPct : null;
-                        return (
-                          <div key={cls} className="subpanel" style={{ padding: '10px 12px' }}>
-                            <div className="row" style={{ marginBottom: 4 }}>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 650 }}>
-                                <span className="legend-dot" style={{ background: PAL[i % PAL.length] }} />
-                                {CLASS_LABEL[cls] ?? cls}
-                              </span>
-                              <span className="small" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                                {actualPct != null ? (
-                                  <>
-                                    <strong>{actualPct.toFixed(1)}%</strong>
-                                    <span className="muted"> / {targetPct.toFixed(0)}%</span>
-                                    {drift != null && Math.abs(drift) >= 0.5 && (
-                                      <span style={{ marginLeft: 6, color: Math.abs(drift) > 10 ? 'var(--warn)' : 'var(--muted)', fontWeight: 600 }}>
-                                        ({drift > 0 ? '+' : ''}{drift.toFixed(1)}%)
-                                      </span>
-                                    )}
-                                  </>
-                                ) : (
-                                  <strong>{targetPct.toFixed(0)}%</strong>
-                                )}
-                              </span>
-                            </div>
-                            <div className="bar" style={{ height: 5 }}>
-                              <i
-                                style={{
-                                  width: `${Math.min(100, actualPct ?? targetPct)}%`,
-                                  background: PAL[i % PAL.length],
-                                }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Custom Target Editor */}
-                  {key === 'custom' && (
-                    <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
-                      <div className="row" style={{ marginBottom: 10 }}>
-                        <span className="small muted" style={{ fontWeight: 700 }}>CUSTOM WEIGHTS</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span className={`chip sm${totalPct === 100 ? ' ok' : ''}`}>
-                            Total: {totalPct}%{totalPct === 100 ? ' ✓' : ''}
-                          </span>
-                          {totalPct > 0 && totalPct !== 100 && (
-                            <button
-                              type="button"
-                              className="btn ghost sm"
-                              style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
-                              onClick={() => {
-                                const norm: Record<string, number> = {};
-                                for (const cls of ASSET_CLASSES) {
-                                  const w = (custom[cls] ?? 0) as number;
-                                  if (w > 0) norm[cls] = Math.round((w / weightSum) * 100) / 100;
-                                }
-                                store.setPrefs({ targetAllocation: norm });
-                              }}
-                            >
-                              Normalize 100%
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <div className="grid-2" style={{ gap: 10 }}>
-                        {ASSET_CLASSES.map((cls) => {
-                          const cur = Math.round(((custom[cls] ?? 0) as number) * 100);
-                          return (
-                            <label key={cls} className="field" style={{ margin: 0 }}>
-                              <span>{CLASS_LABEL[cls] ?? cls} (%)</span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={100}
-                                value={cur === 0 ? '' : cur}
-                                placeholder="0"
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  const v = raw === '' ? undefined : Number(raw) / 100;
-                                  const next = { ...custom };
-                                  if (v === undefined || Number.isNaN(v)) delete next[cls];
-                                  else next[cls] = Math.max(0, Math.min(1, v));
-                                  store.setPrefs({ targetAllocation: next });
-                                }}
-                              />
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </section>
-        </div>
-      </div>
-
       {/* ==================== SECTION PICKER + SELECTED SECTION ==================== */}
       <div ref={manageRef}>
         <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap', gap: 10 }}>
@@ -2720,6 +2472,254 @@ export function InvestmentsView() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
+      <div className="grid-12">
+        <section className="card">
+          <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Asset Allocation</h2>
+              <div className="small muted">
+                {activePie === 'account' ? 'By Account Bucket' : activePie === 'class' ? 'By Asset Class' : 'By Individual Holding'}
+                {excludeReserve ? ' · Portfolio Only (No Reserve)' : ' · Incl. Reserve'}
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <div className="seg" role="tablist" aria-label="Allocation view">
+                <button type="button" aria-pressed={activePie === 'account'} onClick={() => { setActivePie('account'); setSelectedSlice(null); }}>By Account</button>
+                <button type="button" aria-pressed={activePie === 'class'} onClick={() => { setActivePie('class'); setSelectedSlice(null); }}>By Class</button>
+                <button type="button" aria-pressed={activePie === 'holding'} onClick={() => { setActivePie('holding'); setSelectedSlice(null); }}>By Holding</button>
+              </div>
+              <button
+                type="button"
+                className={`chip sm${excludeReserve ? ' on' : ''}`}
+                aria-pressed={excludeReserve}
+                onClick={() => { setExcludeReserve((v) => !v); setSelectedSlice(null); }}
+                title="Hide emergency reserve & cash accounts to view investment portfolio allocation only"
+                style={{ cursor: 'pointer', minHeight: 34 }}
+              >
+                {excludeReserve ? '✓ Portfolio Only' : 'Exclude Reserve'}
+              </button>
+            </div>
+          </div>
+
+          <AllocationPie
+            slices={pieSlices}
+            total={totalPieValue}
+            base={base}
+            mode={chartMode}
+            selectedKey={selectedSlice}
+            onSelect={setSelectedSlice}
+            formatValue={fmtDisplay}
+            title={activePie === 'account' ? 'buckets' : activePie === 'class' ? 'classes' : 'holdings'}
+          />
+        </section>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Selected Asset / Overall Detail Inspector */}
+          <section className="card">
+            <div className="row" style={{ alignItems: 'flex-start', marginBottom: 14 }}>
+              <div>
+                <span className="kpi-tag">{inspector.tag}</span>
+                <h2 style={{ margin: '8px 0 2px', fontSize: 20, fontWeight: 800 }}>{inspector.title}</h2>
+                <div className="small muted">{inspector.subtitle}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div className="small muted">Value Share</div>
+                <div className="font-display" style={{ fontSize: 24, fontWeight: 800 }}>
+                  {inspector.sharePct.toFixed(2)}%
+                </div>
+              </div>
+            </div>
+
+            <dl className="detail-dl">
+              <div className="detail-dl-row">
+                <dt>Current Value</dt>
+                <dd>{fmtDisplay(inspector.valueBase)}</dd>
+              </div>
+              <div className="detail-dl-row">
+                <dt>Net Deposits (Cost Basis)</dt>
+                <dd>{inspector.depositBase > 0 ? fmtDisplay(inspector.depositBase) : '—'}</dd>
+              </div>
+              <div className="detail-dl-row">
+                <dt>Net Profit / Loss</dt>
+                <dd style={{ color: inspector.pnlBase == null ? 'var(--muted)' : inspector.pnlBase >= 0 ? 'var(--good)' : 'var(--bad)' }}>
+                  {inspector.pnlBase != null
+                    ? `${inspector.pnlBase >= 0 ? '+' : '−'}${fmtDisplay(Math.abs(inspector.pnlBase))}${inspector.retPct != null ? ` (${inspector.retPct >= 0 ? '+' : '−'}${Math.abs(inspector.retPct).toFixed(2)}%)` : ''}`
+                    : '—'}
+                </dd>
+              </div>
+              <div className="detail-dl-row" style={{ paddingTop: 10, borderTop: '1px solid var(--line)', fontSize: 12 }}>
+                <dt>Other Currencies</dt>
+                <dd style={{ fontWeight: 600, color: 'var(--text-2)' }}>{otherCurrenciesLine(inspector.valueBase)}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {/* Best-practice Target Strategy Card: visual mix bar, Actual vs Target drift, & validated custom editor */}
+          <section className="card">
+            <div className="row" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <h2 style={{ margin: 0 }}>Target Strategy</h2>
+                <div className="small muted">Benchmark for portfolio &amp; AI Coach</div>
+              </div>
+              <div style={{ minWidth: 190 }}>
+                <ThemedSelect
+                  value={vault.prefs.coachStrategy ?? '60-40'}
+                  onChange={(v: string) => store.setPrefs({ coachStrategy: v })}
+                  options={Object.values(FAMED_STRATEGIES).map((s) => ({ value: s.key, label: s.name }))}
+                  aria-label="Portfolio strategy"
+                />
+              </div>
+            </div>
+            {(() => {
+              const key = vault.prefs.coachStrategy ?? '60-40';
+              const strat = FAMED_STRATEGIES[key as keyof typeof FAMED_STRATEGIES];
+              if (!strat) return null;
+              const custom = vault.prefs.targetAllocation ?? {};
+              const rawEntries = key === 'custom'
+                ? ASSET_CLASSES.map((cls) => [cls, (custom[cls] ?? 0) as number] as const).filter(([, w]) => w > 0)
+                : Object.entries(strat.allocation);
+              const weightSum = rawEntries.reduce((s, [, w]) => s + w, 0);
+              const totalPct = Math.round(weightSum * 100);
+              const PAL = ['#4f46e5', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b'];
+
+              return (
+                <>
+                  <p className="small muted" style={{ margin: '0 0 12px' }}>{strat.blurb}</p>
+
+                  {/* Visual stacked target allocation bar */}
+                  {rawEntries.length > 0 && weightSum > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        height: 8,
+                        borderRadius: 999,
+                        overflow: 'hidden',
+                        gap: 2,
+                        marginBottom: 14,
+                        background: 'var(--bg-2)',
+                      }}
+                      aria-label="Target allocation bar"
+                    >
+                      {rawEntries.map(([cls, w], i) => (
+                        <div
+                          key={cls}
+                          title={`${CLASS_LABEL[cls] ?? cls}: ${Math.round((w / weightSum) * 100)}%`}
+                          style={{
+                            width: `${(w / weightSum) * 100}%`,
+                            background: PAL[i % PAL.length],
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Actual vs Target drift breakdown (investments excluding reserve) */}
+                  {rawEntries.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {rawEntries.map(([cls, w], i) => {
+                        const targetPct = weightSum > 0 ? (w / weightSum) * 100 : 0;
+                        const actualPct = actualClassMix.total > 0 ? actualClassMix.pct(cls) : null;
+                        const drift = actualPct != null ? actualPct - targetPct : null;
+                        return (
+                          <div key={cls} className="subpanel" style={{ padding: '10px 12px' }}>
+                            <div className="row" style={{ marginBottom: 4 }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 650 }}>
+                                <span className="legend-dot" style={{ background: PAL[i % PAL.length] }} />
+                                {CLASS_LABEL[cls] ?? cls}
+                              </span>
+                              <span className="small" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                {actualPct != null ? (
+                                  <>
+                                    <strong>{actualPct.toFixed(1)}%</strong>
+                                    <span className="muted"> / {targetPct.toFixed(0)}%</span>
+                                    {drift != null && Math.abs(drift) >= 0.5 && (
+                                      <span style={{ marginLeft: 6, color: Math.abs(drift) > 10 ? 'var(--warn)' : 'var(--muted)', fontWeight: 600 }}>
+                                        ({drift > 0 ? '+' : ''}{drift.toFixed(1)}%)
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <strong>{targetPct.toFixed(0)}%</strong>
+                                )}
+                              </span>
+                            </div>
+                            <div className="bar" style={{ height: 5 }}>
+                              <i
+                                style={{
+                                  width: `${Math.min(100, actualPct ?? targetPct)}%`,
+                                  background: PAL[i % PAL.length],
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Custom Target Editor */}
+                  {key === 'custom' && (
+                    <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+                      <div className="row" style={{ marginBottom: 10 }}>
+                        <span className="small muted" style={{ fontWeight: 700 }}>CUSTOM WEIGHTS</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span className={`chip sm${totalPct === 100 ? ' ok' : ''}`}>
+                            Total: {totalPct}%{totalPct === 100 ? ' ✓' : ''}
+                          </span>
+                          {totalPct > 0 && totalPct !== 100 && (
+                            <button
+                              type="button"
+                              className="btn ghost sm"
+                              style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
+                              onClick={() => {
+                                const norm: Record<string, number> = {};
+                                for (const cls of ASSET_CLASSES) {
+                                  const w = (custom[cls] ?? 0) as number;
+                                  if (w > 0) norm[cls] = Math.round((w / weightSum) * 100) / 100;
+                                }
+                                store.setPrefs({ targetAllocation: norm });
+                              }}
+                            >
+                              Normalize 100%
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid-2" style={{ gap: 10 }}>
+                        {ASSET_CLASSES.map((cls) => {
+                          const cur = Math.round(((custom[cls] ?? 0) as number) * 100);
+                          return (
+                            <label key={cls} className="field" style={{ margin: 0 }}>
+                              <span>{CLASS_LABEL[cls] ?? cls} (%)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={cur === 0 ? '' : cur}
+                                placeholder="0"
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const v = raw === '' ? undefined : Number(raw) / 100;
+                                  const next = { ...custom };
+                                  if (v === undefined || Number.isNaN(v)) delete next[cls];
+                                  else next[cls] = Math.max(0, Math.min(1, v));
+                                  store.setPrefs({ targetAllocation: next });
+                                }}
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </section>
+        </div>
       </div>
 
       {/* ==================== MODALS ==================== */}
