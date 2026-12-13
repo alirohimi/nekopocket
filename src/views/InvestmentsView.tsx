@@ -105,6 +105,10 @@ const SECTION_META: Record<PortfolioSection, { title: string; subtitle: string }
   more: { title: 'Direct Brokers & Crypto', subtitle: 'Equities, ETFs & digital assets' },
 };
 
+/** Which single section the page shows below the dashboard — one dropdown
+ *  replaces the old always-on stack of sections (design 2026-12-13). */
+type PageSection = 'overview' | 'rebalancer' | 'breakdown' | 'accounts' | 'add' | 'tools' | 'fire';
+
 const BUCKET_PALETTE = ['#4f46e5', '#f59e0b', '#10b981', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b'];
 
 function DailyChangePill({ delta, base }: { delta: number | null; base: string }) {
@@ -157,7 +161,7 @@ export function InvestmentsView() {
   const [activePie, setActivePie] = useState<'account' | 'class' | 'holding'>('account');
   const [excludeReserve, setExcludeReserve] = useState(false);
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
-  const [manageTab, setManageTab] = useState<'accounts' | 'add' | 'tools' | 'fire'>('accounts');
+  const [section, setSection] = useState<PageSection>('overview');
 
   // Rebalancer simulator (aligned with active Target Strategy & assets)
   const [deployEnabled, setDeployEnabled] = useState(false);
@@ -1381,7 +1385,7 @@ export function InvestmentsView() {
 
   const manageRef = useRef<HTMLDivElement>(null);
   const jumpToAdd = () => {
-    setManageTab('add');
+    setSection('add');
     manageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -2156,27 +2160,29 @@ export function InvestmentsView() {
         </section>
       )}
 
-      {/* ==================== MANAGE PORTFOLIO (CLEAN TABBED WORKSPACE) ==================== */}
+      {/* ==================== SECTION PICKER + SELECTED SECTION ==================== */}
       <div ref={manageRef}>
         <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap', gap: 10 }}>
-          <h2 className="section-title" style={{ margin: 0 }}>Manage Portfolio</h2>
-          <div className="subtabs" role="tablist" aria-label="Manage portfolio tabs">
-            <button type="button" className={manageTab === 'accounts' ? 'on' : ''} onClick={() => setManageTab('accounts')}>
-              Accounts &amp; Holdings ({vault.accounts.length})
-            </button>
-            <button type="button" className={manageTab === 'add' ? 'on' : ''} onClick={() => setManageTab('add')}>
-              + Add Account / Holding
-            </button>
-            <button type="button" className={manageTab === 'tools' ? 'on' : ''} onClick={() => setManageTab('tools')}>
-              Reserve, Goals &amp; Auto-Invest
-            </button>
-            <button type="button" className={manageTab === 'fire' ? 'on' : ''} onClick={() => setManageTab('fire')}>
-              FIRE &amp; Projection
-            </button>
-          </div>
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span>Section</span>
+            <ThemedSelect
+              value={section}
+              onChange={(v: string) => setSection(v as PageSection)}
+              options={[
+                { value: 'overview', label: 'Overview (dashboard only)' },
+                { value: 'rebalancer', label: 'Capital Rebalancer' },
+                { value: 'breakdown', label: 'Portfolio Breakdown' },
+                { value: 'accounts', label: `Accounts & Holdings (${vault.accounts.length})` },
+                { value: 'add', label: 'Add Account / Holding' },
+                { value: 'tools', label: 'Reserve, Goals & Auto-Invest' },
+                { value: 'fire', label: 'FIRE & Projection' },
+              ]}
+              aria-label="Portfolio section"
+            />
+          </label>
         </div>
 
-        {manageTab === 'add' && (
+        {section === 'add' && (
           <div className="grid-2">
             <Disclosure id="accounts" title="1. New Account" defaultOpen>
               <div className="card">
@@ -2416,12 +2422,12 @@ export function InvestmentsView() {
           </div>
         )}
 
-        {manageTab === 'accounts' && (
+        {section === 'accounts' && (
           <div className="grid-2">
             <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Your Accounts ({vault.accounts.length})</h2>
-                <button className="btn ghost sm" onClick={() => setManageTab('add')}>+ New Account</button>
+                <button className="btn ghost sm" onClick={() => setSection('add')}>+ New Account</button>
               </div>
               {vault.accounts.length === 0 ? (
                 <div className="empty">No accounts yet — switch to "+ Add Account / Holding" to create one.</div>
@@ -2492,7 +2498,7 @@ export function InvestmentsView() {
                                         toast(nextSub ? `"${a.platformName}" excluded as sleeve.` : `"${a.platformName}" included in totals.`, 'ok');
                                       },
                                     },
-                                    { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); setManageTab('add'); } },
+                                    { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); setSection('add'); } },
                                     { label: 'Edit amount put in', icon: IPlus, onClick: () => openDeposit(a.id) },
                                     {
                                       label: a.accountType === 'robo' ? 'Sync StashAway value & P&L' : 'Use broker value',
@@ -2592,7 +2598,7 @@ export function InvestmentsView() {
             <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Holdings ({vault.holdings.length})</h2>
-                <button className="btn ghost sm" onClick={() => setManageTab('add')}>+ Add Holding</button>
+                <button className="btn ghost sm" onClick={() => setSection('add')}>+ Add Holding</button>
               </div>
               {vault.holdings.length === 0 ? (
                 <div className="empty">No holdings yet — add one under "+ Add Account / Holding".</div>
@@ -2690,11 +2696,11 @@ export function InvestmentsView() {
           </div>
         )}
 
-        {manageTab === 'fire' && (
+        {section === 'fire' && (
           <FirePanel vault={vault} live={live} />
         )}
 
-        {manageTab === 'tools' && (
+        {section === 'tools' && (
           <div className="grid-2">
             <div>
               <h3 className="section-title" style={{ marginTop: 0 }}>Emergency Reserve</h3>
