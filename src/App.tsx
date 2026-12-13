@@ -16,6 +16,7 @@ import { SettingsView } from './views/SettingsView';
 import { CoachView } from './views/CoachView';
 import { currencyInfo } from './domain/enums';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { SignOutButton } from './components/SignOutButton';
 import { IHome, IWallet, ITrend, IGear, ILock, ICoach, ISun, IMoon } from './icons';
 
 type Tab = 'dashboard' | 'expenses' | 'investments' | 'coach' | 'settings';
@@ -156,6 +157,9 @@ function Shell() {
             >
               <ILock size={16} />
             </button>
+            {auth.cloudAvailable && auth.user && (
+              <SignOutButton onSignOut={() => void auth.signOut()} />
+            )}
           </div>
         </div>
       </header>

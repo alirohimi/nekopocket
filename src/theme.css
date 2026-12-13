@@ -254,6 +254,20 @@ h1, h2, h3, .font-display { font-family: var(--font-display); }
   transition: color .15s, border-color .15s, background .15s;
 }
 .lockbtn:hover { color: var(--text); border-color: var(--line-2); background: var(--bg-3); }
+.signoutbtn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; padding: 0 10px;
+  background: var(--card); border: 1px solid var(--line);
+  color: var(--muted); cursor: pointer; border-radius: 10px;
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.signoutbtn:hover { color: var(--text); border-color: var(--line-2); background: var(--bg-3); }
+.signoutbtn.armed { color: #fff; background: var(--bad); border-color: var(--bad); }
+@media (max-width: 767px) {
+  .signoutbtn { width: 36px; padding: 0; justify-content: center; }
+  .signoutbtn .so-label { display: none; }
+}
 
 .content {
   flex: 1;

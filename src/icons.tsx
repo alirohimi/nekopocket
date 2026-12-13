@@ -158,6 +158,14 @@ export const ILock = (p: P) => (
   </S>
 );
 
+export const IExit = (p: P) => (
+  <S {...p}>
+    <path d="M14 5.5H7.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2H14" />
+    <path d="M17 12H10" />
+    <path d="M14.5 9.5 17 12l-2.5 2.5" />
+  </S>
+);
+
 export const IUser = (p: P) => (
   <S {...p}>
     <circle cx="12" cy="8" r="3.4" />
