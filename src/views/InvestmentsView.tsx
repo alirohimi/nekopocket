@@ -1574,234 +1574,6 @@ export function InvestmentsView() {
         </div>
       </section>
 
-      {/* ==================== CAPITAL DEPLOYMENT REBALANCER ==================== */}
-      {investRows.length > 0 && (() => {
-        const hasEq = actualClassMix.pct('equity') > 0;
-        const hasGold = (actualClassMix.byCls['gold'] ?? 0) > 0;
-        const hasCrypto = (actualClassMix.byCls['crypto'] ?? 0) > 0;
-        const hasBond = (actualClassMix.byCls['bond'] ?? 0) > 0;
-        const suggest80155 = activeStrategyKey === '60-40' && hasEq && hasGold && hasCrypto && !hasBond;
-        const activeStratLabel = activeStrategyKey === 'custom'
-          ? 'My Own Targets'
-          : (activeStrategyMeta?.name ?? 'Target Strategy');
-
-        return (
-          <section className="rebalancer-card" aria-label="New Investment Rebalancer">
-            <div className="rebalancer-bar" />
-            <div className="rebalancer-head">
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>New Investment Rebalancer</h2>
-                  <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Simulation Active' : 'Preview Only'}</span>
-                </div>
-                <p className="small muted" style={{ margin: '4px 0 0' }}>
-                  Allocates fresh capital toward <strong>{activeStratLabel}</strong> across your investment assets &amp; accounts.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={deployEnabled && !!rebalancerPlan}
-                className="switch-pill"
-                disabled={!rebalancerPlan}
-                onClick={() => setDeployEnabled((v) => !v)}
-              >
-                <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>Simulate Deploying Capital</div>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    {deployEnabled && rebalancerPlan
-                      ? `ON — Previewing +${fmtDisplay(rebalancerPlan.totalAddBase)}`
-                      : 'OFF — Showing current snapshot'}
-                  </div>
-                </div>
-                <span className="switch-track"><span className="switch-thumb" /></span>
-              </button>
-            </div>
-
-            {suggest80155 && (
-              <div
-                className="subpanel"
-                style={{
-                  marginBottom: 14,
-                  padding: '10px 14px',
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--line))',
-                  background: 'var(--accent-soft)',
-                }}
-              >
-                <span className="small">
-                  Detected Equities + Gold + Crypto in your portfolio, while Target Strategy is still <strong>60/40</strong>.
-                </span>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    store.setPrefs({ coachStrategy: '80-15-5' });
-                    toast('Aligned Rebalancer & Target Strategy to 80/15/5 (Equities · Gold · Crypto).', 'ok');
-                  }}
-                >
-                  Align to 80/15/5
-                </button>
-              </div>
-            )}
-
-            <div className="rebalancer-body">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="subpanel">
-                  <label className="small muted" style={{ fontWeight: 700, display: 'block', marginBottom: 6 }}>
-                    NEW CAPITAL ({base})
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={100}
-                    value={newCapitalStr}
-                    onChange={(e) => setNewCapitalStr(e.target.value)}
-                    aria-label="New capital to deploy"
-                  />
-                </div>
-
-                <div>
-                  <div className="row small" style={{ marginBottom: 8 }}>
-                    <span className="muted" style={{ fontWeight: 700 }}>TARGET STRATEGY</span>
-                    <strong style={{ color: 'var(--accent)' }}>{activeStratLabel}</strong>
-                  </div>
-                  <div className="preset-chips">
-                    {[
-                      { label: '80/15/5 (Eq · Gold · BTC)', k: '80-15-5' },
-                      { label: 'Crypto Tilt (85/10/5)', k: 'crypto-tilt' },
-                      { label: 'All-Equity (90/10)', k: 'all-equity' },
-                      { label: '60/40 Balanced', k: '60-40' },
-                      { label: 'My Own Targets', k: 'custom' },
-                    ].map((p) => (
-                      <button
-                        key={p.k}
-                        type="button"
-                        className={`preset-btn${activeStrategyKey === p.k ? ' on' : ''}`}
-                        onClick={() => store.setPrefs({ coachStrategy: p.k })}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {rebalancerPlan && rebalancerPlan.buckets.length > 0 && (
-                  <div className="subpanel" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <span className="small muted" style={{ fontWeight: 700 }}>ALLOCATION PLAN BY TARGET CLASS</span>
-                    {rebalancerPlan.buckets.map((b, i) => {
-                      const col = BUCKET_PALETTE[i % BUCKET_PALETTE.length];
-                      const syms = b.holdings.map((h) => h.symbol).filter((v, idx, arr) => arr.indexOf(v) === idx);
-                      return (
-                        <div key={b.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                          <div className="row" style={{ gap: 8 }}>
-                            <span style={{ fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                              <span className="legend-dot" style={{ background: col }} />
-                              {CLASS_LABEL[b.key] ?? b.key}
-                              {syms.length > 0 && (
-                                <span className="muted" style={{ fontWeight: 500 }}>({syms.join(', ')})</span>
-                              )}
-                            </span>
-                            <span className="font-display" style={{ fontSize: 13.5, fontWeight: 800, color: b.addBase > 0 ? col : 'var(--muted)' }}>
-                              {b.addBase > 0 ? `+${fmtDisplay(b.addBase)}` : fmtDisplay(0)}
-                            </span>
-                          </div>
-                          <div className="small muted" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-                            <span>
-                              Target {b.targetPct.toFixed(0)}% · Now {b.currentPct.toFixed(1)}%
-                              {newCapitalBase > 0 ? ` → Post ${b.postPct.toFixed(1)}%` : ''}
-                            </span>
-                            <span>
-                              {b.holdings.length === 0 ? 'No holding mapped' : `New ${fmtDisplay(b.postBase)}`}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {rebalancerPlan ? (
-                <div className="grid-2" style={{ alignContent: 'start' }}>
-                  {rebalancerPlan.byAccount.map((acc, idx) => {
-                    const accentCol = idx === 0 ? 'var(--accent)' : idx === 1 ? 'var(--warn)' : 'var(--good)';
-                    const softBg = idx === 0 ? 'var(--accent-soft)' : idx === 1 ? 'var(--warn-soft)' : 'var(--surface-2)';
-                    const activeItems = acc.items.filter((it) => it.addBase > 0.005 || acc.items.length > 0);
-                    return (
-                      <div
-                        key={acc.accountId}
-                        className="subpanel"
-                        style={{
-                          borderColor: `color-mix(in srgb, ${accentCol} 35%, var(--line))`,
-                          background: softBg,
-                        }}
-                      >
-                        <div className="row">
-                          <span style={{ fontSize: 12.5, fontWeight: 700, color: accentCol }}>
-                            Add to {acc.accountName}
-                          </span>
-                          <span className="chip sm">
-                            {newCapitalBase > 0 ? `${((acc.addBase / newCapitalBase) * 100).toFixed(1)}%` : '0%'}
-                          </span>
-                        </div>
-                        <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: accentCol }}>
-                          {fmtDisplay(acc.addBase)}
-                        </div>
-                        {activeItems.length > 0 && (
-                          <div className="small" style={{ marginTop: 6, color: 'var(--text-2)', lineHeight: 1.4 }}>
-                            {activeItems.map((it) => `${it.symbol}: ${fmtDisplay(it.addBase)}`).join(' · ')}
-                          </div>
-                        )}
-                        <div className="small muted" style={{ marginTop: 4 }}>
-                          New Value: {fmtDisplay(acc.postBase)} ({acc.postPct.toFixed(1)}%)
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {rebalancerPlan.buckets
-                    .filter((b) => b.holdings.length === 0 && b.addBase > 0.005)
-                    .map((b) => (
-                      <div
-                        key={`unassigned-${b.key}`}
-                        className="subpanel"
-                        style={{ borderColor: 'color-mix(in srgb, var(--warn) 35%, var(--line))' }}
-                      >
-                        <div className="row">
-                          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' }}>
-                            Unassigned · {CLASS_LABEL[b.key] ?? b.key}
-                          </span>
-                          <span className="chip sm">
-                            {newCapitalBase > 0 ? `${((b.addBase / newCapitalBase) * 100).toFixed(1)}%` : '0%'}
-                          </span>
-                        </div>
-                        <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: 'var(--warn)' }}>
-                          {fmtDisplay(b.addBase)}
-                        </div>
-                        <div className="small muted" style={{ marginTop: 6 }}>
-                          Add or tag a {CLASS_LABEL[b.key] ?? b.key} holding in an account to assign this deposit.
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              ) : (
-                <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>
-                  <div className="small muted" style={{ textAlign: 'center' }}>
-                    {activeStrategyKey === 'custom'
-                      ? 'Set your % weights in Target Strategy below (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
-                      : 'Select a target strategy preset on the left to calculate your deposit split.'}
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        );
-      })()}
-
       {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
       <div className="grid-12">
         <section className="card">
@@ -2050,8 +1822,258 @@ export function InvestmentsView() {
         </div>
       </div>
 
+      {/* ==================== SECTION PICKER + SELECTED SECTION ==================== */}
+      <div ref={manageRef}>
+        <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap', gap: 10 }}>
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span>Section</span>
+            <ThemedSelect
+              value={section}
+              onChange={(v: string) => setSection(v as PageSection)}
+              options={[
+                { value: 'overview', label: 'Overview (dashboard only)' },
+                { value: 'rebalancer', label: 'Capital Rebalancer' },
+                { value: 'breakdown', label: 'Portfolio Breakdown' },
+                { value: 'accounts', label: `Accounts & Holdings (${vault.accounts.length})` },
+                { value: 'add', label: 'Add Account / Holding' },
+                { value: 'tools', label: 'Reserve, Goals & Auto-Invest' },
+                { value: 'fire', label: 'FIRE & Projection' },
+              ]}
+              aria-label="Portfolio section"
+            />
+          </label>
+        </div>
+
+      {/* ==================== CAPITAL DEPLOYMENT REBALANCER ==================== */}
+      {section === 'rebalancer' && investRows.length > 0 && (() => {
+        const hasEq = actualClassMix.pct('equity') > 0;
+        const hasGold = (actualClassMix.byCls['gold'] ?? 0) > 0;
+        const hasCrypto = (actualClassMix.byCls['crypto'] ?? 0) > 0;
+        const hasBond = (actualClassMix.byCls['bond'] ?? 0) > 0;
+        const suggest80155 = activeStrategyKey === '60-40' && hasEq && hasGold && hasCrypto && !hasBond;
+        const activeStratLabel = activeStrategyKey === 'custom'
+          ? 'My Own Targets'
+          : (activeStrategyMeta?.name ?? 'Target Strategy');
+
+        return (
+          <section className="rebalancer-card" aria-label="New Investment Rebalancer">
+            <div className="rebalancer-bar" />
+            <div className="rebalancer-head">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>New Investment Rebalancer</h2>
+                  <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Simulation Active' : 'Preview Only'}</span>
+                </div>
+                <p className="small muted" style={{ margin: '4px 0 0' }}>
+                  Allocates fresh capital toward <strong>{activeStratLabel}</strong> across your investment assets &amp; accounts.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={deployEnabled && !!rebalancerPlan}
+                className="switch-pill"
+                disabled={!rebalancerPlan}
+                onClick={() => setDeployEnabled((v) => !v)}
+              >
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>Simulate Deploying Capital</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {deployEnabled && rebalancerPlan
+                      ? `ON — Previewing +${fmtDisplay(rebalancerPlan.totalAddBase)}`
+                      : 'OFF — Showing current snapshot'}
+                  </div>
+                </div>
+                <span className="switch-track"><span className="switch-thumb" /></span>
+              </button>
+            </div>
+
+            {suggest80155 && (
+              <div
+                className="subpanel"
+                style={{
+                  marginBottom: 14,
+                  padding: '10px 14px',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--line))',
+                  background: 'var(--accent-soft)',
+                }}
+              >
+                <span className="small">
+                  Detected Equities + Gold + Crypto in your portfolio, while Target Strategy is still <strong>60/40</strong>.
+                </span>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    store.setPrefs({ coachStrategy: '80-15-5' });
+                    toast('Aligned Rebalancer & Target Strategy to 80/15/5 (Equities · Gold · Crypto).', 'ok');
+                  }}
+                >
+                  Align to 80/15/5
+                </button>
+              </div>
+            )}
+
+            <div className="rebalancer-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="subpanel">
+                  <label className="small muted" style={{ fontWeight: 700, display: 'block', marginBottom: 6 }}>
+                    NEW CAPITAL ({base})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100}
+                    value={newCapitalStr}
+                    onChange={(e) => setNewCapitalStr(e.target.value)}
+                    aria-label="New capital to deploy"
+                  />
+                </div>
+
+                <div>
+                  <div className="row small" style={{ marginBottom: 8 }}>
+                    <span className="muted" style={{ fontWeight: 700 }}>TARGET STRATEGY</span>
+                    <strong style={{ color: 'var(--accent)' }}>{activeStratLabel}</strong>
+                  </div>
+                  <div className="preset-chips">
+                    {[
+                      { label: '80/15/5 (Eq · Gold · BTC)', k: '80-15-5' },
+                      { label: 'Crypto Tilt (85/10/5)', k: 'crypto-tilt' },
+                      { label: 'All-Equity (90/10)', k: 'all-equity' },
+                      { label: '60/40 Balanced', k: '60-40' },
+                      { label: 'My Own Targets', k: 'custom' },
+                    ].map((p) => (
+                      <button
+                        key={p.k}
+                        type="button"
+                        className={`preset-btn${activeStrategyKey === p.k ? ' on' : ''}`}
+                        onClick={() => store.setPrefs({ coachStrategy: p.k })}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {rebalancerPlan && rebalancerPlan.buckets.length > 0 && (
+                  <div className="subpanel" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <span className="small muted" style={{ fontWeight: 700 }}>ALLOCATION PLAN BY TARGET CLASS</span>
+                    {rebalancerPlan.buckets.map((b, i) => {
+                      const col = BUCKET_PALETTE[i % BUCKET_PALETTE.length];
+                      const syms = b.holdings.map((h) => h.symbol).filter((v, idx, arr) => arr.indexOf(v) === idx);
+                      return (
+                        <div key={b.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          <div className="row" style={{ gap: 8 }}>
+                            <span style={{ fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <span className="legend-dot" style={{ background: col }} />
+                              {CLASS_LABEL[b.key] ?? b.key}
+                              {syms.length > 0 && (
+                                <span className="muted" style={{ fontWeight: 500 }}>({syms.join(', ')})</span>
+                              )}
+                            </span>
+                            <span className="font-display" style={{ fontSize: 13.5, fontWeight: 800, color: b.addBase > 0 ? col : 'var(--muted)' }}>
+                              {b.addBase > 0 ? `+${fmtDisplay(b.addBase)}` : fmtDisplay(0)}
+                            </span>
+                          </div>
+                          <div className="small muted" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                            <span>
+                              Target {b.targetPct.toFixed(0)}% · Now {b.currentPct.toFixed(1)}%
+                              {newCapitalBase > 0 ? ` → Post ${b.postPct.toFixed(1)}%` : ''}
+                            </span>
+                            <span>
+                              {b.holdings.length === 0 ? 'No holding mapped' : `New ${fmtDisplay(b.postBase)}`}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {rebalancerPlan ? (
+                <div className="grid-2" style={{ alignContent: 'start' }}>
+                  {rebalancerPlan.byAccount.map((acc, idx) => {
+                    const accentCol = idx === 0 ? 'var(--accent)' : idx === 1 ? 'var(--warn)' : 'var(--good)';
+                    const softBg = idx === 0 ? 'var(--accent-soft)' : idx === 1 ? 'var(--warn-soft)' : 'var(--surface-2)';
+                    const activeItems = acc.items.filter((it) => it.addBase > 0.005 || acc.items.length > 0);
+                    return (
+                      <div
+                        key={acc.accountId}
+                        className="subpanel"
+                        style={{
+                          borderColor: `color-mix(in srgb, ${accentCol} 35%, var(--line))`,
+                          background: softBg,
+                        }}
+                      >
+                        <div className="row">
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: accentCol }}>
+                            Add to {acc.accountName}
+                          </span>
+                          <span className="chip sm">
+                            {newCapitalBase > 0 ? `${((acc.addBase / newCapitalBase) * 100).toFixed(1)}%` : '0%'}
+                          </span>
+                        </div>
+                        <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: accentCol }}>
+                          {fmtDisplay(acc.addBase)}
+                        </div>
+                        {activeItems.length > 0 && (
+                          <div className="small" style={{ marginTop: 6, color: 'var(--text-2)', lineHeight: 1.4 }}>
+                            {activeItems.map((it) => `${it.symbol}: ${fmtDisplay(it.addBase)}`).join(' · ')}
+                          </div>
+                        )}
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          New Value: {fmtDisplay(acc.postBase)} ({acc.postPct.toFixed(1)}%)
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {rebalancerPlan.buckets
+                    .filter((b) => b.holdings.length === 0 && b.addBase > 0.005)
+                    .map((b) => (
+                      <div
+                        key={`unassigned-${b.key}`}
+                        className="subpanel"
+                        style={{ borderColor: 'color-mix(in srgb, var(--warn) 35%, var(--line))' }}
+                      >
+                        <div className="row">
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' }}>
+                            Unassigned · {CLASS_LABEL[b.key] ?? b.key}
+                          </span>
+                          <span className="chip sm">
+                            {newCapitalBase > 0 ? `${((b.addBase / newCapitalBase) * 100).toFixed(1)}%` : '0%'}
+                          </span>
+                        </div>
+                        <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: 'var(--warn)' }}>
+                          {fmtDisplay(b.addBase)}
+                        </div>
+                        <div className="small muted" style={{ marginTop: 6 }}>
+                          Add or tag a {CLASS_LABEL[b.key] ?? b.key} holding in an account to assign this deposit.
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>
+                  <div className="small muted" style={{ textAlign: 'center' }}>
+                    {activeStrategyKey === 'custom'
+                      ? 'Set your % weights in Target Strategy below (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
+                      : 'Select a target strategy preset on the left to calculate your deposit split.'}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })()}
+
       {/* ==================== COMPLETE PORTFOLIO BREAKDOWN TABLE ==================== */}
-      {accountRows.length > 0 && (
+      {section === 'breakdown' && accountRows.length > 0 && (
         <section className="pf-table-card" aria-label="Complete Portfolio Breakdown">
           <div className="pf-table-head">
             <div>
@@ -2159,28 +2181,6 @@ export function InvestmentsView() {
           </div>
         </section>
       )}
-
-      {/* ==================== SECTION PICKER + SELECTED SECTION ==================== */}
-      <div ref={manageRef}>
-        <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap', gap: 10 }}>
-          <label className="field" style={{ maxWidth: 420 }}>
-            <span>Section</span>
-            <ThemedSelect
-              value={section}
-              onChange={(v: string) => setSection(v as PageSection)}
-              options={[
-                { value: 'overview', label: 'Overview (dashboard only)' },
-                { value: 'rebalancer', label: 'Capital Rebalancer' },
-                { value: 'breakdown', label: 'Portfolio Breakdown' },
-                { value: 'accounts', label: `Accounts & Holdings (${vault.accounts.length})` },
-                { value: 'add', label: 'Add Account / Holding' },
-                { value: 'tools', label: 'Reserve, Goals & Auto-Invest' },
-                { value: 'fire', label: 'FIRE & Projection' },
-              ]}
-              aria-label="Portfolio section"
-            />
-          </label>
-        </div>
 
         {section === 'add' && (
           <div className="grid-2">

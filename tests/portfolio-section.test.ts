@@ -39,4 +39,16 @@ describe('Portfolio section dropdown', () => {
     expect(invSrc).toContain("setSection('add')");
     expect(invSrc).not.toContain('setManageTab');
   });
+
+  it('renders the gated sections below the dropdown and the dashboard above it', () => {
+    const dropdown = invSrc.indexOf('aria-label="Portfolio section"');
+    expect(dropdown).toBeGreaterThan(invSrc.indexOf('MAIN 2-COL GRID'));
+    expect(invSrc.indexOf("{section === 'rebalancer' &&")).toBeGreaterThan(dropdown);
+    expect(invSrc.indexOf("{section === 'breakdown' &&")).toBeGreaterThan(dropdown);
+  });
+
+  it('keeps the empty-data guards on the moved sections', () => {
+    expect(invSrc).toContain("{section === 'rebalancer' && investRows.length > 0 &&");
+    expect(invSrc).toContain("{section === 'breakdown' && accountRows.length > 0 &&");
+  });
 });
