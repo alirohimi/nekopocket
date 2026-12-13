@@ -1,6 +1,6 @@
 # Portfolio Section Dropdown Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Replace the Portfolio view's always-on stack of sections with one themed dropdown that shows the dashboard plus exactly one selected section.
 
@@ -43,14 +43,14 @@
 - Consumes: `ThemedSelect` props (`value: string`, `onChange: (value: string) => void`, `options: { value: string; label: string }[]`, `'aria-label'?: string`); existing `manageRef`.
 - Produces: `type PageSection`, `const [section, setSection]`, the dropdown row with `aria-label="Portfolio section"` inside `<div ref={manageRef}>`. Task 2 relies on these names.
 
-- [ ] **Step 1: Commit the design doc and plan**
+- [x] **Step 1: Commit the design doc and plan**
 
 ```bash
 git add docs/superpowers/specs/2026-12-13-portfolio-section-dropdown-design.md docs/superpowers/plans/2026-12-13-portfolio-section-dropdown.md
 git commit -m "docs: portfolio section dropdown design + plan"
 ```
 
-- [ ] **Step 2: Write the failing test `tests/portfolio-section.test.ts`**
+- [x] **Step 2: Write the failing test `tests/portfolio-section.test.ts`**
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -97,12 +97,12 @@ describe('Portfolio section dropdown', () => {
 });
 ```
 
-- [ ] **Step 3: Run the test to verify it fails**
+- [x] **Step 3: Run the test to verify it fails**
 
 Run: `npm test -- tests/portfolio-section.test.ts`
 Expected: FAIL — `type PageSection` / `useState<PageSection>` not found, `manageTab` still present.
 
-- [ ] **Step 4: Implement the state, type, dropdown, gates, and handlers in `src/views/InvestmentsView.tsx`**
+- [x] **Step 4: Implement the state, type, dropdown, gates, and handlers in `src/views/InvestmentsView.tsx`**
 
 1. Module scope — directly after the `SECTION_META` block (~line 106), before `BUCKET_PALETTE`:
 
@@ -145,17 +145,17 @@ const [section, setSection] = useState<PageSection>('overview');
 4. Rewrite every remaining `manageTab` reference (7 occurrences): the four gates `{manageTab === 'X' && (` → `{section === 'X' && (`, and the four `setManageTab('add')` → `setSection('add')` (in `jumpToAdd` ~1384, "+ New Account" ~2424, the row action ~2495, "+ Add Holding" ~2595). After this, the identifier `manageTab` must not appear in the file.
 5. Update the stale comment above the wrapper (line ~2159, `MANAGE PORTFOLIO (CLEAN TABBED WORKSPACE)`) to `SECTION PICKER + SELECTED SECTION` so it describes what is there now.
 
-- [ ] **Step 5: Run the test to verify it passes**
+- [x] **Step 5: Run the test to verify it passes**
 
 Run: `npm test -- tests/portfolio-section.test.ts`
 Expected: PASS, 4 tests.
 
-- [ ] **Step 6: Typecheck and build**
+- [x] **Step 6: Typecheck and build**
 
 Run: `npm run build`
 Expected: `tsc -b && vite build` succeeds with no errors.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add tests/portfolio-section.test.ts src/views/InvestmentsView.tsx
@@ -174,7 +174,7 @@ git commit -m "feat(portfolio): one dropdown picks the section under Portfolio"
 - Consumes: `section`, `setSection`, `PageSection`, and the dropdown row from Task 1.
 - Produces: source order — dashboard grid, then dropdown, then `{section === 'rebalancer' …}`, then `{section === 'breakdown' …}` — asserted by the new tests.
 
-- [ ] **Step 1: Append the failing tests to `tests/portfolio-section.test.ts`**
+- [x] **Step 1: Append the failing tests to `tests/portfolio-section.test.ts`**
 
 ```ts
   it('renders the gated sections below the dropdown and the dashboard above it', () => {
@@ -190,12 +190,12 @@ git commit -m "feat(portfolio): one dropdown picks the section under Portfolio"
   });
 ```
 
-- [ ] **Step 2: Run the tests to verify the new ones fail**
+- [x] **Step 2: Run the tests to verify the new ones fail**
 
 Run: `npm test -- tests/portfolio-section.test.ts`
 Expected: FAIL — `{section === 'rebalancer' &&` not found (the rebalancer is still ungated above the dropdown).
 
-- [ ] **Step 3: Move both blocks into `<div ref={manageRef}>` and gate them**
+- [x] **Step 3: Move both blocks into `<div ref={manageRef}>` and gate them**
 
 1. Cut the rebalancer block — from its comment `{/* ==================== CAPITAL DEPLOYMENT REBALANCER ==================== */}` through the closing `})()}` (currently lines 1573-1799) — and paste it inside `<div ref={manageRef}>`, immediately after the dropdown row, keeping the block's current indentation. Its opening line becomes:
 
@@ -211,17 +211,17 @@ Expected: FAIL — `{section === 'rebalancer' &&` not found (the rebalancer is s
 
 3. Resulting order inside the wrapper: dropdown row → rebalancer → breakdown → the four existing `{section === 'add|accounts|fire|tools' && (` blocks. Leave those four untouched; section JSX order outside the wrapper (header, FX bar, banner, KPI cards, allocation grid) is unchanged.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npm test -- tests/portfolio-section.test.ts`
 Expected: PASS, 6 tests.
 
-- [ ] **Step 5: Typecheck and build**
+- [x] **Step 5: Typecheck and build**
 
 Run: `npm run build`
 Expected: succeeds — a botched JSX move fails here.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/views/InvestmentsView.tsx tests/portfolio-section.test.ts
@@ -234,17 +234,17 @@ git commit -m "feat(portfolio): show only the selected section under the dropdow
 
 **Files:** none modified (unless a fix is needed).
 
-- [ ] **Step 1: Full test suite against the baseline**
+- [x] **Step 1: Full test suite against the baseline**
 
 Run: `npm test`
 Expected: `1 failed | 476 passed (477)` across 43 files. The single failure is `tests/store-extended.test.ts` → "persists a per-user device handle…" (pre-existing: `localStorage` undefined under node). If `tests/disclosure.test.ts` fails, a Disclosure string or its order was disturbed — restore it, do not edit the test.
 
-- [ ] **Step 2: Build**
+- [x] **Step 2: Build**
 
 Run: `npm run build`
 Expected: passes.
 
-- [ ] **Step 3: Browser smoke check**
+- [x] **Step 3: Browser smoke check**
 
 Run `npm run dev` in the background and open `http://localhost:5173` with the `/browse` skill. Verify:
 
@@ -254,7 +254,7 @@ Run `npm run dev` in the background and open `http://localhost:5173` with the `/
 - Inside Accounts, "+ New Account" and the row action "Add holding to this account" both switch the dropdown to Add.
 - No console errors.
 
-- [ ] **Step 4: Commit any fix-ups (skip if `git status` is clean)**
+- [x] **Step 4: Commit any fix-ups (skip if `git status` is clean)**
 
 ```bash
 git add -A
