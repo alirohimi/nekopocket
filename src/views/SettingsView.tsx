@@ -555,6 +555,7 @@ export function SettingsView() {
                     else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
                     else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
                     else if (next === 'openai-compat') setTestResult(null);
+                    else if (next === 'freellmapi' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-5');
                   }}
                   options={[
                     { value: 'none', label: 'None (on-device rules)' },
@@ -563,6 +564,7 @@ export function SettingsView() {
                     { value: 'anthropic', label: 'Anthropic' },
                     { value: 'adacode', label: 'adaCode' },
                     { value: 'openai-compat', label: 'OpenAI Compatible (custom endpoint)' },
+                    { value: 'freellmapi', label: 'FreeLLMAPI' },
                   ]}
                   aria-label="LLM provider"
                 />
@@ -583,6 +585,22 @@ export function SettingsView() {
                         Works with OpenRouter, Groq, DeepSeek, LM Studio, Ollama, vLLM — any
                         server exposing <code>/chat/completions</code>. A bare host gets
                         <code> /v1</code> appended automatically.
+                      </span>
+                    </label>
+                  )}
+                  {defProvider === 'freellmapi' && (
+                    <label className="field">
+                      <span>Base URL (FreeLLMAPI endpoint)</span>
+                      <input
+                        value={defBaseUrl}
+                        onChange={(e) => setDefBaseUrl(e.target.value)}
+                        placeholder="https://api.freellmapi.com/v1"
+                        autoComplete="off"
+                      />
+                      <span className="muted small" style={{ marginTop: 4 }}>
+                        FreeLLMAPI OpenAI-compatible gateway. Uses the standard
+                        <code>/v1/chat/completions</code> endpoint. A bare host gets
+                        <code> /v1/chat/completions</code> appended automatically.
                       </span>
                     </label>
                   )}
@@ -671,6 +689,11 @@ export function SettingsView() {
                       ],
                       adacode: [
                         { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
+                      ],
+                      freellmapi: [
+                        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4 (5)' },
+                        { id: 'gpt-4o', label: 'GPT-4o' },
+                        { id: 'gpt-4o-mini', label: 'GPT-4o-mini' },
                       ],
                     };
                     const list = presets[defProvider] ?? [];

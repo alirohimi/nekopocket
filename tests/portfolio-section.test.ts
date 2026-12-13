@@ -52,3 +52,47 @@ describe('Portfolio section dropdown', () => {
     expect(invSrc).toContain("{section === 'breakdown' && accountRows.length > 0 &&");
   });
 });
+
+/**
+ * Coverage guard (ship audit 2026-12-13): the interactive wiring — dropdown
+ * onChange, the jump entry points, and the empty-vault copy — had no
+ * assertions at all. These are source-level because the repo has no
+ * view-render harness (node environment).
+ */
+describe('Portfolio jump wiring & resilience', () => {
+  it('wires the dropdown onChange straight into the section state', () => {
+    expect(invSrc).toContain('onChange={(v: string) => setSection(v as PageSection)}');
+  });
+
+  it('selects Add and scrolls the section picker into view on jump', () => {
+    const start = invSrc.indexOf('const jumpToAdd');
+    expect(start).toBeGreaterThan(-1);
+    const body = invSrc.slice(start, start + 240);
+    expect(body).toContain("setSection('add')");
+    expect(body).toContain('manageRef.current?.scrollIntoView');
+    // The scroll target must wrap the dropdown, not an unrelated node.
+    const wrapper = invSrc.indexOf('<div ref={manageRef}>');
+    expect(wrapper).toBeGreaterThan(-1);
+    expect(invSrc.indexOf('aria-label="Portfolio section"')).toBeGreaterThan(wrapper);
+  });
+
+  it('routes every in-page jump entry point through jumpToAdd', () => {
+    // Header "+ Add Account / Holding", "+ New Account", "+ Add Holding".
+    const clicks = invSrc.match(/onClick=\{jumpToAdd\}/g) ?? [];
+    expect(clicks.length).toBeGreaterThanOrEqual(3);
+    // Row action keeps its setAccountId half alongside the jump.
+    expect(invSrc).toContain('setAccountId(a.id); jumpToAdd();');
+    // No jump entry point may go back to an inline section switch.
+    expect(invSrc).not.toContain("() => setSection('add')");
+  });
+
+  it('keeps empty-vault copy on the accounts and holdings sections', () => {
+    expect(invSrc).toContain('No accounts yet');
+    expect(invSrc).toContain('No holdings yet');
+  });
+
+  it('leaves no trace of the old Manage Portfolio tab strip', () => {
+    expect(invSrc.toLowerCase()).not.toContain('manage portfolio');
+    expect(invSrc).not.toContain('subtabs');
+  });
+});

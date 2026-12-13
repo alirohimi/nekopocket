@@ -34,7 +34,9 @@ export interface ResolveArgs {
 }
 
 // ---------------------------------------------------------------------------
-// Testing-phase fallback: adaCode adacode-3.0-flash via the CORS-open relay.
+// FreeLLMAPI — OpenAI-compatible gateway at https://api.freellmapi.com/v1.
+// Uses the standard /v1/chat/completions endpoint. Models:
+//   claude-sonnet-4-5, gpt-4o, gpt-4o-mini
 // The relay (Supabase Edge Function) forwards server-side and stores nothing;
 // the key transits per-request and is the shared adaCode relay key. When the
 // real admin-set platform default row exists, it takes priority over this.
@@ -45,6 +47,13 @@ const TESTING_PHASE_FALLBACK: LLMConfig | null = {
   // Smartest model on the adaCode gateway by default. Overridable per-user via
   // the coach model selector (prefs.llmModel).
   model: 'claude-opus-4-6',
+};
+
+// FreeLLMAPI fallback for testing when no admin default is set.
+const FREEllmapi_FALLBACK: LLMConfig | null = {
+  provider: 'freellmapi',
+  apiKey: '',
+  model: 'claude-sonnet-4-5',
 };
 
 /**
@@ -71,5 +80,7 @@ export function resolveLlmConfig(args: ResolveArgs): LLMConfig | null {
   // No shared admin row (or it's 'none'): during the testing phase, fall back
   // to the built-in adaCode default so every user gets LLM features.
   if (TESTING_PHASE_FALLBACK) return TESTING_PHASE_FALLBACK;
+  // No shared admin row during testing phase, fall back to FreeLLMAPI default
+  if (FREEllmapi_FALLBACK) return FREEllmapi_FALLBACK;
   return null;
 }

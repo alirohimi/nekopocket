@@ -365,6 +365,48 @@ export async function callLLM(
     return j?.choices?.[0]?.message?.content ?? '';
   }
 
+  if (cfg.provider === 'freellmapi') {
+    // FreeLLMAPI — OpenAI-compatible gateway at https://api.freellmapi.com/v1.
+    // Uses the standard /v1/chat/completions endpoint. Models:
+    //   claude-sonnet-4-5, gpt-4o, gpt-4o-mini
+    // The base URL comes from the platform-default row (base_url); normalize
+    // it so both "https://host/v1" and bare "https://host" forms work.
+    // Fall back to the default base URL if not configured.
+    const model = cfg.model?.trim() || 'claude-sonnet-4-5';
+    const rawBase = (cfg.baseUrl ?? 'https://api.freellmapi.com/v1').trim() || 'https://api.freellmapi.com/v1';
+    const clean = rawBase.replace(/\/+$/, '');
+    const url = /\/v\d+(?:beta)?$/.test(clean)
+      ? `${clean}/chat/completions`
+      : `${clean}/v1/chat/completions`;
+    const content: unknown = imgs.length === 0
+      ? user
+      : [
+          { type: 'text', text: user },
+          ...imgs.map((d) => ({ type: 'image_url', image_url: { url: d } })),
+        ];
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: maxTokens,
+        ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        ...openaiReasoningEffort(model, cfg.thinking),
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`freellmapi ${res.status}: ${await apiErrorBody(res)}`);
+    const j = await res.json();
+    return j?.choices?.[0]?.message?.content ?? '';
+  }
+
   if (cfg.provider === 'openai-compat') {
     // OpenAI-compatible custom endpoint (OpenRouter, Groq, DeepSeek, LM
     // Studio, Ollama, vLLM, …). Bearer key, /chat/completions, OpenAI-shaped

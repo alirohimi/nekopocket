@@ -2427,7 +2427,7 @@ export function InvestmentsView() {
             <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Your Accounts ({vault.accounts.length})</h2>
-                <button className="btn ghost sm" onClick={() => setSection('add')}>+ New Account</button>
+                <button className="btn ghost sm" onClick={jumpToAdd}>+ New Account</button>
               </div>
               {vault.accounts.length === 0 ? (
                 <div className="empty">No accounts yet — switch to "+ Add Account / Holding" to create one.</div>
@@ -2498,7 +2498,7 @@ export function InvestmentsView() {
                                         toast(nextSub ? `"${a.platformName}" excluded as sleeve.` : `"${a.platformName}" included in totals.`, 'ok');
                                       },
                                     },
-                                    { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); setSection('add'); } },
+                                    { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); jumpToAdd(); } },
                                     { label: 'Edit amount put in', icon: IPlus, onClick: () => openDeposit(a.id) },
                                     {
                                       label: a.accountType === 'robo' ? 'Sync StashAway value & P&L' : 'Use broker value',
@@ -2598,7 +2598,7 @@ export function InvestmentsView() {
             <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Holdings ({vault.holdings.length})</h2>
-                <button className="btn ghost sm" onClick={() => setSection('add')}>+ Add Holding</button>
+                <button className="btn ghost sm" onClick={jumpToAdd}>+ Add Holding</button>
               </div>
               {vault.holdings.length === 0 ? (
                 <div className="empty">No holdings yet — add one under "+ Add Account / Holding".</div>

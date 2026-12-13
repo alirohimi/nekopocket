@@ -1632,7 +1632,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const setLlmKey = useCallback(
     async (
-      _provider: 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode',
+      _provider: 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode' | 'freellmapi',
       _key: string,
       _model?: string,
     ): Promise<boolean> => {

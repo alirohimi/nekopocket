@@ -1,6 +1,6 @@
 # Portfolio Section Dropdown — Design Doc
 
-Date: 2026-12-13 · Status: awaiting owner approval · Size: small change (short design)
+Date: 2026-12-13 · Status: approved · implemented (feat/portfolio-section-dropdown) · Size: small change (short design)
 
 ## Intent & why
 
