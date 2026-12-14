@@ -44,6 +44,10 @@ export interface ProposedHolding {
    *  1:1 with the broker. When absent, the store falls back to the current
    *  price at add-time, so that lot's P&L starts at 0. */
   averageEntryPrice?: number;
+  /** Optional: current price observed for this lot (in `currency`), e.g.
+   *  extracted from a portfolio screenshot. Stored as the lot's current
+   *  price so P&L starts at the screenshot's economics, not at entry. */
+  currentPrice?: number;
 }
 
 /** The original create_portfolio action (kept for tests/imports). */
@@ -120,6 +124,11 @@ export type Action =
       action: 'holding_patch';
       targetId: string; // InvestmentHolding.id
       patches: HoldingPatch;
+    }
+  | {
+      action: 'add_holdings';
+      accountId: string; // existing InvestmentAccount.id (snapshot ACCOUNTS)
+      holdings: ProposedHolding[];
     };
 
 export interface ActionValidation {
@@ -180,6 +189,10 @@ export interface ActionStore {
   getCategories: () => Category[];
   // holdings
   updateHolding: (id: string, patch: Partial<Omit<InvestmentHolding, 'id'>>) => void;
+  // Optional so existing test fakes stay valid; the real store always wires
+  // it. Used to clear stale broker calibration after AI-applied holding
+  // changes (mirrors the manual Portfolio UI).
+  updateAccount?: (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated'>>) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -206,22 +219,15 @@ function parseWhen(v: unknown, now: number): { ts: number; missing: boolean } {
   return { ts: now, missing: true };
 }
 
-function parseCreatePortfolio(d: Record<string, unknown>): { action?: Action; reason?: string } {
-  const platformName = typeof d.platformName === 'string' ? d.platformName.trim().slice(0, 40) : '';
-  if (!platformName) return { reason: 'Missing platformName.' };
-
-  const accountType = d.accountType;
-  if (!(ACCOUNT_TYPES as readonly string[]).includes(String(accountType))) {
-    return { reason: 'accountType must be one of: ' + ACCOUNT_TYPES.join(', ') + '.' };
-  }
-
-  const rawHoldings: unknown[] = Array.isArray(d.holdings) ? d.holdings : [];
-  if (rawHoldings.length === 0) return { reason: 'At least one holding is required.' };
-  if (rawHoldings.length > 20) return { reason: 'Too many holdings in one action (max 20).' };
+/** Shared row validation for create_portfolio / add_holdings holdings lists. */
+function parseHoldingRows(rawHoldings: unknown): { holdings?: ProposedHolding[]; reason?: string } {
+  const list: unknown[] = Array.isArray(rawHoldings) ? rawHoldings : [];
+  if (list.length === 0) return { reason: 'At least one holding is required.' };
+  if (list.length > 20) return { reason: 'Too many holdings in one action (max 20).' };
 
   const holdings: ProposedHolding[] = [];
   const seen = new Set<string>();
-  for (const h of rawHoldings) {
+  for (const h of list) {
     const hh = h as Record<string, unknown>;
     const symbol = typeof hh.symbol === 'string' ? hh.symbol.trim().toUpperCase().slice(0, 16) : '';
     if (!symbol || !isCleanSymbol(symbol)) {
@@ -248,12 +254,24 @@ function parseCreatePortfolio(d: Record<string, unknown>): { action?: Action; re
       currency: (hh.currency as string).trim().toUpperCase(),
       units: hh.units,
       entryPrice: hh.entryPrice,
-      // Optional: the user's cost basis for this lot. Drives the 1:1 P&L
-      // (value − cost). Omit if unknown — the store will fall back to the
-      // current price at add-time (P&L = 0 for that lot).
       averageEntryPrice: isNum(hh.averageEntryPrice) ? hh.averageEntryPrice : undefined,
+      currentPrice: isNum(hh.currentPrice) ? hh.currentPrice : undefined,
     });
   }
+  return { holdings };
+}
+
+function parseCreatePortfolio(d: Record<string, unknown>): { action?: Action; reason?: string } {
+  const platformName = typeof d.platformName === 'string' ? d.platformName.trim().slice(0, 40) : '';
+  if (!platformName) return { reason: 'Missing platformName.' };
+
+  const accountType = d.accountType;
+  if (!(ACCOUNT_TYPES as readonly string[]).includes(String(accountType))) {
+    return { reason: 'accountType must be one of: ' + ACCOUNT_TYPES.join(', ') + '.' };
+  }
+
+  const { holdings, reason } = parseHoldingRows(d.holdings);
+  if (reason !== undefined || holdings === undefined) return { reason: reason ?? 'Invalid holdings.' };
 
   return {
     action: {
@@ -436,9 +454,36 @@ function parseHoldingPatch(d: Record<string, unknown>): { action?: Action; reaso
   return { action: { action: 'holding_patch', targetId, patches } };
 }
 
+function parseAddHoldings(
+  d: Record<string, unknown>,
+  accountIds: string[],
+): { action?: Action; reason?: string } {
+  const accountId = typeof d.accountId === 'string' ? d.accountId.trim() : '';
+  if (!accountId) {
+    return { reason: 'add_holdings requires an accountId (an account id from the data snapshot).' };
+  }
+  if (!accountIds.includes(accountId)) {
+    return {
+      reason:
+        'Unknown accountId "' + accountId + '". accountId must be one of the account ids listed under ACCOUNTS in the snapshot.',
+    };
+  }
+  const { holdings, reason } = parseHoldingRows(d.holdings);
+  if (reason !== undefined || holdings === undefined) return { reason: reason ?? 'Invalid holdings.' };
+  return { action: { action: 'add_holdings', accountId, holdings } };
+}
+
 /** Parse + validate an [ACTION:...] marker against the live domain.
- *  `now` is injectable for tests; defaults to Date.now(). */
-export function parseAction(raw: string, cats: Category[] = [], now: number = Date.now()): ActionValidation {
+ *  `catsOrOpts` accepts the legacy positional Category[] (existing callers
+ *  and tests) or an options object carrying categories + account ids for
+ *  add_holdings validation. `now` is injectable for tests. */
+export function parseAction(
+  raw: string,
+  catsOrOpts: Category[] | { categories?: Category[]; accountIds?: string[] } = [],
+  now: number = Date.now(),
+): ActionValidation {
+  const cats: Category[] = Array.isArray(catsOrOpts) ? catsOrOpts : (catsOrOpts.categories ?? []);
+  const accountIds: string[] = Array.isArray(catsOrOpts) ? [] : (catsOrOpts.accountIds ?? []);
   const m = MARKER_RE.exec(raw);
   if (!m) return { ok: false, reason: 'No [ACTION:] marker found.' };
 
@@ -466,6 +511,9 @@ export function parseAction(raw: string, cats: Category[] = [], now: number = Da
       break;
     case 'holding_patch':
       out = parseHoldingPatch(d);
+      break;
+    case 'add_holdings':
+      out = parseAddHoldings(d, accountIds);
       break;
     default:
       return { ok: false, reason: 'Unknown action type: ' + String(d?.action ?? '') };
@@ -575,23 +623,40 @@ export function applyAction(store: ActionStore, a: Action, fx?: RatesForBase): s
       });
       return 'updated holding ' + h.symbol + ' (' + Object.keys(a.patches).join(', ') + ')';
     }
+
+    case 'add_holdings': {
+      const acc = store.getAccounts().find((x) => x.id === a.accountId);
+      if (!acc) return 'account ' + a.accountId + ' no longer exists — nothing added.';
+      const { added, mergedCount } = mergeLots(store, a.accountId, a.holdings);
+      // Fresh lots invalidate the account's broker calibration — mirror the
+      // manual Portfolio UI (it clears brokerValueBase on holding add) and
+      // also drop navFactor so new lines aren't double-scaled by a stale
+      // calibration factor. calibHistory is kept as history.
+      store.updateAccount?.(a.accountId, { brokerValueBase: undefined, navFactor: undefined });
+      const bits = ['added ' + added + ' holding' + (added === 1 ? '' : 's') + ' to "' + acc.platformName + '"'];
+      if (mergedCount > 0) {
+        bits.push('merged ' + mergedCount + ' new lot' + (mergedCount === 1 ? '' : 's') + ' into existing position');
+      }
+      return bits.join(', ');
+    }
   }
 }
 
-/** The single pre-LLM-action path, kept for the original create_portfolio
- *  flow (and its tests): dedupe against an existing same-named account and
- *  skip duplicate holdings. */
-export function applyCreatePortfolio(store: ActionStore, a: CreatePortfolioAction): string {
-  const accounts = store.getAccounts();
-  const existing = accounts.find((x) => x.platformName.toLowerCase() === a.platformName.toLowerCase());
-  const accountId = existing ? existing.id : store.addAccount({ platformName: a.platformName, accountType: a.accountType });
-
+/** Add lots to an account, merging into an existing same-symbol+currency
+ *  lot (weighted-average entry) instead of duplicating rows. Shared by
+ *  create_portfolio and add_holdings so both behave identically, including
+ *  the identical-reapply no-op. */
+function mergeLots(
+  store: ActionStore,
+  accountId: string,
+  holdings: ProposedHolding[],
+): { added: number; mergedCount: number } {
   // Track lots we've merged this run so a later line can chain onto the
   // same updated units/cost instead of re-reading stale store state.
   const merged = new Map<string, { units: number; cost: number }>();
   let added = 0;
   let mergedCount = 0;
-  for (const h of a.holdings) {
+  for (const h of holdings) {
     // Look for an existing lot in the store: same account + symbol + currency.
     const prior = store.getHoldings().find(
       (x) => x.accountId === accountId && x.symbol === h.symbol && x.holdingCurrency === h.currency,
@@ -625,11 +690,23 @@ export function applyCreatePortfolio(store: ActionStore, a: CreatePortfolioActio
       holdingCurrency: h.currency,
       units: h.units,
       averageEntryPrice: newCost,
-      currentPriceLocal: newCost,
-      currentPriceBase: newCost,
+      currentPriceLocal: h.currentPrice ?? newCost,
+      currentPriceBase: h.currentPrice ?? newCost,
     });
     added++;
   }
+  return { added, mergedCount };
+}
+
+/** The single pre-LLM-action path, kept for the original create_portfolio
+ *  flow (and its tests): dedupe against an existing same-named account and
+ *  skip duplicate holdings. */
+export function applyCreatePortfolio(store: ActionStore, a: CreatePortfolioAction): string {
+  const accounts = store.getAccounts();
+  const existing = accounts.find((x) => x.platformName.toLowerCase() === a.platformName.toLowerCase());
+  const accountId = existing ? existing.id : store.addAccount({ platformName: a.platformName, accountType: a.accountType });
+
+  const { added, mergedCount } = mergeLots(store, accountId, a.holdings);
 
   const bits: string[] = [];
   bits.push(existing ? 'used existing "' + a.platformName + '"' : 'created "' + a.platformName + '" (' + a.accountType + ')');
@@ -653,8 +730,9 @@ export const ACTION_CONTRACT: string = [
   '3. DELETE SPEND — [ACTION:{"action":"delete_expense","targetId":"<the expense id from the data snapshot>"}]',
   '4. ADJUST A HOLDING — [ACTION:{"action":"holding_patch","targetId":"<the holding id from the data snapshot>","patches":{"<field>":<value>}}] where field is one of: units(number) | entryPrice(number) | symbol(ticker) | assetClass(enum) | currency(ISO)',
   '5. NEW PORTFOLIO — [ACTION:{"action":"create_portfolio","platformName":"<name>","accountType":"<one of: broker|robo|crypto|cash|other>","holdings":[{"symbol":"<ticker>","assetClass":"<one of: equity-us|equity-local|etf|crypto|gold|cash|mmf>","currency":"<ISO>","units":<number>,"entryPrice":<number>}]}]',
+  '6. ADD HOLDINGS TO AN EXISTING ACCOUNT — [ACTION:{"action":"add_holdings","accountId":"<the account id from the data snapshot>","holdings":[{"symbol":"<ticker>","assetClass":"<one of: equity-us|equity-local|etf|crypto|gold|cash|mmf>","currency":"<ISO>","units":<number>,"entryPrice":<number>}]}]',
   '',
-  'Rules for every marker: valid JSON only; numbers as numbers (no quotes); use the ids exactly as listed in the data snapshot (recentExpenses / openHoldings). For edits and deletes you MUST reference an existing id from the snapshot — never invent one. When the user\'s request is ambiguous (which expense? which holding?), ask ONE clarifying question instead of guessing. Never emit [ACTION:] for analysis, questions, or advice about data that already exists. One marker per reply.',
+  'Rules for every marker: valid JSON only; numbers as numbers (no quotes); use the ids exactly as listed in the data snapshot (recentExpenses / matched transactions / openHoldings). For edits and deletes you MUST reference an existing id from the snapshot — never invent one. accountId must be an id listed under ACCOUNTS in the snapshot. When the user\'s request is ambiguous (which expense? which holding?), ask ONE clarifying question instead of guessing. Never emit [ACTION:] for analysis, questions, or advice about data that already exists. One marker per reply.',
 ].join('\n');
 
 export const __test = {

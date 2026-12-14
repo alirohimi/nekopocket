@@ -15,6 +15,7 @@ import {
   type CoachContext,
 } from '../src/ai/coach';
 import { buildPortfolio } from '../src/ai/portfolio';
+import { parseAction, applyAction, type ActionStore } from '../src/ai/actions';
 import { fxService } from '../src/services/fx';
 import type { Category, InvestmentAccount, QuoteSnapshot } from '../src/domain/types';
 
@@ -334,6 +335,88 @@ describe('enriched pack (Task 3)', () => {
     expect(idx('## SAFETY CUSHION')).toBeGreaterThan(idx('## SPENDING'));
     expect(idx('## RECENT')).toBeGreaterThan(idx('## SAFETY CUSHION'));
     expect(idx('## CATEGORIES')).toBeGreaterThan(idx('## RECENT'));
+  });
+});
+
+describe('add_holdings action (Task 4)', () => {
+  function makeFakeStore() {
+    const holdings: Array<Record<string, unknown>> = [
+      { id: 'h-btc', accountId: 'acc-1', symbol: 'BTC', assetClass: 'crypto', holdingCurrency: 'MYR', units: 0.5, averageEntryPrice: 300000 },
+    ];
+    const updateAccountCalls: Array<[string, Record<string, unknown>]> = [];
+    const store: ActionStore = {
+      addAccount: () => 'acc-new',
+      addHolding: (i) => {
+        const h = { id: `h-${holdings.length + 1}`, ...i } as Record<string, unknown>;
+        holdings.push(h);
+        return h.id as string;
+      },
+      getAccounts: () => [{ id: 'acc-1', platformName: 'Hata', accountType: 'crypto' } as never],
+      getHoldings: () => holdings as never,
+      updateHolding: (id, patch) => {
+        const h = holdings.find((x) => x.id === id);
+        if (h) Object.assign(h, patch);
+      },
+      updateAccount: (id, patch) => {
+        updateAccountCalls.push([id, patch as Record<string, unknown>]);
+      },
+      addExpense: () => 'e1',
+      editExpense: () => {},
+      deleteExpense: () => {},
+      getExpenses: () => [],
+      getCategories: () => [],
+    };
+    return { store, holdings, updateAccountCalls };
+  }
+
+  it('parseAction: add_holdings accepted with a known accountId', () => {
+    const raw =
+      '[ACTION:{"action":"add_holdings","accountId":"acc-1","holdings":[{"symbol":"BTC","assetClass":"crypto","currency":"MYR","units":0.5,"entryPrice":300000}]}]';
+    const r = parseAction(raw, { categories: [], accountIds: ['acc-1'] });
+    expect(r.ok).toBe(true);
+    expect(r.action).toMatchObject({ action: 'add_holdings', accountId: 'acc-1' });
+  });
+
+  it('parseAction: add_holdings with unknown accountId is rejected with a reason', () => {
+    const raw =
+      '[ACTION:{"action":"add_holdings","accountId":"nope","holdings":[{"symbol":"BTC","assetClass":"crypto","currency":"MYR","units":1,"entryPrice":1}]}]';
+    const r = parseAction(raw, { categories: [], accountIds: ['acc-1'] });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/account/i);
+  });
+
+  it('applyAction add_holdings merges a duplicate symbol lot (weighted-average entry)', () => {
+    const { store, holdings } = makeFakeStore();
+    const summary = applyAction(store, {
+      action: 'add_holdings',
+      accountId: 'acc-1',
+      holdings: [{ symbol: 'BTC', assetClass: 'crypto', currency: 'MYR', units: 0.5, entryPrice: 200000 }],
+    });
+    expect(summary).toMatch(/merged/i);
+    expect(holdings).toHaveLength(1);
+    expect(holdings[0]).toMatchObject({ units: 1, averageEntryPrice: 250000 });
+  });
+
+  it('applyAction add_holdings clears stale broker calibration on the target account', () => {
+    const { store, updateAccountCalls } = makeFakeStore();
+    applyAction(store, {
+      action: 'add_holdings',
+      accountId: 'acc-1',
+      holdings: [{ symbol: 'ETH', assetClass: 'crypto', currency: 'MYR', units: 2, entryPrice: 10000 }],
+    });
+    expect(updateAccountCalls).toHaveLength(1);
+    const [id, patch] = updateAccountCalls[0];
+    expect(id).toBe('acc-1');
+    expect('brokerValueBase' in patch && patch.brokerValueBase === undefined).toBe(true);
+    expect('navFactor' in patch && patch.navFactor === undefined).toBe(true);
+  });
+
+  it('legacy positional parseAction(raw, categories) still validates add_expense (back-compat)', () => {
+    const raw =
+      '[ACTION:{"action":"add_expense","amount":25,"currency":"MYR","category":"Food","merchant":"Cafe","paymentMethod":"card","date":"now"}]';
+    const r = parseAction(raw, [{ id: 'c-food', name: 'Food', icon: 'F' } as never]);
+    expect(r.ok).toBe(true);
+    expect(r.action).toMatchObject({ action: 'add_expense', category: 'Food' });
   });
 });
 

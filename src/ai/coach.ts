@@ -1331,7 +1331,10 @@ export async function coachAsk(
       // add_expense / edit_expense proposals pass category validation;
       // without it every expense action was silently rejected and the
       // confirm card never appeared.
-      const parsed = parseAction(raw, ctx.categories);
+      const parsed = parseAction(raw, {
+        categories: ctx.categories,
+        accountIds: ctx.accounts.map((a) => a.id),
+      });
       if (parsed.ok && parsed.action) {
         // The visible text is marker-free; the action (if any) is surfaced
         // separately for the confirm card.
