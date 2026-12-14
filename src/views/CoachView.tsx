@@ -31,10 +31,9 @@ import Markdown from '../components/Markdown';
 import { useToast } from '../components/Toast';
 import { compressImageToDataUrl } from '../lib/image';
 
-/** Gemini-style reply split: when thinking mode is ON the model leads with a
- *  "Thinking:" block of reasoning steps, then a blank line, then the answer.
- *  Split them so the reasoning renders in a collapsible "Show thinking"
- *  section (like Gemini) and the answer stays clean. */
+/** Reply split: when thinking mode is ON the model leads with a "Thinking:"
+ *  block of reasoning steps, then a blank line, then the answer. The chat
+ *  never shows the reasoning (owner decision) — only the clean answer. */
 function splitThinking(text: string): { thinking: string | null; answer: string } {
   const m = text.match(/^\s*thinking:?\s*\n([\s\S]*?)\n\n([\s\S]*)$/i);
   if (m && m[1].trim() && m[2].trim()) {
@@ -610,27 +609,12 @@ export function CoachView() {
                       <div className="gem-ai-body">
                         {m.image ? <img className="coach-msg-img" src={m.image} alt="Attached" /> : null}
                         {(() => {
-                          const { thinking, answer } = splitThinking(m.text ?? '');
-                          return (
-                            <>
-                              {thinking && (
-                                <details className="gem-think-block">
-                                  <summary>
-                                    <ISparkle size={12} />
-                                    <span>Show thinking</span>
-                                  </summary>
-                                  <div className="gem-think-body">
-                                    <Markdown text={thinking} className="md" />
-                                  </div>
-                                </details>
-                              )}
-                              {answer && (
-                                <div className="gem-ai-prose">
-                                  <Markdown text={answer} className="md" />
-                                </div>
-                              )}
-                            </>
-                          );
+                          const { answer } = splitThinking(m.text ?? '');
+                          return answer ? (
+                            <div className="gem-ai-prose">
+                              <Markdown text={answer} className="md" />
+                            </div>
+                          ) : null;
                         })()}
                         <div className="gem-ai-foot">
                           {m.text && (
@@ -652,11 +636,10 @@ export function CoachView() {
                 {pending && (
                   <div className="gem-turn-ai">
                     <div className="gem-ai-body">
-                      <div className="gem-thinking">
+                      <div className="gem-thinking" role="status" aria-label="Generating">
                         <span className="gem-dots" aria-hidden="true">
                           <i /><i /><i />
                         </span>
-                        <span>{coachThinking ? 'Thinking over your vault…' : 'Generating…'}</span>
                       </div>
                     </div>
                   </div>
