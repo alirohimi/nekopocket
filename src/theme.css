@@ -1089,10 +1089,8 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
   40% { opacity: 1; transform: scale(1.1); }
 }
 
-/* Bottom prompt box (Gemini floating rounded container) */
 .gem-bottom {
   padding: 8px 16px 12px;
-  background: linear-gradient(to top, var(--card) 75%, transparent);
   flex-shrink: 0;
 }
 .gem-action-card {
@@ -1101,40 +1099,43 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
   border: 1px solid var(--accent);
   border-radius: 16px;
 }
-.gem-composer {
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 12px 14px 10px;
-  background: var(--bg-2);
-  border: 1px solid var(--line-2);
-  border-radius: 24px;
-  transition: border-color .15s, box-shadow .15s;
+/* Full-width input bar at the bottom of the message column */
+.gem-input-bar {
+  width: 100%; max-width: 780px; margin: 0 auto;
+  display: flex; align-items: flex-end; gap: 10px;
+  padding: 10px 16px 14px;
+  background: linear-gradient(to top, var(--card) 70%, transparent);
+  flex-shrink: 0;
 }
-.gem-composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+@media (min-width: 900px) {
+  .gem-input-bar { max-width: none; margin: 0; padding: 10px 20px 14px; }
+}
+.gem-textarea-row {
+  flex: 1; min-width: 0; position: relative;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.gem-input-bar-actions {
+  display: flex; align-items: flex-end; gap: 8px; flex-shrink: 0;
 }
 .gem-textarea {
-  width: 100%; border: 0; background: transparent;
-  color: var(--text); font: inherit; font-size: 15px; line-height: 1.45;
-  resize: none; outline: none; max-height: 160px;
-  padding: 2px 4px;
+  width: 100%; border: 1px solid var(--line-2); background: var(--card);
+  border-radius: 10px;
+  color: var(--text); font: inherit; font-size: 15px; line-height: 1.5;
+  resize: none; outline: none; min-height: 80px; max-height: 180px;
+  padding: 10px 12px; overflow-y: auto;
+  transition: border-color .15s, box-shadow .15s;
 }
+.gem-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 @media (pointer: coarse) {
-  .gem-textarea { font-size: 16px; }
-}
-.gem-composer-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-}
-.gem-composer-tools {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;
+  .gem-textarea { font-size: 16px; min-height: 92px; }
 }
 .gem-tool-btn {
-  width: 36px; height: 36px; border-radius: 50%;
-  border: 1px solid transparent; background: transparent;
+  width: 40px; height: 40px; border-radius: 10px;
+  border: 1px solid var(--line-2); background: var(--card);
   color: var(--muted); display: inline-grid; place-items: center;
-  cursor: pointer; transition: background .12s, color .12s;
+  cursor: pointer; transition: background .12s, color .12s, border-color .12s;
 }
-.gem-tool-btn:hover { background: var(--bg-3); color: var(--text); }
+.gem-tool-btn:hover { background: var(--bg-2); color: var(--text); border-color: var(--line); }
 .gem-tool-pill {
   height: 32px; padding: 0 10px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--card);
@@ -1168,7 +1169,7 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 .gem-strategy-blurb { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
 .gem-send-btn {
-  width: 38px; height: 38px; border-radius: 50%; border: 0; flex: none;
+  width: 44px; height: 44px; border-radius: 12px; border: 0; flex: none;
   background: linear-gradient(135deg, #6366f1 0%, #3b82f6 100%);
   color: #fff; display: inline-grid; place-items: center;
   cursor: pointer; box-shadow: 0 3px 12px var(--accent-glow);

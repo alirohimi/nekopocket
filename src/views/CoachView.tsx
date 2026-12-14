@@ -701,11 +701,8 @@ export function CoachView() {
             )}
 
             <form
-              className="gem-composer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void send(draft);
-              }}
+              className="gem-form"
+              onSubmit={(e) => { e.preventDefault(); void send(draft); }}
             >
               {attach && (
                 <div className="coach-attach-strip">
@@ -721,36 +718,37 @@ export function CoachView() {
                 </div>
               )}
 
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                className="gem-textarea"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void send(draft);
-                  }
-                }}
-                placeholder="Ask OmniFlow Coach…"
-                aria-label="Ask the coach"
-                disabled={pending}
-              />
+              <div className="gem-input-bar">
+                <div className="gem-textarea-row">
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    className="gem-textarea"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void send(draft);
+                      }
+                    }}
+                    placeholder="Ask OmniFlow Coach…"
+                    aria-label="Ask the coach"
+                    disabled={pending}
+                  />
+                </div>
+                <div className="gem-input-bar-actions">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      void pickImage(e.target.files?.[0] ?? null);
+                      e.target.value = '';
+                    }}
+                  />
 
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(e) => {
-                  void pickImage(e.target.files?.[0] ?? null);
-                  e.target.value = '';
-                }}
-              />
-
-              <div className="gem-composer-bar">
-                <div className="gem-composer-tools">
                   <button
                     type="button"
                     className="gem-tool-btn"
@@ -762,16 +760,15 @@ export function CoachView() {
                     <IImage size={16} />
                   </button>
 
+                  <button
+                    className="gem-send-btn"
+                    type="submit"
+                    aria-label="Send message"
+                    disabled={pending || (!draft.trim() && !attach)}
+                  >
+                    <IArrowUp size={17} />
+                  </button>
                 </div>
-
-                <button
-                  className="gem-send-btn"
-                  type="submit"
-                  aria-label="Send message"
-                  disabled={pending || (!draft.trim() && !attach)}
-                >
-                  <IArrowUp size={17} />
-                </button>
               </div>
             </form>
 
