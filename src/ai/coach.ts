@@ -42,6 +42,11 @@ import { callLLM as callLLMDefault, callLLM } from './categorize';
 import { currencyInfo, FAMED_STRATEGIES } from '../domain/enums';
 import { computeEmergency } from '../insights/emergency';
 import {
+  parseHoldingsScreenshot,
+  diffHoldingsAgainstScreenshot,
+  type HoldingsSyncDiff,
+} from './brokerSync';
+import {
   ACTION_CONTRACT,
   parseAction,
   stripActionMarker,
@@ -358,6 +363,39 @@ export function periodAggregate(
     count++;
   }
   return { label: hint.label, totalBase: round(total, 2), count };
+}
+
+/** True when the user is asking to sync/update holdings (typically with a
+ *  screenshot attached). The empty-text + image case is handled by the
+ *  caller (`coachAsk`) since an attachment with no words is itself intent. */
+export function wantsScreenshotSync(question: string): boolean {
+  return /sync|update|match|import|screenshot/i.test(question);
+}
+
+function syncSummary(diff: HoldingsSyncDiff, ctx: CoachContext): string {
+  const accName = ctx.accounts.find((a) => a.id === diff.accountId)?.platformName ?? 'your account';
+  const parts: string[] = [
+    `I read your screenshot against ${accName} — here's what I'd change (nothing is applied until you confirm):`,
+  ];
+  for (const a of diff.adds) {
+    parts.push(`Add ${a.symbol} — ${a.units} @ ${a.entryPrice} ${a.currency}`);
+  }
+  for (const p of diff.patches) {
+    const h = ctx.holdings.find((x) => x.id === p.targetId);
+    const changes: string[] = [];
+    if (p.patches.units !== undefined) changes.push(`units ${h?.units ?? '?'} → ${p.patches.units}`);
+    if (p.patches.entryPrice !== undefined) {
+      changes.push(`entry ${h?.averageEntryPrice ?? '?'} → ${p.patches.entryPrice}`);
+    }
+    parts.push(`Adjust ${h?.symbol ?? p.targetId} — ${changes.join(' · ')}`);
+  }
+  if (diff.skipped.length > 0) {
+    parts.push(`Skipped (couldn't match safely): ${diff.skipped.join(', ')}.`);
+  }
+  if (diff.sleevesUntouched.length > 0) {
+    parts.push(`Allocation sleeves left untouched: ${diff.sleevesUntouched.join(', ')}.`);
+  }
+  return parts.join('\n');
 }
 
 function lastUserTurnText(history: CoachMessage[]): string {
@@ -1290,6 +1328,34 @@ export async function coachAsk(
     })),
     periodAggregate: periodAggregate(ctx.expenses, hintText, ctx.now),
   };
+
+  // Screenshot sync precedence (spec §6): with sync intent + an image, the
+  // deterministic extractor+diff runs FIRST (single vision call) and its
+  // proposal returns directly — the normal LLM path (which could propose a
+  // conflicting create_portfolio from the same image) only runs when the
+  // extractor finds nothing usable.
+  if (llm && images.length > 0 && (wantsScreenshotSync(question) || question.trim() === '')) {
+    try {
+      const transportAdapter = transport === callLLMDefault ? undefined : transport;
+      const rows = await parseHoldingsScreenshot(llm, images[0], ctx.accounts, ctx.prefs.baseCurrency, transportAdapter);
+      const diff = diffHoldingsAgainstScreenshot(ctx.holdings, rows, ctx.accounts);
+      if (diff.accountId && (diff.adds.length > 0 || diff.patches.length > 0)) {
+        return {
+          text: syncSummary(diff, ctx),
+          source: 'llm',
+          degraded: false,
+          proposedAction: {
+            action: 'sync_holdings',
+            accountId: diff.accountId,
+            adds: diff.adds,
+            patches: diff.patches,
+          },
+        };
+      }
+    } catch {
+      // Extractor failure falls through to the normal path below.
+    }
+  }
   let llmError: string | undefined;
 
   if (llm) {

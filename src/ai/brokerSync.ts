@@ -8,6 +8,9 @@
 // ============================================================================
 
 import { callLLM, type LLMConfig } from './categorize';
+import { baseCoin } from '../services/marketData';
+import { ASSET_CLASSES, type HoldingPatch, type ProposedHolding } from './actions';
+import type { AssetClass, InvestmentHolding } from '../domain/types';
 
 export interface ParsedBrokerAccountRow {
   matchedAccountId: string | null;
@@ -118,4 +121,216 @@ export async function parseBrokerScreenshot(
     });
   }
   return out;
+}
+
+// ============================================================================
+// Holdings screenshot extraction + diff (coach sync flow, spec §6).
+//
+// `parseBrokerScreenshot` above calibrates account TOTALS. This extracts
+// per-holding ROWS so the coach can propose adds/patches against the real
+// ledger. The diff is computed locally and deterministically — the model
+// only reads numbers off the image; it never decides what changes. The
+// resulting proposal travels as a `sync_holdings` action (never via the
+// LLM marker contract) and still needs the user's Apply on the confirm
+// card. Allocation sleeves are excluded: their value rides
+// allocationPct x deposit x price-scale, which units/entry patches can't
+// express — sleeves sync through the existing calibration flow instead.
+// ============================================================================
+
+export interface ExtractedHoldingRow {
+  accountName: string;
+  symbol: string;
+  assetClass?: string;
+  units?: number;
+  entryPrice?: number;
+  totalCost?: number;
+  currentPrice?: number;
+  totalValue?: number;
+  currency: string;
+}
+
+type HoldingsTransport = (
+  cfg: LLMConfig,
+  sys: string,
+  user: string,
+  images?: string[],
+) => Promise<string>;
+
+export async function parseHoldingsScreenshot(
+  cfg: LLMConfig,
+  imageDataUrl: string,
+  accounts: Array<{ id: string; platformName: string }>,
+  baseCurrency: string,
+  transport?: HoldingsTransport,
+): Promise<ExtractedHoldingRow[]> {
+  const accountList = accounts.map((a) => `- "${a.platformName}"`).join('\n');
+  const sys =
+    'You extract structured holdings rows from portfolio app screenshots (e.g. HATA, StashAway, broker apps). Return strict JSON only.';
+  const prompt = [
+    'Extract every holding row visible in this screenshot (symbol, units/quantity, average buy price, total cost, current price, total value — whichever fields the screen actually shows).',
+    accountList ? `Known OmniFlow accounts:\n${accountList}` : '',
+    'Return ONLY JSON matching this exact shape:',
+    '{"holdings":[{"accountName":"exact account label on screen","symbol":"BTC","assetClass":"crypto","units":0.6,"entryPrice":310000,"totalCost":186000,"currentPrice":320000,"totalValue":192000,"currency":"MYR"}]}',
+    'Rules:',
+    '- Include ONLY fields actually visible or directly computable from visible totals; use null for fields not shown.',
+    '- Preserve negative signs; numbers as numbers (no currency symbols, no thousands separators).',
+    '- currency: the ISO code the row is priced in (e.g. MYR, USD); default to the account currency when not shown.',
+    '- Do NOT invent rows, and do NOT include account totals or summary headers as holdings.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  let raw: string;
+  try {
+    raw = await (transport ?? ((c: LLMConfig, s: string, u: string, imgs?: string[]) =>
+      callLLM(c, s, u, imgs, true, 900)))(cfg, sys, prompt, [imageDataUrl]);
+  } catch {
+    return [];
+  }
+  let parsed: { holdings?: unknown[] } | null = null;
+  try {
+    parsed = JSON.parse(stripJsonFences(raw)) as { holdings?: unknown[] };
+  } catch {
+    return [];
+  }
+  if (!parsed || !Array.isArray(parsed.holdings)) return [];
+
+  const num = (v: unknown): number | undefined => {
+    if (v == null) return undefined;
+    const n = typeof v === 'number' ? v : Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const out: ExtractedHoldingRow[] = [];
+  for (const item of parsed.holdings) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const symbol = typeof r.symbol === 'string' ? r.symbol.trim().toUpperCase().slice(0, 16) : '';
+    if (!symbol) continue;
+    const currencyRaw = typeof r.currency === 'string' ? r.currency.trim().toUpperCase() : '';
+    const row: ExtractedHoldingRow = {
+      accountName: typeof r.accountName === 'string' ? r.accountName.trim() : '',
+      symbol,
+      currency: /^[A-Z]{3}$/.test(currencyRaw) ? currencyRaw : baseCurrency,
+    };
+    const assetClass = typeof r.assetClass === 'string' ? r.assetClass.trim().toLowerCase() : '';
+    if (assetClass) row.assetClass = assetClass;
+    const units = num(r.units);
+    if (units !== undefined) row.units = units;
+    const entryPrice = num(r.entryPrice);
+    if (entryPrice !== undefined) row.entryPrice = entryPrice;
+    const totalCost = num(r.totalCost);
+    if (totalCost !== undefined) row.totalCost = totalCost;
+    const currentPrice = num(r.currentPrice);
+    if (currentPrice !== undefined) row.currentPrice = currentPrice;
+    const totalValue = num(r.totalValue);
+    if (totalValue !== undefined) row.totalValue = totalValue;
+    out.push(row);
+  }
+  return out;
+}
+
+export interface HoldingsSyncDiff {
+  accountId: string | null;
+  adds: ProposedHolding[];
+  patches: Array<{ targetId: string; patches: HoldingPatch }>;
+  skipped: string[];
+  sleevesUntouched: string[];
+}
+
+/**
+ * Pure diff of extracted screenshot rows against the current ledger.
+ * Single-account v1: the account with the most matched rows is the target;
+ * rows for other (or no) accounts are reported skipped, never guessed.
+ * Sleeves in the target account are listed untouched. Holdings absent from
+ * the screenshot are never proposed for deletion.
+ */
+export function diffHoldingsAgainstScreenshot(
+  holdings: InvestmentHolding[],
+  rows: ExtractedHoldingRow[],
+  accounts: Array<{ id: string; platformName: string; accountType?: string }>,
+): HoldingsSyncDiff {
+  const groups = new Map<string, ExtractedHoldingRow[]>();
+  const skipped: string[] = [];
+  for (const r of rows) {
+    const acc = matchBrokerAccount(r.accountName, accounts);
+    if (!acc) {
+      skipped.push(r.symbol);
+      continue;
+    }
+    const g = groups.get(acc.id) ?? [];
+    g.push(r);
+    groups.set(acc.id, g);
+  }
+  let targetId: string | null = null;
+  let targetRows: ExtractedHoldingRow[] = [];
+  for (const [id, g] of groups) {
+    if (g.length > targetRows.length) {
+      targetId = id;
+      targetRows = g;
+    }
+  }
+  if (!targetId) {
+    return { accountId: null, adds: [], patches: [], skipped, sleevesUntouched: [] };
+  }
+  const targetAccount = accounts.find((a) => a.id === targetId);
+  for (const [id, g] of groups) {
+    if (id === targetId) continue;
+    const name = accounts.find((a) => a.id === id)?.platformName ?? id;
+    for (const r of g) skipped.push(`${r.symbol} (${name})`);
+  }
+  const sleevesUntouched = holdings
+    .filter((h) => h.accountId === targetId && h.isAllocation)
+    .map((h) => h.symbol);
+
+  const relDiff = (a: number, b: number): number => (b > 0 ? Math.abs(a - b) / b : Math.abs(a - b));
+  const inferredClass = (r: ExtractedHoldingRow): AssetClass => {
+    if (r.assetClass && (ASSET_CLASSES as string[]).includes(r.assetClass)) return r.assetClass as AssetClass;
+    const t = String(targetAccount?.accountType ?? '').toLowerCase();
+    if (t.includes('crypto')) return 'crypto';
+    if (t.includes('robo')) return 'etf';
+    return 'equity-us';
+  };
+
+  const adds: ProposedHolding[] = [];
+  const patches: HoldingsSyncDiff['patches'] = [];
+  const patchedIds = new Set<string>();
+  for (const r of targetRows) {
+    const sym = baseCoin(r.symbol);
+    const derivedEntry =
+      r.entryPrice ??
+      (r.totalCost != null && r.units != null && r.units > 0 ? r.totalCost / r.units : undefined);
+    const existing = holdings.find(
+      (h) => h.accountId === targetId && baseCoin(h.symbol) === sym,
+    );
+    if (existing?.isAllocation) continue; // listed in sleevesUntouched
+    if (existing) {
+      if (patchedIds.has(existing.id)) {
+        skipped.push(r.symbol);
+        continue;
+      }
+      const p: HoldingPatch = {};
+      if (r.units != null && relDiff(r.units, existing.units) > 0.001) p.units = r.units;
+      if (derivedEntry != null && relDiff(derivedEntry, existing.averageEntryPrice) > 0.001) {
+        p.entryPrice = derivedEntry;
+      }
+      if (Object.keys(p).length > 0) {
+        patches.push({ targetId: existing.id, patches: p });
+        patchedIds.add(existing.id);
+      }
+      continue;
+    }
+    if (r.units == null || r.units <= 0 || derivedEntry == null) {
+      skipped.push(r.symbol);
+      continue;
+    }
+    adds.push({
+      symbol: sym,
+      assetClass: inferredClass(r),
+      currency: r.currency,
+      units: r.units,
+      entryPrice: derivedEntry,
+      currentPrice: r.currentPrice,
+    });
+  }
+  return { accountId: targetId, adds, patches, skipped, sleevesUntouched };
 }

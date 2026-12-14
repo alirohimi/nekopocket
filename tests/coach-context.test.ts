@@ -5,7 +5,7 @@
 // question-matched transactions ground old-transaction answers/actions.
 // ============================================================================
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   buildBrief,
   buildContextPack,
@@ -16,6 +16,12 @@ import {
 } from '../src/ai/coach';
 import { buildPortfolio } from '../src/ai/portfolio';
 import { parseAction, applyAction, type ActionStore } from '../src/ai/actions';
+import {
+  parseHoldingsScreenshot,
+  diffHoldingsAgainstScreenshot,
+  type ExtractedHoldingRow,
+} from '../src/ai/brokerSync';
+import { coachAsk } from '../src/ai/coach';
 import { fxService } from '../src/services/fx';
 import type { Category, InvestmentAccount, QuoteSnapshot } from '../src/domain/types';
 
@@ -417,6 +423,131 @@ describe('add_holdings action (Task 4)', () => {
     const r = parseAction(raw, [{ id: 'c-food', name: 'Food', icon: 'F' } as never]);
     expect(r.ok).toBe(true);
     expect(r.action).toMatchObject({ action: 'add_expense', category: 'Food' });
+  });
+});
+
+describe('screenshot holdings sync (Task 5)', () => {
+  const sleeveHolding = () =>
+    ({
+      id: 'h-cspx',
+      accountId: 'acc-hata',
+      symbol: 'CSPX',
+      assetClass: 'etf',
+      holdingCurrency: 'MYR',
+      units: 0,
+      averageEntryPrice: 1,
+      isAllocation: true,
+      allocationPct: 40,
+    }) as never;
+  const ethHolding = () =>
+    ({
+      id: 'h-eth',
+      accountId: 'acc-hata',
+      symbol: 'ETH',
+      assetClass: 'crypto',
+      holdingCurrency: 'MYR',
+      units: 2,
+      averageEntryPrice: 9000,
+      currentPriceLocal: 9000,
+    }) as never;
+  const row = (over: Partial<ExtractedHoldingRow>): ExtractedHoldingRow =>
+    ({ accountName: 'Hata', symbol: 'BTC', currency: 'MYR', ...over }) as ExtractedHoldingRow;
+  const cfg = { provider: 'test' } as never;
+
+  function ctxWithHata(): CoachContext {
+    return ctx({
+      accounts: [hataAccount()],
+      holdings: [btcHolding({ units: 0.5, averageEntryPrice: 300000 })],
+      quotes: { BTC: btcQuote(200000) },
+    });
+  }
+
+  it('diff: matched row -> patch, new row -> add, sleeve -> untouched, absent holding -> untouched', () => {
+    const diff = diffHoldingsAgainstScreenshot(
+      [btcHolding({ units: 0.5, averageEntryPrice: 300000 }), sleeveHolding(), ethHolding()],
+      [row({ symbol: 'BTCMYR', units: 0.6, entryPrice: 310000 }), row({ symbol: 'SOL', units: 10, entryPrice: 700 })],
+      [hataAccount()],
+    );
+    expect(diff.accountId).toBe('acc-hata');
+    expect(diff.patches).toEqual([{ targetId: 'h-btc', patches: { units: 0.6, entryPrice: 310000 } }]);
+    expect(diff.adds.map((a) => a.symbol)).toEqual(['SOL']);
+    expect(diff.sleevesUntouched).toContain('CSPX');
+    // ETH absent from screenshot -> neither deleted nor mentioned as touched
+    expect(JSON.stringify(diff)).not.toContain('h-eth');
+  });
+
+  it('diff: entryPrice derived from totalCost/units; currentPrice preserved on adds', () => {
+    const diff = diffHoldingsAgainstScreenshot(
+      [],
+      [row({ symbol: 'ETH', units: 2, totalCost: 20000, currentPrice: 12000 })],
+      [hataAccount()],
+    );
+    expect(diff.adds[0]).toMatchObject({ symbol: 'ETH', entryPrice: 10000, currentPrice: 12000 });
+  });
+
+  it('parseHoldingsScreenshot: garbage JSON -> [], transport receives the image', async () => {
+    const transport = vi.fn(async () => 'not json');
+    const rows = await parseHoldingsScreenshot(cfg, 'data:image/png;base64,x', [], 'MYR', transport as never);
+    expect(rows).toEqual([]);
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it('coachAsk: sync intent + image uses ONE vision call (extractor) and proposes sync_holdings', async () => {
+    const transport = vi.fn(async () =>
+      JSON.stringify({
+        holdings: [{ accountName: 'Hata', symbol: 'BTC', units: 0.6, entryPrice: 310000, currency: 'MYR' }],
+      }),
+    );
+    const ans = await coachAsk(
+      'sync my Hata portfolio from this screenshot',
+      ctxWithHata(),
+      cfg,
+      [],
+      ['data:image/png;base64,x'],
+      false,
+      transport as never,
+    );
+    expect(ans.proposedAction).toMatchObject({ action: 'sync_holdings', accountId: 'acc-hata' });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('applyAction sync_holdings: adds+patch land, calibration cleared, nothing deleted', () => {
+    const holdings: Array<Record<string, unknown>> = [
+      { id: 'h-btc', accountId: 'acc-1', symbol: 'BTC', assetClass: 'crypto', holdingCurrency: 'MYR', units: 0.5, averageEntryPrice: 300000 },
+    ];
+    const updateAccountCalls: Array<[string, Record<string, unknown>]> = [];
+    const store: ActionStore = {
+      addAccount: () => 'acc-new',
+      addHolding: (i) => {
+        const h = { id: `h-${holdings.length + 1}`, ...i } as Record<string, unknown>;
+        holdings.push(h);
+        return h.id as string;
+      },
+      getAccounts: () => [{ id: 'acc-1', platformName: 'Hata', accountType: 'crypto' } as never],
+      getHoldings: () => holdings as never,
+      updateHolding: (id, patch) => {
+        const h = holdings.find((x) => x.id === id);
+        if (h) Object.assign(h, patch);
+      },
+      updateAccount: (id, patch) => {
+        updateAccountCalls.push([id, patch as Record<string, unknown>]);
+      },
+      addExpense: () => 'e1',
+      editExpense: () => {},
+      deleteExpense: () => {},
+      getExpenses: () => [],
+      getCategories: () => [],
+    };
+    const summary = applyAction(store, {
+      action: 'sync_holdings',
+      accountId: 'acc-1',
+      adds: [{ symbol: 'SOL', assetClass: 'crypto', currency: 'MYR', units: 10, entryPrice: 700 }],
+      patches: [{ targetId: 'h-btc', patches: { units: 0.6, entryPrice: 310000 } }],
+    });
+    expect(holdings.map((h) => h.symbol).sort()).toEqual(['BTC', 'SOL']);
+    expect(summary).toMatch(/synced/i);
+    expect(holdings.find((h) => h.id === 'h-btc')).toMatchObject({ units: 0.6, averageEntryPrice: 310000 });
+    expect(updateAccountCalls).toHaveLength(1);
   });
 });
 

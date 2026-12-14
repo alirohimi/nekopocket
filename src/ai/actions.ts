@@ -129,6 +129,15 @@ export type Action =
       action: 'add_holdings';
       accountId: string; // existing InvestmentAccount.id (snapshot ACCOUNTS)
       holdings: ProposedHolding[];
+    }
+  | {
+      // Produced ONLY by the local screenshot diff (brokerSync) — never via
+      // the LLM marker contract — so model-hallucinated numbers can never
+      // become a sync proposal. Still confirm-card gated like every action.
+      action: 'sync_holdings';
+      accountId: string;
+      adds: ProposedHolding[];
+      patches: Array<{ targetId: string; patches: HoldingPatch }>;
     };
 
 export interface ActionValidation {
@@ -614,13 +623,7 @@ export function applyAction(store: ActionStore, a: Action, fx?: RatesForBase): s
     case 'holding_patch': {
       const h = store.getHoldings().find((x) => x.id === a.targetId);
       if (!h) return 'holding ' + a.targetId + ' no longer exists — nothing changed.';
-      store.updateHolding(a.targetId, {
-        ...(a.patches.symbol !== undefined ? { symbol: a.patches.symbol } : {}),
-        ...(a.patches.assetClass !== undefined ? { assetClass: a.patches.assetClass } : {}),
-        ...(a.patches.currency !== undefined ? { holdingCurrency: a.patches.currency } : {}),
-        ...(a.patches.units !== undefined ? { units: a.patches.units } : {}),
-        ...(a.patches.entryPrice !== undefined ? { averageEntryPrice: a.patches.entryPrice } : {}),
-      });
+      store.updateHolding(a.targetId, holdingPatchToStore(a.patches));
       return 'updated holding ' + h.symbol + ' (' + Object.keys(a.patches).join(', ') + ')';
     }
 
@@ -639,7 +642,43 @@ export function applyAction(store: ActionStore, a: Action, fx?: RatesForBase): s
       }
       return bits.join(', ');
     }
+
+    case 'sync_holdings': {
+      const acc = store.getAccounts().find((x) => x.id === a.accountId);
+      if (!acc) return 'account ' + a.accountId + ' no longer exists — nothing synced.';
+      const { added, mergedCount } = mergeLots(store, a.accountId, a.adds);
+      let adjusted = 0;
+      for (const p of a.patches) {
+        const h = store.getHoldings().find((x) => x.id === p.targetId);
+        if (!h) continue;
+        store.updateHolding(p.targetId, holdingPatchToStore(p.patches));
+        adjusted++;
+      }
+      // Same calibration clear as add_holdings: synced lots replace the
+      // broker snapshot the calibration was anchored to.
+      store.updateAccount?.(a.accountId, { brokerValueBase: undefined, navFactor: undefined });
+      const total = added + adjusted;
+      const bits = [
+        'Synced ' + total + ' holding' + (total === 1 ? '' : 's') + ' to "' + acc.platformName + '"',
+        'added ' + added,
+        'adjusted ' + adjusted,
+      ];
+      if (mergedCount > 0) bits.push('merged ' + mergedCount);
+      return bits.join(' · ') + '.';
+    }
   }
+}
+
+/** LLM-facing HoldingPatch field names → store domain shape (shared by the
+ *  holding_patch and sync_holdings appliers). */
+function holdingPatchToStore(p: HoldingPatch): Partial<Omit<InvestmentHolding, 'id'>> {
+  return {
+    ...(p.symbol !== undefined ? { symbol: p.symbol } : {}),
+    ...(p.assetClass !== undefined ? { assetClass: p.assetClass } : {}),
+    ...(p.currency !== undefined ? { holdingCurrency: p.currency } : {}),
+    ...(p.units !== undefined ? { units: p.units } : {}),
+    ...(p.entryPrice !== undefined ? { averageEntryPrice: p.entryPrice } : {}),
+  };
 }
 
 /** Add lots to an account, merging into an existing same-symbol+currency
