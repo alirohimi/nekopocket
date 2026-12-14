@@ -26,6 +26,11 @@ function genericModelName(_model?: string): string {
   return 'AI Assistant';
 }
 
+/** Retired provider id (migration 0008) — stored rows may still carry it. */
+function sanitizeProvider(p: string | undefined): LLMProvider {
+  return p === 'freellmapi' || !p ? 'none' : (p as LLMProvider);
+}
+
 export function SettingsView() {
   const store = useVaultStore();
   const auth = useAuthStore();
@@ -68,7 +73,9 @@ export function SettingsView() {
   const [adminIds, setAdminIds] = useState<string[]>([]);
   const [adminMsg, setAdminMsg] = useState<string | null>(null);
   // Platform-default LLM (0003 migration) — the one and only AI config.
-  const [defProvider, setDefProvider] = useState<LLMProvider>(store.defaultLlm?.provider ?? 'none');
+  const [defProvider, setDefProvider] = useState<LLMProvider>(
+    sanitizeProvider(store.defaultLlm?.provider),
+  );
   const [defKey, setDefKey] = useState('');
   const [defModel, setDefModel] = useState('');
   // 'openai-compat' only: the endpoint's base URL (e.g. https://openrouter.ai/api/v1).
@@ -95,11 +102,12 @@ export function SettingsView() {
   useEffect(() => {
     const def = store.defaultLlm;
     if (!def) return;
-    setDefProvider(def.provider);
+    const provider = sanitizeProvider(def.provider);
+    setDefProvider(provider);
     setDefModel(def.model ?? '');
     setDefBaseUrl(def.base_url ?? '');
     setDefThinking(def.thinking === 'low' || def.thinking === 'high' ? def.thinking : 'medium');
-    setDefKeyMasked(def.provider !== 'none' && !!def.api_key);
+    setDefKeyMasked(provider !== 'none' && !!def.api_key);
   }, [store.defaultLlm]);
 
   const runKeyTest = async () => {
@@ -555,10 +563,6 @@ export function SettingsView() {
                     else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
                     else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
                     else if (next === 'openai-compat') setTestResult(null);
-                    else if (next === 'freellmapi') {
-                      if (!defModel.trim()) setDefModel('auto');
-                      if (!defBaseUrl.trim()) setDefBaseUrl('http://127.0.0.1:31415/v1');
-                    }
                   }}
                   options={[
                     { value: 'none', label: 'None (on-device rules)' },
@@ -567,7 +571,6 @@ export function SettingsView() {
                     { value: 'anthropic', label: 'Anthropic' },
                     { value: 'adacode', label: 'adaCode' },
                     { value: 'openai-compat', label: 'OpenAI Compatible (custom endpoint)' },
-                    { value: 'freellmapi', label: 'FreeLLMAPI' },
                   ]}
                   aria-label="LLM provider"
                 />
@@ -588,27 +591,6 @@ export function SettingsView() {
                         Works with OpenRouter, Groq, DeepSeek, LM Studio, Ollama, vLLM — any
                         server exposing <code>/chat/completions</code>. A bare host gets
                         <code> /v1</code> appended automatically.
-                      </span>
-                    </label>
-                  )}
-                  {defProvider === 'freellmapi' && (
-                    <label className="field">
-                      <span>Base URL (FreeLLMAPI endpoint)</span>
-                      <input
-                        value={defBaseUrl}
-                        onChange={(e) => setDefBaseUrl(e.target.value)}
-                        placeholder="http://127.0.0.1:31415/v1"
-                        autoComplete="off"
-                      />
-                      <span className="muted small" style={{ marginTop: 4 }}>
-                        FreeLLMAPI runs as a local desktop app, so this is a loopback
-                        address — <code>http://127.0.0.1:31415/v1</code> by default. Uses the
-                        standard <code>/v1/chat/completions</code> endpoint with the unified
-                        <code> freellmapi-…</code> key. A bare host gets
-                        <code> /v1</code> appended automatically. The site's origin must be in
-                        FreeLLMAPI's CORS allowlist (launch it with
-                        <code> DASHBOARD_ORIGINS</code>), otherwise requests fail before they
-                        reach the app.
                       </span>
                     </label>
                   )}
@@ -697,10 +679,6 @@ export function SettingsView() {
                       ],
                       adacode: [
                         { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
-                      ],
-                      freellmapi: [
-                        { id: 'auto', label: 'Auto (gateway default routing)' },
-                        { id: 'gpt-oss-20b', label: 'GPT-OSS 20B' },
                       ],
                     };
                     const list = presets[defProvider] ?? [];

@@ -34,11 +34,8 @@ export interface ResolveArgs {
 }
 
 // ---------------------------------------------------------------------------
-// FreeLLMAPI — a locally-hosted OpenAI-compatible gateway (desktop app on
-// http://127.0.0.1:31415/v1) using the unified `freellmapi-…` key. Requests go
-// straight from the browser to loopback, so the page origin must be in the
-// app's CORS allowlist (DASHBOARD_ORIGINS at launch). When the real admin-set
-// platform default row exists, it takes priority over this.
+// Built-in fallback used while no admin-set platform default exists (see the
+// TESTING PHASE OVERRIDE note above).
 // ---------------------------------------------------------------------------
 const TESTING_PHASE_FALLBACK: LLMConfig | null = {
   provider: 'adacode',
@@ -48,12 +45,11 @@ const TESTING_PHASE_FALLBACK: LLMConfig | null = {
   model: 'claude-opus-4-6',
 };
 
-// FreeLLMAPI fallback for testing when no admin default is set.
-const FREEllmapi_FALLBACK: LLMConfig | null = {
-  provider: 'freellmapi',
-  apiKey: '',
-  model: 'auto',
-};
+/**
+ * Retired provider id (migration 0008). Stored rows may still carry it, so
+ * callers treat it as "unset" rather than an unknown provider.
+ */
+const RETIRED_PROVIDERS = new Set(['freellmapi']);
 
 /**
  * Compute the effective LLM configuration from the three sources, in
@@ -64,7 +60,12 @@ export function resolveLlmConfig(args: ResolveArgs): LLMConfig | null {
   // There is exactly ONE AI source: the admin-set platform default.
   // No per-user BYOK key and no per-user admin lock.
   const def = args.defaultLlm;
-  if (def && def.provider !== 'none' && def.api_key) {
+  if (
+    def &&
+    def.provider !== 'none' &&
+    def.api_key &&
+    !RETIRED_PROVIDERS.has(def.provider as string)
+  ) {
     const thinking = (['low', 'medium', 'high'] as const).includes(def.thinking as 'low')
       ? (def.thinking as 'low' | 'medium' | 'high')
       : 'medium';
@@ -79,7 +80,5 @@ export function resolveLlmConfig(args: ResolveArgs): LLMConfig | null {
   // No shared admin row (or it's 'none'): during the testing phase, fall back
   // to the built-in adaCode default so every user gets LLM features.
   if (TESTING_PHASE_FALLBACK) return TESTING_PHASE_FALLBACK;
-  // No shared admin row during testing phase, fall back to FreeLLMAPI default
-  if (FREEllmapi_FALLBACK) return FREEllmapi_FALLBACK;
   return null;
 }

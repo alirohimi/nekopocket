@@ -1,22 +1,32 @@
 # FreeLLMAPI as the deployed site's AI provider (omniflow-web)
-Status: DITUNDA · Service: omniflow-web (deployed site) · Diperbarui: 2026-12-13 16:45
+Status: DITUNDA (dibatalkan) · Service: omniflow-web (deployed site) · Diperbarui: 2026-12-14 20:50
 
 ## Sedang dikerjakan
-- App-level config on the deployed site: sign in (Supabase), open Settings → Provider FreeLLMAPI, Base URL `http://127.0.0.1:31415/v1`, Model `auto`, API key = unified `freellmapi-…` key, Save AI Model, then Test Connection.
+- Tidak ada. Owner meminta provider **FreeLLMAPI dihapus** dari Settings →
+  Platform AI Provider, jadi konfigurasi app-level di deployed site batal.
 
 ## Status terakhir (apa yang sudah terbukti / sudah deploy)
-- Transport fully verified from the deployed origin: CSP loopback allow (`public/_headers`, `vercel.json`), FreeLLMAPI CORS allowlist extended via `DASHBOARD_ORIGINS`, model `auto` returns HTTP 200 chat completion. Commits: `8672c38`, `ee262d8`, `7081e28` on main (deployed to https://omniflow-6ih.pages.dev).
+- Transport pernah terverifikasi dari origin deployed (commit `8672c38`,
+  `ee262d8`, `7081e28`; dirinci di CHANGELOG_FIXES.md).
+- Penghapusan provider (menu, field Base URL, preset, tipe `LLMProvider`,
+  cabang transport, dan fallback `FREEllmapi_FALLBACK`): `npm run build` lulus,
+  `npm test` = baseline (1 gagal `store-extended.test.ts` localStorage, 482
+  lulus). **Belum di-commit / belum deploy** saat handoff ini diperbarui.
 
 ## Keputusan penting
-- FreeLLMAPI is local-only (desktop app on 127.0.0.1:31415); base URL must be loopback. Model default is `auto` (gateway auto-routing) because pinned model IDs are rate-limited (429 "key is paused", returns in ~22h). Verified working models right now: `auto`, `gpt-oss-20b`.
-- CORS: FreeLLMAPI reads `DASHBOARD_ORIGINS` at launch (defaults only allow the Vite dev origins). Set via `launchctl setenv` + agent `~/Library/LaunchAgents/com.freellmapi.dashboard-origins.plist`.
+- Landing harian kembali ke platform default terprogram (`TESTING_PHASE_FALLBACK`
+  → adacode relay) saat row admin 'none'.
+- Row DB lama yang masih menyimpan provider `freellmapi` (migration 0008 tidak
+  diubah) diperlakukan sebagai "unset" di client (`RETIRED_PROVIDERS` di
+  `src/ai/resolveLlm.ts`, `sanitizeProvider` di `SettingsView.tsx`) — tidak
+  crash, tidak muncul sebagai pilihan.
+- Migrasi 0008 dan izin CSP loopback dibiarkan apa adanya (aditif, tak dipakai).
 
 ## Langkah berikutnya
-1. Sign in on https://omniflow-6ih.pages.dev (Supabase account).
-2. Settings → Provider FreeLLMAPI; Base URL `http://127.0.0.1:31415/v1`; Model `auto`; API key = unified `freellmapi-…` key.
-3. Save AI Model → Test Connection (expect "Connected").
-4. Note: the unified key was printed in the session log; consider rotating it in FreeLLMAPI if that log is a concern.
+1. Commit + push perubahan penghapusan provider, lalu deploy seperti biasa.
+2. Setelah deploy terverifikasi, hapus file handoff ini (pekerjaan selesai).
 
 ## Jangan lakukan (jebakan yang sudah ditemukan)
-- Don't use model IDs like `claude-sonnet-4-5` / `gpt-4o-mini` / `llama-3.3-70b` — they are not served or are rate-limited (429).
-- Don't try to reach the gateway from a public HTTPS page without (a) the `_headers` loopback connect-src allowance and (b) `DASHBOARD_ORIGINS` containing the site origin.
+- Jangan daftarkan ulang `freellmapi` di tipe/menu tanpa menghapus guard legacy.
+- Jangan memakai model ID terpaku di gateway lama (`gpt-4o-mini`, `claude-sonnet-4-5`)
+  — 429/not served.

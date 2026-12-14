@@ -151,7 +151,7 @@ export interface InvestmentHolding {
  *  Gemini is the free-tier-friendly option (AI Studio keys, $0 quota).
  *  'openai-compat' = any OpenAI-compatible endpoint (OpenRouter, Groq,
  *  DeepSeek, LM Studio, Ollama, vLLM, …) configured with a custom base URL. */
-export type LLMProvider = 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode' | 'openai-compat' | 'freellmapi';
+export type LLMProvider = 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode' | 'openai-compat';
 
 /** Reasoning effort for the AI engine, set once at the platform level (admin).
  *  'low' = fast/concise; 'medium' = balanced; 'high' = thorough. Maps to each
