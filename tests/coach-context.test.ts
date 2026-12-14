@@ -116,6 +116,92 @@ function ctxWithMoneyModules(): CoachContext {
   });
 }
 
+const FIXTURE_NOW = Date.UTC(2026, 11, 15);
+
+function expRow(id: string, merchant: string, category: string, amount: number, isoDate: string) {
+  return {
+    id,
+    merchant,
+    category,
+    baseAmount: amount,
+    originalAmount: amount,
+    originalCurrency: 'MYR',
+    baseCurrency: 'MYR',
+    fxRate: 1,
+    timestamp: Date.parse(`${isoDate}T12:00:00Z`),
+    paymentMethod: 'card',
+    source: 'manual',
+  } as never;
+}
+
+/** 24 rows: Mar 2024 + every month of 2026, GrabFood the top merchant,
+ *  one 1200 rent (largest single), two 5000 salary rows. */
+function multiYearRows() {
+  return [
+    expRow('x01', 'GrabFood', 'Food', 150, '2024-03-05'),
+    expRow('x02', 'Grab', 'Transport', 45, '2024-03-20'),
+    expRow('x03', 'GrabFood', 'Food', 150, '2026-01-08'),
+    expRow('x04', 'Cafe', 'Food', 60, '2026-01-19'),
+    expRow('x05', 'GrabFood', 'Food', 150, '2026-02-08'),
+    expRow('x06', 'Cafe', 'Food', 45, '2026-02-14'),
+    expRow('x07', 'GrabFood', 'Food', 150, '2026-03-08'),
+    expRow('x08', 'GrabFood', 'Food', 150, '2026-04-08'),
+    expRow('x09', 'Market', 'Groceries', 210, '2026-04-21'),
+    expRow('x10', 'GrabFood', 'Food', 150, '2026-05-08'),
+    expRow('x11', 'Grab', 'Transport', 60, '2026-05-19'),
+    expRow('x12', 'Employer', 'Income', 5000, '2026-06-01'),
+    expRow('x13', 'TNB', 'Utilities', 180, '2026-06-15'),
+    expRow('x14', 'GrabFood', 'Food', 150, '2026-07-08'),
+    expRow('x15', 'TNB', 'Utilities', 165, '2026-07-25'),
+    expRow('x16', 'Market', 'Groceries', 300, '2026-08-15'),
+    expRow('x17', 'GrabFood', 'Food', 150, '2026-09-08'),
+    expRow('x18', 'Cafe', 'Food', 70, '2026-09-30'),
+    expRow('x19', 'Cafe', 'Food', 55, '2026-10-11'),
+    expRow('x20', 'GrabFood', 'Food', 150, '2026-11-08'),
+    expRow('x21', 'Market', 'Groceries', 95, '2026-11-30'),
+    expRow('x22', 'Employer', 'Income', 5000, '2026-12-01'),
+    expRow('x23', 'Landlord', 'Housing', 1200, '2026-12-02'),
+    expRow('x24', 'Cafe', 'Food', 40, '2026-12-10'),
+  ];
+}
+
+describe('spending history (Task 2)', () => {
+  it('aggregates ALL history: months, merchants, income, largest, coverage', () => {
+    const rows = multiYearRows();
+    const brief = buildBrief(ctx({ expenses: rows, now: FIXTURE_NOW }));
+    const sh = brief.spendingHistory!;
+    expect(sh.coverage.count).toBe(24);
+    expect(sh.coverage.firstWhen).toBe('2024-03-05');
+    expect(sh.coverage.lastWhen).toBe('2026-12-10');
+    expect(sh.months).toHaveLength(12);
+    expect(sh.months[11].month).toBe('2026-12');
+    expect(sh.months[0].month).toBe('2026-01');
+    expect(sh.incomeAllTimeBase).toBe(10000);
+    expect(sh.incomeLast90Base).toBe(5000);
+    expect(sh.topMerchants[0].merchant).toBe('GrabFood');
+    expect(sh.topMerchants[0].totalBase).toBe(1350);
+    const fixtureAmounts = rows
+      .map((r) => r as unknown as { category: string; baseAmount: number })
+      .filter((r) => r.category !== 'Income')
+      .map((r) => r.baseAmount);
+    expect(sh.largest[0].amountBase).toBe(Math.max(...fixtureAmounts));
+    // income never counts as spend:
+    expect(sh.months.reduce((s, m) => s + m.spendBase, 0)).toBeLessThan(sh.incomeAllTimeBase * 10);
+    // Dec 2026 spend excludes the Dec salary row:
+    expect(sh.months[11].spendBase).toBe(1200 + 40);
+    expect(sh.months[11].incomeBase).toBe(5000);
+  });
+
+  it('is absent-safe on an empty ledger', () => {
+    const sh = buildBrief(ctx()).spendingHistory!;
+    expect(sh.coverage.count).toBe(0);
+    expect(sh.coverage.firstWhen).toBe('');
+    expect(sh.months).toEqual([]);
+    expect(sh.topMerchants).toEqual([]);
+    expect(sh.largest).toEqual([]);
+  });
+});
+
 describe('brief detail (Task 1)', () => {
   it('accountsDetail uses effective (broker-predicted) values, not raw quote totals', () => {
     const brief = buildBrief(ctxWithBrokerCalibratedAccount());

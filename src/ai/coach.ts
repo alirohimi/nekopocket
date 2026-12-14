@@ -175,6 +175,18 @@ export interface CoachBrief {
   recurringBrief?: Array<{ name: string; amountBase: number; period: string; nextDue: string }>;
   liabilitiesBrief?: Array<{ name: string; balanceBase: number; minPaymentBase: number; apr: number }>;
   goalsBrief?: Array<{ name: string; targetBase: number; fundedBase: number; deadline: string }>;
+  /** All-history spending analytics (spec §2): monthly series (last 12
+   *  months with data), top categories/merchants, income totals, largest
+   *  transactions, and ledger coverage. Computed over EVERY expense. */
+  spendingHistory?: {
+    months: Array<{ month: string; spendBase: number; incomeBase: number }>;
+    topCategoriesAllTime: Array<{ name: string; totalBase: number; pct: number }>;
+    topMerchants: Array<{ merchant: string; totalBase: number; count: number }>;
+    incomeAllTimeBase: number;
+    incomeLast90Base: number;
+    largest: Array<{ id: string; merchant: string; category: string; amountBase: number; when: string }>;
+    coverage: { count: number; firstWhen: string; lastWhen: string };
+  };
 }
 
 const round = (n: number, d = 0): number => {
@@ -358,6 +370,81 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   }
   const catTotal = [...byCat.values()].reduce((a, b) => a + b, 0);
   const topCat = [...byCat.entries()].sort((a, b) => b[1] - a[1])[0];
+
+  // All-history spending analytics (spec §2): one pass bucketing the whole
+  // ledger by UTC month, merchant totals, income totals, largest rows, and
+  // coverage span. Income rows never count as spend.
+  const historyNow = now ?? Date.now();
+  const monthBuckets = new Map<string, { spend: number; income: number }>();
+  const merchantMap = new Map<string, { total: number; count: number }>();
+  let incomeAllTime = 0;
+  let incomeLast90 = 0;
+  let coverageCount = 0;
+  let firstTs = Infinity;
+  let lastTs = -Infinity;
+  for (const e of expenses) {
+    const amt = Number.isFinite(e.baseAmount) ? e.baseAmount : 0;
+    const isIncome = e.category === 'Income';
+    if (isIncome) {
+      incomeAllTime += amt;
+      if (Number.isFinite(e.timestamp) && e.timestamp >= historyNow - 90 * 86400000) incomeLast90 += amt;
+    }
+    if (!Number.isFinite(e.timestamp)) continue;
+    coverageCount++;
+    if (e.timestamp < firstTs) firstTs = e.timestamp;
+    if (e.timestamp > lastTs) lastTs = e.timestamp;
+    const d = new Date(e.timestamp);
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    const bucket = monthBuckets.get(key) ?? { spend: 0, income: 0 };
+    if (isIncome) bucket.income += amt;
+    else bucket.spend += amt;
+    monthBuckets.set(key, bucket);
+    if (!isIncome && e.merchant) {
+      const m = merchantMap.get(e.merchant) ?? { total: 0, count: 0 };
+      m.total += amt;
+      m.count++;
+      merchantMap.set(e.merchant, m);
+    }
+  }
+  const spendingHistory: CoachBrief['spendingHistory'] = {
+    months: [...monthBuckets.keys()]
+      .sort()
+      .slice(-12)
+      .map((k) => {
+        const b = monthBuckets.get(k)!;
+        return { month: k, spendBase: round(b.spend, 2), incomeBase: round(b.income, 2) };
+      }),
+    topCategoriesAllTime: [...byCat.entries()]
+      .map(([name, total]) => ({
+        name,
+        totalBase: round(total, 2),
+        pct: catTotal > 0 ? round((total / catTotal) * 100, 1) : 0,
+      }))
+      .sort((a, b) => b.totalBase - a.totalBase)
+      .slice(0, 5),
+    topMerchants: [...merchantMap.entries()]
+      .map(([merchant, v]) => ({ merchant, totalBase: round(v.total, 2), count: v.count }))
+      .sort((a, b) => b.totalBase - a.totalBase)
+      .slice(0, 8),
+    incomeAllTimeBase: round(incomeAllTime, 2),
+    incomeLast90Base: round(incomeLast90, 2),
+    largest: expenses
+      .filter((e) => e.category !== 'Income' && Number.isFinite(e.baseAmount) && Number.isFinite(e.timestamp))
+      .sort((a, b) => b.baseAmount - a.baseAmount)
+      .slice(0, 5)
+      .map((e) => ({
+        id: e.id,
+        merchant: e.merchant ?? '',
+        category: e.category,
+        amountBase: round(e.baseAmount, 2),
+        when: new Date(e.timestamp).toISOString().slice(0, 10),
+      })),
+    coverage: {
+      count: coverageCount,
+      firstWhen: coverageCount > 0 ? new Date(firstTs).toISOString().slice(0, 10) : '',
+      lastWhen: coverageCount > 0 ? new Date(lastTs).toISOString().slice(0, 10) : '',
+    },
+  };
 
   // Emergency-reserve facts (separate line from the portfolio). Only when
   // the view computed them — otherwise the block is omitted and the coach
@@ -599,6 +686,7 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
     recurringBrief,
     liabilitiesBrief,
     goalsBrief,
+    spendingHistory,
     // Portfolio strategy (FAMED_STRATEGIES key or 'custom'). The coach is told
     // to anchor new-money advice to this target allocation — so it stops
     // inventing a target out of thin air.
