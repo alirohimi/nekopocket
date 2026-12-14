@@ -9,6 +9,8 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   buildBrief,
   buildContextPack,
+  coachFallback,
+  coachSystemPrompt,
   findRelevantExpenses,
   periodAggregate,
   PACK_CHAR_BUDGET,
@@ -548,6 +550,46 @@ describe('screenshot holdings sync (Task 5)', () => {
     expect(summary).toMatch(/synced/i);
     expect(holdings.find((h) => h.id === 'h-btc')).toMatchObject({ units: 0.6, averageEntryPrice: 310000 });
     expect(updateAccountCalls).toHaveLength(1);
+  });
+});
+
+describe('rules-tier history answers (Task 6)', () => {
+  const briefWithHistory = () => buildBrief(ctx({ expenses: multiYearRows(), now: FIXTURE_NOW }));
+
+  it('merchant history question answers from spendingHistory aggregates', () => {
+    const fb = coachFallback('how much have I spent at GrabFood altogether?', briefWithHistory());
+    expect(fb.text).toContain('GrabFood');
+    expect(fb.text).toContain('1,350');
+    expect(fb.source).toBe('rules');
+  });
+
+  it('period question beyond 12 months uses the injected periodAggregate', () => {
+    const base = briefWithHistory();
+    const brief = {
+      ...base,
+      periodAggregate: periodAggregate(multiYearRows(), 'what did I spend in March 2024?', FIXTURE_NOW),
+    };
+    const fb = coachFallback('what did I spend in March 2024?', brief);
+    expect(fb.text).toContain('March 2024');
+    expect(fb.text).toContain('195');
+  });
+
+  it('largest-expense question names the largest row', () => {
+    const fb = coachFallback('what was my largest expense?', briefWithHistory());
+    expect(fb.text).toContain('largest');
+    expect(fb.text).toContain('Landlord');
+  });
+
+  it('income question answers from income totals', () => {
+    const fb = coachFallback('how much income have I tracked?', briefWithHistory());
+    expect(fb.text.toLowerCase()).toContain('income');
+    expect(fb.text).toContain('10,000');
+  });
+
+  it('system prompt no longer claims aggregates-only; matched-section grounding stated', () => {
+    const sys = coachSystemPrompt(briefWithHistory());
+    expect(sys).not.toContain('derived aggregates only');
+    expect(sys).toContain('MATCHED TRANSACTIONS');
   });
 });
 

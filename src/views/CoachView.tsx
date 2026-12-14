@@ -809,7 +809,7 @@ export function CoachView() {
             </form>
 
             <p className="gem-disclaimer">
-              OmniFlow Coach reads only your encrypted vault. Verify key figures before acting.
+              OmniFlow Coach reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.
             </p>
           </div>
         </div>

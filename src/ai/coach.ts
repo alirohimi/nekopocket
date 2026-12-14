@@ -1094,7 +1094,8 @@ export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true): 
     '- Flag concentrated positions, heavy crypto, or FX exposure ONLY when the data below shows it.',
     '- No legal/tax advice; the app footer already carries the "general education, not advice" note — do NOT repeat any disclaimer inside the answer.',
     '',
-    "The data snapshot below is derived aggregates only — NOT the raw ledger. Ground every answer in it; never invent numbers that are not in it.",
+    'The data snapshot below is your complete financial picture: accounts, holdings with values and P&L, emergency lines, all-history spending analytics, and — when your question is about specific old transactions — a MATCHED TRANSACTIONS section with the exact rows. Ground every answer in it; for old-transaction specifics cite only rows listed there (or RECENT), and never invent ids, merchants, or amounts.',
+    'For any-period spending questions use SPENDING HISTORY (its monthly series covers the last 12 months with data; a Period line in MATCHED TRANSACTIONS gives the exact total for a specific month).',
     pack,
     '',
     'EXAMPLES (format + grounding only; the numbers are illustrative of style, not real data for this user):',
@@ -1121,13 +1122,28 @@ export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true): 
 interface Intent {
   id: string;
   match: RegExp;
-  answer: (b: CoachBrief) => string | null;
+  answer: (b: CoachBrief, question: string) => string | null;
 }
 
 const money = (v: number, code: string): string =>
   `${currencyInfo(code).symbol}${round(v, 2).toLocaleString()}`;
 
 const INTENTS: Intent[] = [
+  {
+    id: 'merchant-history',
+    match: /spent? (at|on|with)\b|how much .* (at|on) |total .* (at|on) /i,
+    answer: (b, question) => {
+      const sh = b.spendingHistory;
+      if (!sh || sh.topMerchants.length === 0) return null;
+      const q = question.toLowerCase();
+      const hit = sh.topMerchants.find((m) => {
+        const toks = m.merchant.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+        return toks.some((t) => t.length >= 3 && q.includes(t));
+      });
+      if (!hit) return null;
+      return `At ${hit.merchant} you've spent ${money(hit.totalBase, b.baseCurrency)} across ${hit.count} tracked transaction${hit.count === 1 ? '' : 's'}.`;
+    },
+  },
   {
     id: 'net-worth',
     match: /net ?worth|worth ?of|how much (do i )?(have|own)|total (assets?|portfolio|value)/i,
@@ -1155,6 +1171,59 @@ const INTENTS: Intent[] = [
       if (b.topHolding && b.topHolding.pct > 50)
         note += ` Your single largest position is ${b.topHolding.symbol} at ${b.topHolding.pct}% — when one holding can take the whole portfolio down with it, the portfolio is the holding.`;
       return `Your mix: ${list}.${note} The discipline is the point: decide the mix once, rebalance rarely, and let drift be your enemy.`;
+    },
+  },
+  {
+    id: 'period-spend',
+    match: /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b|last month|this month|last year|\b(19|20)\d{2}\b/i,
+    answer: (b, question) => {
+      if (b.periodAggregate) {
+        return `In ${b.periodAggregate.label} you spent ${money(b.periodAggregate.totalBase, b.baseCurrency)} across ${b.periodAggregate.count} tracked transaction${b.periodAggregate.count === 1 ? '' : 's'}.`;
+      }
+      const hint = parseDateHint(question, Date.now());
+      const sh = b.spendingHistory;
+      if (!hint || !sh) return null;
+      if (hint.month !== undefined && hint.year !== undefined) {
+        const key = `${hint.year}-${String(hint.month + 1).padStart(2, '0')}`;
+        const m = sh.months.find((x) => x.month === key);
+        if (!m) return `No tracked spend in ${hint.label}.`;
+        return `In ${hint.label} you spent ${money(m.spendBase, b.baseCurrency)}.`;
+      }
+      if (hint.month !== undefined) {
+        const total = sh.months
+          .filter((x) => Number(x.month.slice(5)) === hint.month! + 1)
+          .reduce((s, x) => s + x.spendBase, 0);
+        return total > 0
+          ? `Across the last 12 months with data, ${MONTH_NAMES[hint.month]} spending totals ${money(total, b.baseCurrency)}.`
+          : null;
+      }
+      if (hint.year !== undefined) {
+        const total = sh.months
+          .filter((x) => x.month.startsWith(String(hint.year)))
+          .reduce((s, x) => s + x.spendBase, 0);
+        return total > 0
+          ? `In ${hint.year} you spent ${money(total, b.baseCurrency)} across the tracked months that year.`
+          : null;
+      }
+      return null;
+    },
+  },
+  {
+    id: 'largest-expense',
+    match: /largest|biggest/i,
+    answer: (b) => {
+      const l = b.spendingHistory?.largest[0];
+      if (!l) return null;
+      return `Your largest tracked expense is ${l.merchant || 'unknown'} — ${money(l.amountBase, b.baseCurrency)} on ${l.when} (${l.category}).`;
+    },
+  },
+  {
+    id: 'income-history',
+    match: /income|salary|earn(ed|ings)?\b/i,
+    answer: (b) => {
+      const sh = b.spendingHistory;
+      if (!sh || sh.incomeAllTimeBase <= 0) return null;
+      return `Tracked income: ${money(sh.incomeAllTimeBase, b.baseCurrency)} all time, including ${money(sh.incomeLast90Base, b.baseCurrency)} in the last 90 days.`;
     },
   },
   {
@@ -1246,7 +1315,7 @@ export function coachFallback(
     : '';
   for (const it of INTENTS) {
     if (it.match.test(question)) {
-      const ans = it.answer(brief);
+      const ans = it.answer(brief, question);
       if (ans) return { text: ans + imgNote, source: 'rules' };
     }
   }
