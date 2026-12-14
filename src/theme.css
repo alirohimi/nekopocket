@@ -1213,6 +1213,35 @@ html[data-theme='light'] .gem-user-bubble {
   .gem-tool-btn:hover { background: var(--bg-3); border-color: transparent; }
   .gem-send-btn { border-radius: 50%; }
 }
+/* Web pill composer (ChatGPT desktop): one rounded bar — attach inside-left,
+   borderless textarea middle, circular send inside-right. display:contents
+   dissolves the actions wrapper so the two buttons become flex items of the
+   bar and can sit on opposite ends of the textarea. As the textarea wraps
+   taller (auto-grow), align-items:flex-end keeps both buttons pinned to the
+   bottom corners, like GPT. Placed after all base/coarse rules to win. */
+@media (min-width: 640px) {
+  .gem-input-bar {
+    padding: 8px 10px; gap: 8px;
+    background: var(--card-2); border: 1px solid var(--line-2);
+    border-radius: 32px; box-shadow: var(--shadow-soft);
+  }
+  .gem-input-bar:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .gem-input-bar-actions { display: contents; }
+  .gem-textarea-row { order: 0; }
+  .gem-tool-btn {
+    order: -1; background: transparent; border-color: transparent; border-radius: 50%;
+  }
+  .gem-tool-btn:hover { background: var(--bg-3); border-color: transparent; }
+  .gem-send-btn { order: 1; border-radius: 50%; }
+  .gem-textarea {
+    border: 0; background: transparent; border-radius: 0;
+    padding: 8px 6px; min-height: 44px;
+  }
+  .gem-textarea:focus { border-color: transparent; box-shadow: none; }
+}
 .gem-disclaimer {
   margin: 6px 0 0; text-align: center;
   font-size: 11px; color: var(--faint);

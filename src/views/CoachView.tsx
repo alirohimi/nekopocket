@@ -318,8 +318,6 @@ export function CoachView() {
 
   const hasLLM = store.llmConfig != null;
   const llmAllowed = store.entitlements.has('llm-coach');
-  const adminLocked =
-    !store.isAdminUser && !!store.llmPolicy && store.llmPolicy.provider !== 'none';
 
   // Grounded context for the coach engine.
   const ctx: CoachContext | null = useMemo(() => {
@@ -473,10 +471,10 @@ export function CoachView() {
   const rawName = (vault.prefs.displayName ?? '').trim();
   const greetingName = !rawName || rawName.toLowerCase() === 'you' ? 'there' : rawName;
   const engineLive = hasLLM && llmAllowed;
+  // Provider name intentionally never shown in the chat UI (header chip +
+  // sidebar foot) — users see only that the engine is live, not who serves it.
   const engineLabel = engineLive
-    ? adminLocked
-      ? 'OmniFlow AI · Managed'
-      : `OmniFlow AI · ${store.llmConfig!.provider}`
+    ? 'OmniFlow AI'
     : hasLLM && !llmAllowed
       ? 'Pro required · On-device rules'
       : 'On-device Rules (free)';
@@ -524,7 +522,7 @@ export function CoachView() {
 
           <div className="gem-head-right">
             <span className={`chip sm${engineLive ? ' ok' : ''}`}>
-              {engineLive ? (adminLocked ? 'LIVE · Managed' : `LIVE · ${store.llmConfig!.provider}`) : 'On-Device'}
+              {engineLive ? 'LIVE' : 'On-Device'}
             </span>
             <button
               type="button"
