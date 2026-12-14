@@ -27,9 +27,15 @@ import type {
   UserPreferences,
   CoachMessage,
   EmergencyFund,
+  Contribution,
+  Budget,
+  Recurring,
+  Liability,
+  SavingsGoal,
 } from '../domain/types';
-import type { RatesForBase } from '../services/fx';
+import { fxService, type RatesForBase } from '../services/fx';
 import type { PortfolioSummary } from './portfolio';
+import { portfolioPnl } from '../insights/autoinvest';
 import { spendOverLastDays } from './advisor';
 import type { LLMConfig } from './categorize';
 import { callLLM as callLLMDefault, callLLM } from './categorize';
@@ -64,6 +70,17 @@ export interface CoachContext {
   fx?: RatesForBase | null;
   /** Clock for the essential-spend window. Defaults to Date.now(). */
   now?: number;
+  /** Settled contributions ledger — lets account P&L use effective
+   *  (capital-based) numbers via portfolioPnl, matching the screens. */
+  contributions?: Contribution[];
+  /** Budget caps by category (optional; older views may not pass them). */
+  budgets?: Budget[];
+  /** Structured recurring charges/bills. */
+  recurring?: Recurring[];
+  /** Debts/liabilities in base currency. */
+  liabilities?: Liability[];
+  /** Savings goals in base currency. */
+  goals?: SavingsGoal[];
 }
 
 /** Derived, LLM-safe brief. This — and ONLY this — is what a BYOK call may
@@ -122,6 +139,42 @@ export interface CoachBrief {
     investedValue: number;
     lineCount: number;
   };
+  // Complete-picture detail (2026-12-15 coach-context spec): effective
+  // per-account/per-holding numbers matching the Portfolio screens, the
+  // emergency reserve's individual lines, and the money modules when the
+  // view passed them. All optional — absent collections stay undefined and
+  // the pack simply omits those sections.
+  accountsDetail?: Array<{
+    id: string;
+    platformName: string;
+    accountType: string;
+    valueBase: number;
+    costBase: number;
+    capitalBase: number;
+    pnlBase: number | null;
+    returnPct: number | null;
+  }>;
+  holdingsDetail?: Array<{
+    id: string;
+    accountId: string;
+    accountName: string;
+    symbol: string;
+    assetClass: string;
+    currency: string;
+    units: number;
+    entryPrice: number;
+    price: number | null;
+    valueBase: number;
+    costBase: number;
+    pnlBase: number;
+    pnlPct: number | null;
+    weightPct: number;
+  }>;
+  emergencyLines?: Array<{ name: string; kind: 'account' | 'manual'; valueBase: number; liquid: boolean }>;
+  budgetsBrief?: Array<{ category: string; capBase: number; period: string; spentBase: number }>;
+  recurringBrief?: Array<{ name: string; amountBase: number; period: string; nextDue: string }>;
+  liabilitiesBrief?: Array<{ name: string; balanceBase: number; minPaymentBase: number; apr: number }>;
+  goalsBrief?: Array<{ name: string; targetBase: number; fundedBase: number; deadline: string }>;
 }
 
 const round = (n: number, d = 0): number => {
@@ -310,6 +363,7 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   // the view computed them — otherwise the block is omitted and the coach
   // must not invent a cushion number.
   let emergencyBrief: CoachBrief['emergency'];
+  let emergencyLines: CoachBrief['emergencyLines'];
   if (emergency) {
     const res = computeEmergency({
       emergency,
@@ -332,11 +386,175 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
       investedValue: round(res.investedValue, 2),
       lineCount: res.lines.length,
     };
+    emergencyLines = res.lines.map((l) => ({
+      name: l.name,
+      kind: l.kind,
+      valueBase: round(l.valueBase, 2),
+      liquid: l.liquid,
+    }));
   }
+
+  // Complete-picture detail (spec §1): effective per-account numbers via
+  // portfolioPnl — the same values the Portfolio screens show (broker-
+  // predicted override, contribution-based capital) — plus per-holding
+  // detail from the summary lines. Falls back to per-account sums derived
+  // from holdings+quotes when no summary is available.
+  const nowMs = now ?? Date.now();
+  const baseCode = prefs.baseCurrency;
+  const rateToBase = (code: string): number => {
+    if (code === baseCode) return 1;
+    if (!fx) return 1;
+    const v = fxService.toBase(1, code, fx);
+    return Number.isFinite(v) ? v : 0;
+  };
+  const accNameById = new Map(accounts.map((a) => [a.id, a.platformName]));
+  let accountsDetail: CoachBrief['accountsDetail'] = [];
+  let holdingsDetail: CoachBrief['holdingsDetail'] = [];
+  let effectiveNetWorth: number | null = null;
+  if (portfolio) {
+    const pnl = portfolioPnl(portfolio, accounts, ctx.contributions ?? [], {
+      now: nowMs,
+      rateToBase: fx ? rateToBase : undefined,
+    });
+    effectiveNetWorth = pnl.totalValueBase;
+    accountsDetail = pnl.accounts.map((l) => ({
+      id: l.account.id,
+      platformName: l.account.platformName,
+      accountType: l.account.accountType,
+      valueBase: round(l.valueBase, 2),
+      costBase: round(l.costBase, 2),
+      capitalBase: round(l.capitalBase, 2),
+      pnlBase: l.pnlBase != null && Number.isFinite(l.pnlBase) ? round(l.pnlBase, 2) : null,
+      // Cost-basis return is the UI's primary per-account figure; fall back
+      // to the capital-based return when no cost basis is recorded.
+      returnPct:
+        l.costReturnPct != null && Number.isFinite(l.costReturnPct)
+          ? round(l.costReturnPct, 1)
+          : l.returnPct != null && Number.isFinite(l.returnPct)
+            ? round(l.returnPct, 1)
+            : null,
+    }));
+    const totalForWeight = portfolio.totalValueBase > 0 ? portfolio.totalValueBase : totalVal;
+    holdingsDetail = portfolio.byAccount.flatMap((al) =>
+      al.lines.map((line) => {
+        const h = line.holding;
+        const costBase = Number.isFinite(line.costBase) ? line.costBase : 0;
+        const valueBase = Number.isFinite(line.valueBase) ? line.valueBase : 0;
+        return {
+          id: h.id,
+          accountId: h.accountId,
+          accountName: accNameById.get(h.accountId) ?? al.account.platformName,
+          symbol: h.symbol,
+          assetClass: h.assetClass,
+          currency: line.currency,
+          units: Number.isFinite(h.units) ? h.units : 0,
+          entryPrice: Number.isFinite(h.averageEntryPrice) ? h.averageEntryPrice : 0,
+          price: line.quote?.price ?? (Number.isFinite(h.currentPriceLocal) ? h.currentPriceLocal! : null),
+          valueBase: round(valueBase, 2),
+          costBase: round(costBase, 2),
+          pnlBase: round(valueBase - costBase, 2),
+          pnlPct: costBase > 0 ? round(((valueBase - costBase) / costBase) * 100, 1) : null,
+          weightPct: totalForWeight > 0 ? round((valueBase / totalForWeight) * 100, 1) : 0,
+        };
+      }),
+    );
+  } else {
+    holdingsDetail = holdings.map((h) => {
+      const q = quotes[h.symbol];
+      const priceBase = q?.price ?? h.currentPriceBase ?? 0;
+      const units = Number.isFinite(h.units) ? h.units : 0;
+      const valueBase = priceBase * units;
+      const entry = Number.isFinite(h.averageEntryPrice) ? h.averageEntryPrice : 0;
+      const cur = h.holdingCurrency;
+      const costBase = entry * units * rateToBase(cur);
+      return {
+        id: h.id,
+        accountId: h.accountId,
+        accountName: accNameById.get(h.accountId) ?? '',
+        symbol: h.symbol,
+        assetClass: h.assetClass,
+        currency: cur,
+        units,
+        entryPrice: entry,
+        price: q?.price ?? (Number.isFinite(h.currentPriceLocal) ? h.currentPriceLocal! : null),
+        valueBase: round(valueBase, 2),
+        costBase: round(costBase, 2),
+        pnlBase: round(valueBase - costBase, 2),
+        pnlPct: costBase > 0 ? round(((valueBase - costBase) / costBase) * 100, 1) : null,
+        weightPct: totalVal > 0 ? round((valueBase / totalVal) * 100, 1) : 0,
+      };
+    });
+    accountsDetail = accounts.map((a) => {
+      const lines = holdingsDetail!.filter((x) => x.accountId === a.id);
+      const valueBase = lines.reduce((s, x) => s + x.valueBase, 0);
+      const costBase = lines.reduce((s, x) => s + x.costBase, 0);
+      const capitalBase =
+        typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
+          ? a.initialDepositBase
+          : 0;
+      return {
+        id: a.id,
+        platformName: a.platformName,
+        accountType: a.accountType,
+        valueBase: round(valueBase, 2),
+        costBase: round(costBase, 2),
+        capitalBase: round(capitalBase, 2),
+        pnlBase: capitalBase > 0 ? round(valueBase - capitalBase, 2) : null,
+        returnPct: costBase > 0 ? round(((valueBase - costBase) / costBase) * 100, 1) : null,
+      };
+    });
+  }
+
+  // Money-module facts (budgets/recurring/liabilities/goals), only when the
+  // view passed those collections. Spent-in-period: calendar month (UTC)
+  // for monthly budgets, rolling 30d otherwise — a local approximation in
+  // the spirit of the brief (exact budget math lives in insights/budgets).
+  const budgetsBrief = ctx.budgets?.length
+    ? ctx.budgets.map((b) => {
+        const spentBase = expenses.reduce((s, e) => {
+          if (e.category !== b.category || e.category === 'Income') return s;
+          if (!Number.isFinite(e.timestamp) || !Number.isFinite(e.baseAmount)) return s;
+          const d = new Date(e.timestamp);
+          const inPeriod =
+            b.period === 'monthly'
+              ? d.getUTCFullYear() === new Date(nowMs).getUTCFullYear() &&
+                d.getUTCMonth() === new Date(nowMs).getUTCMonth()
+              : e.timestamp >= nowMs - 30 * 86400000 && e.timestamp <= nowMs;
+          return inPeriod ? s + e.baseAmount : s;
+        }, 0);
+        return { category: b.category, capBase: round(b.cap, 2), period: b.period, spentBase: round(spentBase, 2) };
+      })
+    : undefined;
+  const recurringBrief = ctx.recurring?.length
+    ? ctx.recurring
+        .filter((r) => r.active)
+        .map((r) => ({
+          name: r.name,
+          amountBase: round(r.baseAmount, 2),
+          period: r.period,
+          nextDue: Number.isFinite(r.nextDue) ? new Date(r.nextDue).toISOString().slice(0, 10) : '',
+        }))
+    : undefined;
+  const liabilitiesBrief = ctx.liabilities?.length
+    ? ctx.liabilities.map((l) => ({
+        name: l.name,
+        balanceBase: round(l.balance, 2),
+        minPaymentBase: round(l.minPayment, 2),
+        apr: l.apr,
+      }))
+    : undefined;
+  const goalsBrief = ctx.goals?.length
+    ? ctx.goals.map((g) => ({
+        name: g.name,
+        targetBase: round(g.target, 2),
+        fundedBase: round(g.funded, 2),
+        deadline: g.deadline != null && Number.isFinite(g.deadline) ? new Date(g.deadline).toISOString().slice(0, 10) : '',
+      }))
+    : undefined;
 
   return {
     baseCurrency: prefs.baseCurrency,
-    netWorthBase: round(portfolio?.totalValueBase ?? totalVal, 2),
+    netWorthBase: round(effectiveNetWorth ?? portfolio?.totalValueBase ?? totalVal, 2),
     portfolioReturnPct: portfolio?.totalReturnPct != null ? round(portfolio.totalReturnPct, 1) : null,
     allocationPct,
     topHolding: topH && totalVal > 0
@@ -374,6 +592,13 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
     // against the same list (threaded in by coachAsk).
     categories: categories.map((c) => c.name),
     emergency: emergencyBrief,
+    accountsDetail,
+    holdingsDetail,
+    emergencyLines,
+    budgetsBrief,
+    recurringBrief,
+    liabilitiesBrief,
+    goalsBrief,
     // Portfolio strategy (FAMED_STRATEGIES key or 'custom'). The coach is told
     // to anchor new-money advice to this target allocation — so it stops
     // inventing a target out of thin air.
