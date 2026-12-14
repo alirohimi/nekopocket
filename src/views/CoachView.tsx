@@ -15,6 +15,7 @@ import { coachAsk, applyAction as applyAiAction, type Action } from '../ai';
 import type { CoachContext } from '../ai/coach';
 import type { CoachThread } from '../domain/types';
 import {
+  IArrowDown,
   IArrowUp,
   ICheck,
   IClose,
@@ -311,6 +312,7 @@ export function CoachView() {
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true,
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showScrollFab, setShowScrollFab] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -339,7 +341,26 @@ export function CoachView() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
+    setShowScrollFab(false);
   }, [coachMessages.length, activeCoachThread, pending]);
+
+  // Floating scroll-to-bottom button (ChatGPT-style): visible only while the
+  // reader is scrolled up inside a long thread.
+  const onFeedScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollFab((prev) => {
+      const next = dist > 80;
+      return prev === next ? prev : next;
+    });
+  };
+  const scrollFeedToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+  };
 
   // Auto-grow textarea cleanly up to 160px.
   useEffect(() => {
@@ -536,8 +557,9 @@ export function CoachView() {
           </div>
         </header>
 
-        {/* Scrollable message canvas */}
-        <div className="gem-scroll" ref={scrollRef}>
+        {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
+        <div className="gem-scroll-wrap">
+        <div className="gem-scroll" ref={scrollRef} onScroll={onFeedScroll}>
           <div className="gem-col">
             {!hasMessages ? (
               <div className="gem-welcome">
@@ -642,6 +664,17 @@ export function CoachView() {
               </div>
             )}
           </div>
+        </div>
+        {hasMessages && showScrollFab && (
+          <button
+            type="button"
+            className="gem-scroll-fab"
+            aria-label="Scroll to bottom"
+            onClick={scrollFeedToBottom}
+          >
+            <IArrowDown size={16} />
+          </button>
+        )}
         </div>
 
         {/* Pending Action Confirm Card + Floating Gemini Composer */}

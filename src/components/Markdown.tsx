@@ -62,8 +62,8 @@ function renderBlock(b: Block, key: string): ReactNode {
     case 'p':
       return <p key={key}>{inls(b.inls)}</p>;
     case 'h':
-      // Compact heading inside a chat bubble: same size as strong text,
-      // just heavier — not a page <h2> that would re-flow the layout.
+      // Heading inside a chat reply: steps up from body text (see .md-h in
+      // theme.css) so long answers scan like GPT's formatted responses.
       return (
         <p key={key} className="md-h">
           {inls(b.inls)}

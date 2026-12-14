@@ -812,10 +812,24 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 }
 @media (min-width: 900px) { .gem-mobile-only { display: none; } }
 
+.gem-scroll-wrap {
+  flex: 1; min-height: 0; position: relative;
+  display: flex;
+}
 .gem-scroll {
   flex: 1; overflow-y: auto;
   padding: 20px 16px 12px;
 }
+.gem-scroll-fab {
+  position: absolute; left: 50%; bottom: 12px; z-index: 6;
+  transform: translateX(-50%);
+  width: 36px; height: 36px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--card-2); border: 1px solid var(--line-2);
+  color: var(--text); box-shadow: var(--shadow);
+  cursor: pointer; transition: background .12s;
+}
+.gem-scroll-fab:hover { background: var(--bg-3); }
 .gem-col {
   width: 100%; max-width: 780px; margin: 0 auto;
 }
@@ -914,8 +928,8 @@ html[data-theme='light'] .gem-user-bubble {
 }
 .gem-ai-body { flex: 1; min-width: 0; }
 .gem-ai-prose {
-  font-size: 16.5px; line-height: 1.65; color: var(--text);
-  word-break: break-word;
+  font-size: 17px; line-height: 1.6; color: var(--text);
+  word-break: break-word; text-wrap: pretty;
 }
 .gem-ai-foot {
   display: flex; align-items: center; gap: 4px;
@@ -1040,14 +1054,17 @@ html[data-theme='light'] .gem-user-bubble {
 }
 
 
-/* Markdown inside ChatGPT-style response: ~1em paragraph rhythm, plain sans headings */
-.gem-ai-prose .md * + * { margin-top: 14px; }
-.gem-ai-prose .md p { margin: 0; }
+/* Markdown inside ChatGPT-style response: 1em paragraph rhythm; headings
+   step up clearly from body text (1.4em bold) with extra air before them */
+.gem-ai-prose .md > * { margin: 0; }
+.gem-ai-prose .md > * + * { margin-top: 16px; }
 .gem-ai-prose .md-h {
-  margin: 4px 0 0; font-size: 17px; font-weight: 650; color: var(--text);
+  margin: 0; font-size: 1.4em; font-weight: 700; line-height: 1.3; color: var(--text);
   font-family: inherit;
 }
-.gem-ai-prose .md-list, .gem-ai-prose .md-list ul, .gem-ai-prose .md-list ol { margin: 4px 0 0; padding-left: 24px; }
+.gem-ai-prose .md * + .md-h { margin-top: 22px; }
+.gem-ai-prose .md-list, .gem-ai-prose .md-list ul, .gem-ai-prose .md-list ol { margin: 0; padding-left: 24px; }
+.gem-ai-prose .md * + .md-list { margin-top: 16px; }
 .gem-ai-prose .md-list li { margin: 6px 0; }
 .gem-ai-prose .md blockquote {
   margin: 6px 0; padding: 6px 12px;

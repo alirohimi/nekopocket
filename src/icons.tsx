@@ -215,6 +215,13 @@ export const IArrowUp = (p: P) => (
   </S>
 );
 
+export const IArrowDown = (p: P) => (
+  <S {...p}>
+    <path d="M12 5v14" />
+    <path d="m6.5 13.5 5.5 5.5 5.5-5.5" />
+  </S>
+);
+
 export const ISidebar = (p: P) => (
   <S {...p}>
     <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
