@@ -1110,6 +1110,14 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 @media (min-width: 900px) {
   .gem-input-bar { max-width: none; margin: 0; padding: 10px 20px 14px; }
 }
+/* Phones: the side-by-side row squeezes the textarea to ~200px. Stack it:
+   full-width field on top, attach/send on their own row below. The matching
+   min-height override lives after the (pointer: coarse) textarea rule. */
+@media (max-width: 639px) {
+  .gem-input-bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px 12px; }
+  .gem-textarea-row { flex: none; width: 100%; }
+  .gem-input-bar-actions { width: 100%; justify-content: space-between; align-items: center; }
+}
 .gem-textarea-row {
   flex: 1; min-width: 0; position: relative;
   display: flex; flex-direction: column; gap: 6px;
@@ -1128,6 +1136,11 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 .gem-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 @media (pointer: coarse) {
   .gem-textarea { font-size: 16px; min-height: 92px; }
+}
+/* Phone widths: full-width field starts at ~2 lines instead of the coarse
+   92px tower; the auto-grow effect in CoachView expands it as text wraps. */
+@media (max-width: 639px) {
+  .gem-textarea { min-height: 64px; }
 }
 .gem-tool-btn {
   width: 40px; height: 40px; border-radius: 10px;
