@@ -593,6 +593,136 @@ describe('rules-tier history answers (Task 6)', () => {
   });
 });
 
+describe('final-review fixes (2026-12-15 review)', () => {
+  it('pack ACCOUNTS lines carry the account id (add_holdings grounding)', () => {
+    const pack = buildContextPack(buildBrief(ctxWithBtcHolding()));
+    const accSection = pack.slice(pack.indexOf('## ACCOUNTS'), pack.indexOf('## HOLDINGS'));
+    expect(accSection).toContain('acc-hata');
+  });
+
+  it('netWorthBase is the effective invested total even without recorded capital', () => {
+    // No initialDepositBase, no contributions: portfolioPnl's capital-filtered
+    // total is 0, but the screens (Dashboard sum of non-subView lines) show
+    // the quote value. The coach must agree with the screens.
+    const brief = buildBrief(ctxWithBtcHolding());
+    expect(brief.netWorthBase).toBe(100000);
+    expect(brief.accountsDetail![0].valueBase).toBe(100000);
+  });
+
+  it('budgetsBrief uses the budgets engine monthly-equivalent cap', () => {
+    const brief = buildBrief(
+      ctx({
+        budgets: [{ id: 'b1', category: 'Food', cap: 700, period: 'weekly', rollover: false, createdAt: 0 }] as never,
+        expenses: [
+          { id: 'e1', category: 'Food', merchant: 'Cafe', baseAmount: 1000, originalAmount: 1000, originalCurrency: 'MYR', baseCurrency: 'MYR', fxRate: 1, timestamp: Date.now(), paymentMethod: 'card', source: 'manual' } as never,
+        ],
+        now: FIXTURE_NOW,
+      }),
+    );
+    expect(brief.budgetsBrief![0].capBase).toBeCloseTo(700 * 4.345, 1);
+    expect(brief.budgetsBrief![0].spentBase).toBe(1000);
+  });
+
+  it('rules: merchant miss answers honestly instead of falling through to net-worth', () => {
+    const fb = coachFallback('how much have I spent at RareBoutique?', buildBrief(ctx({ expenses: multiYearRows(), now: FIXTURE_NOW })));
+    expect(fb.text).toContain('No tracked spend');
+    expect(fb.text).not.toContain('net worth is');
+  });
+
+  it('rules: "biggest holding" is not answered with the largest expense', () => {
+    const fb = coachFallback('what is my biggest holding?', buildBrief(ctx({ expenses: multiYearRows(), now: FIXTURE_NOW })));
+    expect(fb.text).not.toContain('largest tracked expense');
+  });
+
+  it('rules: income question with a year answers income, not period spend', () => {
+    const fb = coachFallback('how much income in 2026?', buildBrief(ctx({ expenses: multiYearRows(), now: FIXTURE_NOW })));
+    expect(fb.text).toContain('Tracked income');
+  });
+
+  it('diff: duplicate-symbol adds combine into one weighted lot', () => {
+    const diff = diffHoldingsAgainstScreenshot(
+      [],
+      [
+        { accountName: 'Hata', symbol: 'BTCMYR', currency: 'MYR', units: 1, entryPrice: 100 },
+        { accountName: 'Hata', symbol: 'BTC', currency: 'MYR', units: 2, entryPrice: 200 },
+      ],
+      [hataAccount()],
+    );
+    expect(diff.adds).toHaveLength(1);
+    expect(diff.adds[0].symbol).toBe('BTC');
+    expect(diff.adds[0].units).toBe(3);
+    expect(diff.adds[0].entryPrice).toBeCloseTo(500 / 3, 6);
+  });
+
+  it('mergeLots: second lot chains onto the first even when store reads are stale', () => {
+    // Simulates the real store: getHoldings() does NOT reflect addHolding/
+    // updateHolding writes synchronously (functional setVault composes).
+    const seed = [
+      { id: 'h-btc', accountId: 'acc-1', symbol: 'BTC', assetClass: 'crypto', holdingCurrency: 'MYR', units: 0.5, averageEntryPrice: 300000 },
+    ];
+    const added: Array<Record<string, unknown>> = [];
+    const updates: Array<[string, Record<string, unknown>]> = [];
+    const store: ActionStore = {
+      addAccount: () => 'acc-new',
+      addHolding: (i) => {
+        const h = { id: `new-${added.length + 1}`, ...i } as Record<string, unknown>;
+        added.push(h);
+        return h.id as string;
+      },
+      getAccounts: () => [{ id: 'acc-1', platformName: 'Hata', accountType: 'crypto' } as never],
+      getHoldings: () => seed as never, // stale: never includes `added`
+      updateHolding: (id, patch) => {
+        updates.push([id, patch as Record<string, unknown>]);
+      },
+      updateAccount: () => {},
+      addExpense: () => 'e1',
+      editExpense: () => {},
+      deleteExpense: () => {},
+      getExpenses: () => [],
+      getCategories: () => [],
+    };
+    applyAction(store, {
+      action: 'add_holdings',
+      accountId: 'acc-1',
+      holdings: [
+        { symbol: 'SOL', assetClass: 'crypto', currency: 'MYR', units: 10, entryPrice: 700 },
+        { symbol: 'SOL', assetClass: 'crypto', currency: 'MYR', units: 5, entryPrice: 800 },
+      ],
+    });
+    expect(added).toHaveLength(1);
+    expect(updates).toHaveLength(1);
+    expect(updates[0][1]).toMatchObject({ units: 15 });
+    expect(updates[0][1].averageEntryPrice as number).toBeCloseTo(11000 / 15, 6);
+  });
+
+  it('confirm-card detail names the expense/holding being changed (not just UUIDs)', async () => {
+    const { actionDetail } = await import('../src/views/CoachView');
+    const expenses = [
+      { id: 'e1', merchant: 'GrabFood', category: 'Food', originalAmount: 42.5, originalCurrency: 'MYR', timestamp: Date.parse('2024-03-10T12:00:00Z') },
+    ] as never;
+    const holdings = [{ id: 'h1', symbol: 'BTC', units: 0.5, averageEntryPrice: 300000 }] as never;
+    const del = actionDetail({ action: 'delete_expense', targetId: 'e1' }, expenses, holdings);
+    expect(del).toContain('GrabFood');
+    expect(del).toContain('42.5');
+    expect(del).toContain('2024-03-10');
+    const edit = actionDetail(
+      { action: 'edit_expense', targetId: 'e1', patches: { amount: 45 } },
+      expenses,
+      holdings,
+    );
+    expect(edit).toContain('GrabFood');
+    expect(edit).toContain('42.5');
+    expect(edit).toContain('45');
+    const patch = actionDetail(
+      { action: 'holding_patch', targetId: 'h1', patches: { units: 0.6 } },
+      expenses,
+      holdings,
+    );
+    expect(patch).toContain('BTC');
+    expect(patch).toContain('0.6');
+  });
+});
+
 describe('brief detail (Task 1)', () => {
   it('accountsDetail uses effective (broker-predicted) values, not raw quote totals', () => {
     const brief = buildBrief(ctxWithBrokerCalibratedAccount());

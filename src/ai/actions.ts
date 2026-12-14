@@ -690,16 +690,26 @@ function mergeLots(
   accountId: string,
   holdings: ProposedHolding[],
 ): { added: number; mergedCount: number } {
-  // Track lots we've merged this run so a later line can chain onto the
-  // same updated units/cost instead of re-reading stale store state.
+  // Track lots we've merged/added this run so a later line can chain onto
+  // the same updated units/cost instead of re-reading stale store state.
+  // The real store's functional setVault updates compose, but reads via
+  // getHoldings() don't refresh synchronously — without this chain a
+  // second lot for the same symbol would merge against pre-add units and
+  // silently overwrite the first lot's units (review I4).
   const merged = new Map<string, { units: number; cost: number }>();
+  const tracked = new Map<string, { id: string; units: number; cost: number }>();
   let added = 0;
   let mergedCount = 0;
   for (const h of holdings) {
-    // Look for an existing lot in the store: same account + symbol + currency.
-    const prior = store.getHoldings().find(
-      (x) => x.accountId === accountId && x.symbol === h.symbol && x.holdingCurrency === h.currency,
-    );
+    const lotKey = `${accountId}|${h.symbol}|${h.currency}`;
+    const chained = tracked.get(lotKey);
+    // Look for an existing lot: in-run tracked lots first (stale-proof),
+    // then the store (same account + symbol + currency).
+    const prior = chained
+      ? { id: chained.id, units: chained.units, averageEntryPrice: chained.cost }
+      : store.getHoldings().find(
+          (x) => x.accountId === accountId && x.symbol === h.symbol && x.holdingCurrency === h.currency,
+        );
     const newCost = Number.isFinite(h.entryPrice) ? h.entryPrice : 0;
 
     if (prior) {
@@ -718,11 +728,12 @@ function mergeLots(
         averageEntryPrice: avg,
       });
       merged.set(prior.id, { units: totalUnits, cost: avg });
+      tracked.set(lotKey, { id: prior.id, units: totalUnits, cost: avg });
       mergedCount++;
       continue;
     }
 
-    store.addHolding({
+    const id = store.addHolding({
       accountId,
       symbol: h.symbol,
       assetClass: h.assetClass,
@@ -732,6 +743,7 @@ function mergeLots(
       currentPriceLocal: h.currentPrice ?? newCost,
       currentPriceBase: h.currentPrice ?? newCost,
     });
+    tracked.set(lotKey, { id, units: h.units, cost: newCost });
     added++;
   }
   return { added, mergedCount };

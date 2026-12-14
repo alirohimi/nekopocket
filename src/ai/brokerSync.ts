@@ -323,6 +323,17 @@ export function diffHoldingsAgainstScreenshot(
       skipped.push(r.symbol);
       continue;
     }
+    // Dedupe adds by normalized symbol (e.g. BTCMYR + BTC rows): combine
+    // into one weighted-average lot instead of two rows for one position.
+    const prevAdd = adds.find((a) => a.symbol === sym);
+    if (prevAdd) {
+      const totalUnits = prevAdd.units + r.units;
+      prevAdd.entryPrice =
+        (prevAdd.entryPrice * prevAdd.units + derivedEntry * r.units) / totalUnits;
+      prevAdd.units = totalUnits;
+      if (r.currentPrice != null) prevAdd.currentPrice = r.currentPrice;
+      continue;
+    }
     adds.push({
       symbol: sym,
       assetClass: inferredClass(r),

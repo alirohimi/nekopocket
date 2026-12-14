@@ -80,18 +80,75 @@ function actionTitle(a: Action): string {
   }
 }
 
-function actionDetail(a: Action): string {
+export function actionDetail(
+  a: Action,
+  expenses: Array<{
+    id: string;
+    merchant?: string;
+    category?: string;
+    originalAmount?: number;
+    originalCurrency?: string;
+    timestamp?: number;
+  }> = [],
+  holdings: Array<{
+    id: string;
+    symbol?: string;
+    units?: number;
+    averageEntryPrice?: number;
+    holdingCurrency?: string;
+  }> = [],
+): string {
   switch (a.action) {
     case 'create_portfolio':
       return `${a.platformName} (${a.accountType}) · ${a.holdings.length} holding${a.holdings.length === 1 ? '' : 's'}`;
     case 'add_expense':
       return `${a.merchant} · ${a.category} · ${a.amount.toLocaleString()} ${a.currency} · via ${a.paymentMethod}`;
-    case 'edit_expense':
-      return `expense ${a.targetId} · changing ${Object.keys(a.patches).join(', ')}`;
-    case 'delete_expense':
-      return `expense ${a.targetId}`;
-    case 'holding_patch':
-      return `holding ${a.targetId} · changing ${Object.keys(a.patches).join(', ')}`;
+    case 'edit_expense': {
+      // Name the actual row being changed (merchant — amount — date) plus
+      // old → new values: with matched old transactions the confirm card is
+      // the user's only chance to catch a wrong target (review I1).
+      const e = expenses.find((x) => x.id === a.targetId);
+      if (!e) return `expense ${a.targetId} · changing ${Object.keys(a.patches).join(', ')}`;
+      const when = Number.isFinite(e.timestamp) ? new Date(e.timestamp!).toISOString().slice(0, 10) : '';
+      const base = `${e.merchant || 'unknown'} — ${e.originalAmount} ${e.originalCurrency ?? ''}${when ? ` — ${when}` : ''}`;
+      const changes: string[] = [];
+      if (a.patches.amount !== undefined) changes.push(`${e.originalAmount} → ${a.patches.amount}`);
+      if (a.patches.category !== undefined) changes.push(`${e.category} → ${a.patches.category}`);
+      if (a.patches.merchant !== undefined) changes.push(`${e.merchant} → ${a.patches.merchant}`);
+      if (a.patches.currency !== undefined) changes.push(`${e.originalCurrency} → ${a.patches.currency}`);
+      if (a.patches.timestamp !== undefined) {
+        changes.push(`${when} → ${new Date(a.patches.timestamp).toISOString().slice(0, 10)}`);
+      }
+      const others = Object.keys(a.patches).filter(
+        (k) => !['amount', 'category', 'merchant', 'currency', 'timestamp'].includes(k),
+      );
+      if (others.length) changes.push(`changing ${others.join(', ')}`);
+      return changes.length ? `${base} · ${changes.join(' · ')}` : base;
+    }
+    case 'delete_expense': {
+      const e = expenses.find((x) => x.id === a.targetId);
+      if (!e) return `expense ${a.targetId}`;
+      const when = Number.isFinite(e.timestamp) ? new Date(e.timestamp!).toISOString().slice(0, 10) : '';
+      return `${e.merchant || 'unknown'} — ${e.originalAmount} ${e.originalCurrency ?? ''}${when ? ` — ${when}` : ''}`;
+    }
+    case 'holding_patch': {
+      const h = holdings.find((x) => x.id === a.targetId);
+      if (!h) return `holding ${a.targetId} · changing ${Object.keys(a.patches).join(', ')}`;
+      const changes: string[] = [];
+      if (a.patches.units !== undefined) changes.push(`units ${h.units} → ${a.patches.units}`);
+      if (a.patches.entryPrice !== undefined) {
+        changes.push(`entry ${h.averageEntryPrice} → ${a.patches.entryPrice}`);
+      }
+      if (a.patches.symbol !== undefined) changes.push(`${h.symbol} → ${a.patches.symbol}`);
+      if (a.patches.currency !== undefined) {
+        changes.push(`${h.holdingCurrency} → ${a.patches.currency}`);
+      }
+      const others = Object.keys(a.patches).filter(
+        (k) => !['units', 'entryPrice', 'symbol', 'currency'].includes(k),
+      );
+      if (others.length) changes.push(`changing ${others.join(', ')}`);
+      return `${h.symbol ?? a.targetId} · ${changes.length ? changes.join(' · ') : 'no changes'}`;
+    }
     case 'add_holdings':
       return `${a.holdings.length} holding${a.holdings.length === 1 ? '' : 's'} to an existing account`;
     case 'sync_holdings':
@@ -339,6 +396,11 @@ export function CoachView() {
       categories: store.categories,
       emergency: vault.emergency,
       fx: live.fx,
+      contributions: vault.contributions ?? [],
+      budgets: vault.budgets,
+      recurring: vault.recurring,
+      liabilities: vault.liabilities,
+      goals: vault.savingsGoals,
     };
   }, [vault, live.quotes, live.portfolio, live.fx, store.categories]);
 
@@ -677,7 +739,7 @@ export function CoachView() {
                   <span className="muted small">not applied yet</span>
                 </div>
                 <p className="muted small" style={{ margin: '0 0 8px' }}>
-                  {actionDetail(pendingAction)}
+                  {actionDetail(pendingAction, store.vault?.expenses ?? [], store.vault?.holdings ?? [])}
                 </p>
                 {pendingAction.action === 'create_portfolio' ||
                 pendingAction.action === 'add_holdings' ||

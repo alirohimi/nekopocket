@@ -36,6 +36,7 @@ import type {
 import { fxService, type RatesForBase } from '../services/fx';
 import type { PortfolioSummary } from './portfolio';
 import { portfolioPnl } from '../insights/autoinvest';
+import { budgetLine } from '../insights/budgets';
 import { spendOverLastDays } from './advisor';
 import type { LLMConfig } from './categorize';
 import { callLLM as callLLMDefault, callLLM } from './categorize';
@@ -434,7 +435,10 @@ export function buildContextPack(brief: CoachBrief, history?: CoachMessage[]): s
   if (brief.accountsDetail && brief.accountsDetail.length > 0) {
     const lines = ['## ACCOUNTS'];
     for (const a of brief.accountsDetail) {
-      const segs = [a.platformName, fmtMoney(a.valueBase, cur)];
+      // Account id first — add_holdings targets it, and parseAction rejects
+      // any id not listed here (review Critical 1: without it the model's
+      // add_holdings could never validate).
+      const segs = [a.id, a.platformName, fmtMoney(a.valueBase, cur)];
       if (a.capitalBase > 0) segs.push(`deposits ${fmtMoney(a.capitalBase, cur)}`);
       if (a.pnlBase != null) {
         segs.push(
@@ -581,7 +585,7 @@ export function buildContextPack(brief: CoachBrief, history?: CoachMessage[]): s
       [
         '## BUDGETS',
         ...brief.budgetsBrief.map(
-          (b) => `- ${b.category} — spent ${fmtMoney(b.spentBase, cur)} of ${fmtMoney(b.capBase, cur)} (${b.period})`,
+          (b) => `- ${b.category} — spent ${fmtMoney(b.spentBase, cur)} of ${fmtMoney(b.capBase, cur)} cap (last 30d)`,
         ),
       ],
       1,
@@ -854,7 +858,13 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
       now: nowMs,
       rateToBase: fx ? rateToBase : undefined,
     });
-    effectiveNetWorth = pnl.totalValueBase;
+    // Dashboard-identical invested total: sum of non-subView account lines
+    // (broker-predicted where calibrated). NOT pnl.totalValueBase, which
+    // sums only capital-recorded accounts and collapses to 0 for a vault
+    // whose holdings have quote value but no recorded deposits (review C2).
+    effectiveNetWorth = pnl.accounts
+      .filter((l) => !l.account.isSubView)
+      .reduce((s, l) => s + (Number.isFinite(l.valueBase) ? l.valueBase : 0), 0);
     accountsDetail = pnl.accounts.map((l) => ({
       id: l.account.id,
       platformName: l.account.platformName,
@@ -944,23 +954,13 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   }
 
   // Money-module facts (budgets/recurring/liabilities/goals), only when the
-  // view passed those collections. Spent-in-period: calendar month (UTC)
-  // for monthly budgets, rolling 30d otherwise — a local approximation in
-  // the spirit of the brief (exact budget math lives in insights/budgets).
+  // view passed those collections. Budgets go through the budgets ENGINE
+  // (monthly-equivalent cap + trailing-30d spend) so coach and Budgets
+  // screen agree for weekly/daily/yearly caps too (review I3).
   const budgetsBrief = ctx.budgets?.length
     ? ctx.budgets.map((b) => {
-        const spentBase = expenses.reduce((s, e) => {
-          if (e.category !== b.category || e.category === 'Income') return s;
-          if (!Number.isFinite(e.timestamp) || !Number.isFinite(e.baseAmount)) return s;
-          const d = new Date(e.timestamp);
-          const inPeriod =
-            b.period === 'monthly'
-              ? d.getUTCFullYear() === new Date(nowMs).getUTCFullYear() &&
-                d.getUTCMonth() === new Date(nowMs).getUTCMonth()
-              : e.timestamp >= nowMs - 30 * 86400000 && e.timestamp <= nowMs;
-          return inPeriod ? s + e.baseAmount : s;
-        }, 0);
-        return { category: b.category, capBase: round(b.cap, 2), period: b.period, spentBase: round(spentBase, 2) };
+        const line = budgetLine(b, expenses, nowMs - 30 * 86400000);
+        return { category: b.category, capBase: round(line.cap, 2), period: b.period, spentBase: round(line.spent, 2) };
       })
     : undefined;
   const recurringBrief = ctx.recurring?.length
@@ -1131,17 +1131,26 @@ const money = (v: number, code: string): string =>
 const INTENTS: Intent[] = [
   {
     id: 'merchant-history',
-    match: /spent? (at|on|with)\b|how much .* (at|on) |total .* (at|on) /i,
+    // Spend-anchored ONLY ("spent at X"): a hit with no matching merchant
+    // must answer honestly instead of falling through to net-worth, whose
+    // "how much have I?" regex would otherwise swallow the question.
+    match: /spent? (at|on|with)\b|spending (at|on)\b/i,
     answer: (b, question) => {
-      const sh = b.spendingHistory;
-      if (!sh || sh.topMerchants.length === 0) return null;
       const q = question.toLowerCase();
-      const hit = sh.topMerchants.find((m) => {
-        const toks = m.merchant.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+      const merchantHit = (name: string): boolean => {
+        const toks = name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
         return toks.some((t) => t.length >= 3 && q.includes(t));
-      });
-      if (!hit) return null;
-      return `At ${hit.merchant} you've spent ${money(hit.totalBase, b.baseCurrency)} across ${hit.count} tracked transaction${hit.count === 1 ? '' : 's'}.`;
+      };
+      const hit = b.spendingHistory?.topMerchants.find((m) => merchantHit(m.merchant));
+      if (hit) {
+        return `At ${hit.merchant} you've spent ${money(hit.totalBase, b.baseCurrency)} across ${hit.count} tracked transaction${hit.count === 1 ? '' : 's'}.`;
+      }
+      const matched = (b.matchedExpenses ?? []).filter((m) => merchantHit(m.merchant));
+      if (matched.length > 0) {
+        const total = matched.reduce((s, m) => s + (Number.isFinite(m.amountBase) ? m.amountBase : 0), 0);
+        return `At ${matched[0].merchant} you've spent ${money(total, b.baseCurrency)} across ${matched.length} matched transaction${matched.length === 1 ? '' : 's'}.`;
+      }
+      return `No tracked spend at that merchant — it may be logged under a different name, or not logged yet.`;
     },
   },
   {
@@ -1171,6 +1180,15 @@ const INTENTS: Intent[] = [
       if (b.topHolding && b.topHolding.pct > 50)
         note += ` Your single largest position is ${b.topHolding.symbol} at ${b.topHolding.pct}% — when one holding can take the whole portfolio down with it, the portfolio is the holding.`;
       return `Your mix: ${list}.${note} The discipline is the point: decide the mix once, rebalance rarely, and let drift be your enemy.`;
+    },
+  },
+  {
+    id: 'income-history',
+    match: /income|salary|earn(ed|ings)?\b/i,
+    answer: (b) => {
+      const sh = b.spendingHistory;
+      if (!sh || sh.incomeAllTimeBase <= 0) return null;
+      return `Tracked income: ${money(sh.incomeAllTimeBase, b.baseCurrency)} all time, including ${money(sh.incomeLast90Base, b.baseCurrency)} in the last 90 days.`;
     },
   },
   {
@@ -1210,20 +1228,13 @@ const INTENTS: Intent[] = [
   },
   {
     id: 'largest-expense',
-    match: /largest|biggest/i,
+    // Expense context required: "biggest holding?" must not answer with the
+    // largest expense (review re-grade: wrong factual answer).
+    match: /largest (expense|spend|purchase)|biggest (expense|spend|purchase)/i,
     answer: (b) => {
       const l = b.spendingHistory?.largest[0];
       if (!l) return null;
       return `Your largest tracked expense is ${l.merchant || 'unknown'} — ${money(l.amountBase, b.baseCurrency)} on ${l.when} (${l.category}).`;
-    },
-  },
-  {
-    id: 'income-history',
-    match: /income|salary|earn(ed|ings)?\b/i,
-    answer: (b) => {
-      const sh = b.spendingHistory;
-      if (!sh || sh.incomeAllTimeBase <= 0) return null;
-      return `Tracked income: ${money(sh.incomeAllTimeBase, b.baseCurrency)} all time, including ${money(sh.incomeLast90Base, b.baseCurrency)} in the last 90 days.`;
     },
   },
   {
