@@ -17,23 +17,25 @@ const FRANKFURTER = 'https://api.frankfurter.app/latest?from=';
 const FX_TIMEOUT_MS = 10_000;
 
 /**
- * Static last-known approximations (1 unit of BASE = rate units of code).
- * Used ONLY when both live sources fail AND no in-session cache exists, so
- * `latest()` can never throw: a fully offline/first-load session still gets
- * usable approximate numbers (flagged source='offline') instead of a blank
- * KPI panel. These are approximations for display fallback, not quotes.
+ * Static last-known approximations, anchored per 1 USD (units of code per
+ * 1 USD). Used ONLY when both live sources fail AND no in-session cache
+ *  exists, so `latest()` can never throw: a fully offline/first-load
+ *  session still gets usable approximate numbers (flagged source='offline')
+ *  instead of a blank KPI panel. These are approximations for display
+ *  fallback, not quotes.
+ *
+ * Task: the anchor MUST cover every currency Settings offers
+ * (domain/enums CURRENCIES). The previous hand-written per-base matrix
+ * omitted IDR/THB/PHP/VND/INR/KRW/CHF entirely: with base=IDR and both
+ * endpoints down, rates collapsed to {IDR: 1}, every conversion went NaN,
+ * and the portfolio P&L read exactly 0 (the 2026-12-14 base-switch bug).
+ * Deriving any base table from this one anchor via retargetToBase keeps
+ * coverage automatic — add new Settings currencies HERE and nowhere else.
  */
-const OFFLINE_FALLBACK: Record<string, Record<string, number>> = {
-  USD: { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 155, MYR: 4.25, SGD: 1.35, AUD: 1.5, CAD: 1.36, HKD: 7.8, CNY: 7.2 },
-  EUR: { EUR: 1, USD: 1.09, GBP: 0.86, JPY: 168, MYR: 4.62, SGD: 1.47, AUD: 1.64, CAD: 1.48, HKD: 8.5, CNY: 7.85 },
-  GBP: { GBP: 1, USD: 1.27, EUR: 1.17, JPY: 196, MYR: 5.38, SGD: 1.72, AUD: 1.9, CAD: 1.73, HKD: 9.9, CNY: 9.1 },
-  JPY: { JPY: 1, USD: 0.0065, EUR: 0.006, GBP: 0.0051, MYR: 0.0274, SGD: 0.0087, AUD: 0.0097, CAD: 0.0088, HKD: 0.0503, CNY: 0.0465 },
-  MYR: { MYR: 1, USD: 0.235, EUR: 0.216, GBP: 0.186, JPY: 36.4, SGD: 0.317, AUD: 0.352, CAD: 0.321, HKD: 1.83, CNY: 1.69 },
-  SGD: { SGD: 1, USD: 0.74, EUR: 0.68, GBP: 0.58, JPY: 114, MYR: 3.15, AUD: 1.11, CAD: 1.01, HKD: 5.78, CNY: 5.34 },
-  AUD: { AUD: 1, USD: 0.66, EUR: 0.61, GBP: 0.53, JPY: 102, MYR: 2.84, SGD: 0.9, CAD: 0.9, HKD: 5.2, CNY: 4.79 },
-  CAD: { CAD: 1, USD: 0.74, EUR: 0.68, GBP: 0.58, JPY: 114, MYR: 3.12, SGD: 0.99, AUD: 1.11, HKD: 5.75, CNY: 5.3 },
-  HKD: { HKD: 1, USD: 0.128, EUR: 0.118, GBP: 0.101, JPY: 19.8, MYR: 0.546, SGD: 0.173, AUD: 0.192, CAD: 0.174, CNY: 0.924 },
-  CNY: { CNY: 1, USD: 0.139, EUR: 0.127, GBP: 0.11, JPY: 21.5, MYR: 0.592, SGD: 0.187, AUD: 0.209, CAD: 0.189, HKD: 1.08 },
+const OFFLINE_PER_USD: Record<string, number> = {
+  USD: 1, EUR: 0.92, GBP: 0.79, JPY: 155, MYR: 4.25, SGD: 1.35, AUD: 1.5,
+  CAD: 1.36, HKD: 7.8, CNY: 7.2, IDR: 16200, THB: 34, PHP: 58, VND: 25500,
+  INR: 88, KRW: 1380, CHF: 0.88,
 };
 
 export interface RatesForBase {
@@ -88,7 +90,10 @@ async function fetchER(base: string): Promise<RatesForBase> {
   const j = await res.json();
   if (!j || j.result !== 'success' || !j.rates) throw new Error('er-api bad shape');
   return {
-    base: j.base,
+    // er-api's payload field is `base_code` (there is no `base`) — reading
+    // j.base yielded undefined, so RatesForBase.base never matched the
+    // requested base and the in-session cache check could never hit.
+    base: j.base_code ?? j.base ?? base.toUpperCase(),
     rates: j.rates, // units of each currency per 1 base
     asOf: Date.now(),
     source: 'er-api',
@@ -180,14 +185,14 @@ export class CurrencyExchangeService {
       return { ...this.cache, source: 'cache' };
     }
     // Last resort: static approximations so the app never hard-breaks with
-    // zero network. `toBase`/`convert` will still return NaN for pairs the
-    // table doesn't cover — the aggregator is NaN-proof and shows '—'.
+    // zero network. Every Settings currency is covered by the USD anchor,
+    // so conversions stay finite (approximate) instead of collapsing to
+    // NaN -> 0. Truly unknown bases (not in Settings) keep the minimal
+    // self-only table: same-currency holdings still value, foreign ones
+    // show '—' rather than silently WRONG numbers.
     const b = base.toUpperCase();
-    const known = OFFLINE_FALLBACK[b];
-    // Unknown base: minimal table (only self = 1). Same-currency holdings
-    // still value correctly; foreign ones show '—' rather than silently
-    // WRONG numbers.
-    const rates: Record<string, number> = known ? { ...known } : { [b]: 1 };
+    const rates: Record<string, number> =
+      OFFLINE_PER_USD[b] !== undefined ? retargetToBase(OFFLINE_PER_USD, b) : { [b]: 1 };
     return { base: b, rates, asOf: Date.now(), source: 'offline' };
   }
 

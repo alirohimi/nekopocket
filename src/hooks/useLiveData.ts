@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import type { QuoteSnapshot } from '../domain/types';
 import { fxService, marketDataService, type RatesForBase } from '../services';
-import { buildPortfolio, type PortfolioSummary } from '../ai/portfolio';
+import { buildPortfolio, planQuoteWritebacks, type PortfolioSummary } from '../ai/portfolio';
 import { useVaultStore } from '../store/store';
 
 export interface LiveData {
@@ -84,6 +84,21 @@ export function useLiveData(): LiveData {
       code === base ? 1 : fxService.toBase(1, code, fx);
     return buildPortfolio(accounts, holdings, quotes, base, rateToBase);
   }, [store.vault, fx, quotes, base, accounts, holdings]);
+
+  // Persist live prices as the new fallback: without this write-back the
+  // stored price stays at the entry price forever, so any failed/lagging
+  // quote (429, timeout) makes P&L read 0. planQuoteWritebacks guards
+  // source/currency/allocation and skips <0.1% moves to avoid churn; it
+  // does not retrigger the fetch effect (its hash excludes prices).
+  useEffect(() => {
+    if (!fx || !base || Object.keys(quotes).length === 0) return;
+    const rateToBase = (code: string): number =>
+      code === base ? 1 : fxService.toBase(1, code, fx);
+    for (const p of planQuoteWritebacks(holdings, quotes, rateToBase)) {
+      store.updateHoldingPrice(p.id, p.local, p.base);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quotes, fx, base]);
 
   return {
     fx,

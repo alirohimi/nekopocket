@@ -95,6 +95,46 @@ export function valueInBase(
   return { valueBase, valueLocal, costBase, ok };
 }
 
+/**
+ * Plan `currentPriceLocal` write-backs from live quotes.
+ *
+ * Root cause of the "P&L reads 0" reports (2026-12-14): a holding's
+ * fallback price defaults to its ENTRY price at creation, and live quote
+ * prices were never written back (`updateHoldingPrice` had no callers).
+ * So the moment a live fetch failed or lagged (CoinGecko 429s are routine)
+ * — e.g. the refetch triggered by a base-currency switch — the portfolio
+ * fell back to the buy price and P&L read exactly 0. Writing each live
+ * price back as it arrives makes the fallback the LAST LIVE price instead.
+ *
+ * Only genuine live sources (coingecko/yahoo) in the holding's own
+ * currency qualify; cache/failed/manual quotes, allocation sleeves
+ * (priced off refPrice/NAV, not currentPriceLocal), and <0.1% moves are
+ * skipped so the 60s poll does not churn vault persists.
+ */
+export function planQuoteWritebacks(
+  holdings: InvestmentHolding[],
+  quotes: Record<string, QuoteSnapshot>,
+  rateToBase: (code: string) => number,
+): Array<{ id: string; local: number; base: number }> {
+  const out: Array<{ id: string; local: number; base: number }> = [];
+  for (const h of holdings) {
+    if (h.isAllocation) continue;
+    const q = quotes[h.symbol];
+    if (!q) continue;
+    if (q.source !== 'coingecko' && q.source !== 'yahoo') continue;
+    if (!Number.isFinite(q.price) || q.price <= 0) continue;
+    if (q.currency.toUpperCase() !== h.holdingCurrency.toUpperCase()) continue;
+    const stored = h.currentPriceLocal;
+    if (Number.isFinite(stored) && stored > 0 && Math.abs(q.price - stored) / stored <= 0.001) {
+      continue;
+    }
+    const r = rateToBase(q.currency);
+    const base = Number.isFinite(r) && r > 0 ? q.price * r : q.price;
+    out.push({ id: h.id, local: q.price, base });
+  }
+  return out;
+}
+
 export function buildPortfolio(
   accounts: InvestmentAccount[],
   holdings: InvestmentHolding[],
