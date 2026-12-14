@@ -6,7 +6,14 @@
 // ============================================================================
 
 import { describe, it, expect } from 'vitest';
-import { buildBrief, type CoachContext } from '../src/ai/coach';
+import {
+  buildBrief,
+  buildContextPack,
+  findRelevantExpenses,
+  periodAggregate,
+  PACK_CHAR_BUDGET,
+  type CoachContext,
+} from '../src/ai/coach';
 import { buildPortfolio } from '../src/ai/portfolio';
 import { fxService } from '../src/services/fx';
 import type { Category, InvestmentAccount, QuoteSnapshot } from '../src/domain/types';
@@ -199,6 +206,134 @@ describe('spending history (Task 2)', () => {
     expect(sh.months).toEqual([]);
     expect(sh.topMerchants).toEqual([]);
     expect(sh.largest).toEqual([]);
+  });
+});
+
+function fixtureExpenses() {
+  return [
+    expRow('exp-grabfood-mar', 'GrabFood', 'Food', 50, '2024-03-10'),
+    expRow('exp-cafe-mar', 'Cafe', 'Food', 40, '2024-03-15'),
+    expRow('exp-grab-mar', 'Grab', 'Transport', 30, '2024-03-20'),
+    expRow('exp-grabfood-jan26', 'GrabFood', 'Food', 70, '2026-01-08'),
+    expRow('exp-salary-dec', 'Employer', 'Income', 5000, '2026-12-01'),
+    expRow('exp-cafe-nov', 'Cafe', 'Food', 25, '2026-11-11'),
+  ];
+}
+
+function bigFixture() {
+  const rows: ReturnType<typeof expRow>[] = [];
+  for (let i = 0; i < 500; i++) {
+    rows.push(
+      expRow(`big-${i}`, 'CoffeeHouse', 'Food', 10 + (i % 40), new Date(Date.UTC(2025, i % 12, (i % 27) + 1)).toISOString().slice(0, 10)),
+    );
+  }
+  return rows;
+}
+
+describe('question-matched transactions (Task 3)', () => {
+  it('finder: merchant hint retrieves the old GrabFood row with its id', () => {
+    const rows = findRelevantExpenses(fixtureExpenses(), 'how much did I spend at GrabFood in March?');
+    expect(rows[0].id).toBe('exp-grabfood-mar');
+  });
+
+  it('finder: follow-up "delete that GrabFood charge" matches the merchant rows', () => {
+    const rows = findRelevantExpenses(fixtureExpenses(), 'delete that GrabFood charge');
+    expect(rows.map((r) => r.id)).toContain('exp-grabfood-mar');
+  });
+
+  it('finder: no hints -> empty; cap 25 respected on a 500-row hit set', () => {
+    expect(findRelevantExpenses(fixtureExpenses(), 'thanks')).toEqual([]);
+    expect(findRelevantExpenses(bigFixture(), 'coffee')).toHaveLength(25);
+  });
+
+  it('periodAggregate sums the exact hinted month beyond the 12-month series', () => {
+    const agg = periodAggregate(fixtureExpenses(), 'what did I spend in March 2024?', FIXTURE_NOW);
+    expect(agg).toMatchObject({ label: 'March 2024', count: 3 });
+    expect(agg!.totalBase).toBe(120);
+  });
+
+  it('periodAggregate: no date hint -> null', () => {
+    expect(periodAggregate(fixtureExpenses(), 'how much on food?', FIXTURE_NOW)).toBeNull();
+  });
+});
+
+describe('enriched pack (Task 3)', () => {
+  it('sections present, holdings capped top-25 by value with remainder note', () => {
+    const holdings = Array.from({ length: 300 }, (_, i) =>
+      ({
+        id: `h-${i}`,
+        accountId: 'acc-hata',
+        symbol: `H${i}`,
+        assetClass: 'crypto',
+        holdingCurrency: 'MYR',
+        units: 1,
+        averageEntryPrice: 100,
+        currentPriceBase: 100 + i,
+        currentPriceLocal: 100 + i,
+      }) as never,
+    );
+    const brief = buildBrief(ctx({ accounts: [hataAccount()], holdings }));
+    const pack = buildContextPack(brief);
+    expect(pack).toContain('## ACCOUNTS');
+    expect(pack).toContain('## HOLDINGS');
+    expect(pack).toContain('more holdings not shown');
+    // top holding by value is H299 (price 399) and must be listed first
+    const holdingsSection = pack.slice(pack.indexOf('## HOLDINGS'));
+    expect(holdingsSection.indexOf('H299')).toBeLessThan(holdingsSection.indexOf('H298'));
+  });
+
+  it('5,000-expense fixture stays within PACK_CHAR_BUDGET and keeps portfolio totals', () => {
+    const start = Date.UTC(2024, 0, 1);
+    const range = FIXTURE_NOW - start;
+    const expenses = Array.from({ length: 5000 }, (_, i) => {
+      const ts = start + ((i * 7919) % range);
+      return {
+        id: `e${i}`,
+        merchant: `Merchant${i % 50}`,
+        category: ['Food', 'Transport', 'Other'][i % 3],
+        baseAmount: 10 + (i % 200),
+        originalAmount: 10 + (i % 200),
+        originalCurrency: 'MYR',
+        baseCurrency: 'MYR',
+        fxRate: 1,
+        timestamp: ts,
+        paymentMethod: 'card',
+        source: 'manual',
+      } as never;
+    });
+    const base = buildBrief(ctx({ expenses, accounts: [hataAccount()], now: FIXTURE_NOW }));
+    const brief = {
+      ...base,
+      matchedExpenses: Array.from({ length: 25 }, (_, i) => ({
+        id: `m${i}`,
+        merchant: `VeryLongMerchantName${'x'.repeat(150)}${i}`,
+        category: 'Food',
+        amountBase: 100,
+        when: '2026-01-01',
+      })),
+    };
+    const history = Array.from({ length: 4 }, (_, i) => ({
+      id: `h${i}`,
+      role: i % 2 ? ('coach' as const) : ('user' as const),
+      text: 'long turn '.repeat(200),
+      at: FIXTURE_NOW,
+    }));
+    const pack = buildContextPack(brief, history);
+    expect(pack.length).toBeLessThanOrEqual(PACK_CHAR_BUDGET);
+    expect(pack).toContain('## PORTFOLIO');
+    expect(pack).toContain('Net worth');
+  });
+
+  it('empty brief still emits the original section order', () => {
+    const pack = buildContextPack(buildBrief(ctx()));
+    const idx = (s: string) => pack.indexOf(s);
+    for (const s of ['## PORTFOLIO', '## SPENDING', '## SAFETY CUSHION', '## RECENT', '## CATEGORIES']) {
+      expect(idx(s), s).toBeGreaterThan(-1);
+    }
+    expect(idx('## SPENDING')).toBeGreaterThan(idx('## PORTFOLIO'));
+    expect(idx('## SAFETY CUSHION')).toBeGreaterThan(idx('## SPENDING'));
+    expect(idx('## RECENT')).toBeGreaterThan(idx('## SAFETY CUSHION'));
+    expect(idx('## CATEGORIES')).toBeGreaterThan(idx('## RECENT'));
   });
 });
 

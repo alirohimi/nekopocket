@@ -187,6 +187,13 @@ export interface CoachBrief {
     largest: Array<{ id: string; merchant: string; category: string; amountBase: number; when: string }>;
     coverage: { count: number; firstWhen: string; lastWhen: string };
   };
+  /** Question-matched transactions (Task 3): set by `coachAsk` on a copy of
+   *  the brief — never by `buildBrief` (it has no question). Same row shape
+   *  as `recentExpenses` so the pack renders them identically. */
+  matchedExpenses?: Array<{ id: string; merchant: string; category: string; amountBase: number; when: string }>;
+  /** Exact total for a hinted period ("March 2024"), beyond the 12-month
+   *  series. Set by `coachAsk` alongside `matchedExpenses`. */
+  periodAggregate?: { label: string; totalBase: number; count: number } | null;
 }
 
 const round = (n: number, d = 0): number => {
@@ -215,116 +222,422 @@ export const HISTORY_TURNS = 4;
  *  field is labeled in plain language so it never has to infer the meaning
  *  of a key like `spend30Base`.
  *
- *  Only derived aggregates reach the pack (never the raw ledger) — the
- *  privacy invariant. `brief.emergency` absent -> "Not set up", never
- *  invented numbers. */
+ *  Aggregates and analytics carry the pack; merchant-level rows appear
+ *  only as the recent-10 plus question-matched rows (capped, owner-decided
+ *  2026-12-15). `brief.emergency` absent -> "Not set up", never invented
+ *  numbers. Rendering is budget-capped (PACK_CHAR_BUDGET): lowest-priority
+ *  detail lines drop first; totals are never dropped. */
+/** Hard cap on the rendered context pack (~4k tokens). Sections drop
+ *  lowest-priority detail lines (matched rows first) to fit; portfolio and
+ *  account totals are never dropped. */
+export const PACK_CHAR_BUDGET = 16000;
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTH_LOOKUP: Record<string, number> = {};
+MONTH_NAMES.forEach((name, i) => {
+  MONTH_LOOKUP[name.toLowerCase()] = i;
+  MONTH_LOOKUP[name.slice(0, 3).toLowerCase()] = i;
+});
+
+interface DateHint {
+  month?: number;
+  year?: number;
+  label: string;
+}
+
+/** Parse date hints ("March 2024", "last month", "2024") from free text.
+ *  Deterministic; returns null when no date is hinted. */
+function parseDateHint(question: string, now: number): DateHint | null {
+  const q = question.toLowerCase();
+  const nowDate = new Date(now);
+  const labelFor = (month: number, year?: number): string =>
+    year !== undefined ? `${MONTH_NAMES[month]} ${year}` : `${MONTH_NAMES[month]} (all years)`;
+  if (/\blast month\b/.test(q)) {
+    const d = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - 1, 1));
+    return { month: d.getUTCMonth(), year: d.getUTCFullYear(), label: labelFor(d.getUTCMonth(), d.getUTCFullYear()) };
+  }
+  if (/\bthis month\b/.test(q)) {
+    const m = nowDate.getUTCMonth();
+    const y = nowDate.getUTCFullYear();
+    return { month: m, year: y, label: labelFor(m, y) };
+  }
+  if (/\blast year\b/.test(q)) {
+    const y = nowDate.getUTCFullYear() - 1;
+    return { year: y, label: String(y) };
+  }
+  const monthRe = new RegExp(
+    `\\b(${Object.keys(MONTH_LOOKUP).sort((a, b) => b.length - a.length).join('|')})\\b(?:\\s+(\\d{4}))?`,
+  );
+  const mm = q.match(monthRe);
+  if (mm) {
+    const month = MONTH_LOOKUP[mm[1]];
+    const year = mm[2] !== undefined ? parseInt(mm[2], 10) : undefined;
+    return { month, year, label: labelFor(month, year) };
+  }
+  const ym = q.match(/\b(19\d{2}|20\d{2})\b/);
+  if (ym) {
+    const year = parseInt(ym[1], 10);
+    return { year, label: String(year) };
+  }
+  return null;
+}
+
+function dateHintMatches(hint: DateHint, timestamp: number): boolean {
+  if (!Number.isFinite(timestamp)) return false;
+  const d = new Date(timestamp);
+  if (hint.month !== undefined && d.getUTCMonth() !== hint.month) return false;
+  if (hint.year !== undefined && d.getUTCFullYear() !== hint.year) return false;
+  return true;
+}
+
+/**
+ * Deterministic local retrieval: score every expense against hints parsed
+ * from the question (merchant tokens, category names, amounts, dates) and
+ * return the top matches (cap 25). This is how the coach can answer about
+ * — and target actions at — OLD transactions without sending the ledger:
+ * only these rows (plus aggregates) ever reach the model. No embeddings,
+ * no deps; same input → same output.
+ */
+export function findRelevantExpenses(
+  expenses: Expense[],
+  question: string,
+  now: number = Date.now(),
+): Expense[] {
+  if (!question?.trim() || expenses.length === 0) return [];
+  const qLower = question.toLowerCase();
+  const qTokens = new Set(qLower.match(/[a-z0-9]+/g)?.filter((t) => t.length >= 3) ?? []);
+  const hint = parseDateHint(question, now);
+  const categories = new Set(expenses.map((e) => e.category).filter(Boolean));
+  const amounts = (qLower.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) ?? [])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && !(Number.isInteger(n) && n >= 1900 && n <= 2100));
+  const scored: Array<{ e: Expense; score: number }> = [];
+  for (const e of expenses) {
+    if (!e) continue;
+    let score = 0;
+    const merchantTokens = (e.merchant ?? '').toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    for (const mt of merchantTokens) {
+      if (mt.length < 3) continue;
+      if (qTokens.has(mt)) score += 3;
+      else if ([...qTokens].some((qt) => qt.length >= 4 && mt.includes(qt))) score += 3;
+    }
+    if (e.category && categories.has(e.category) && qLower.includes(e.category.toLowerCase())) {
+      score += 2;
+    }
+    if (amounts.length > 0) {
+      const within = (v: number) => Number.isFinite(v) && amounts.some((n) => Math.abs(v - n) / Math.max(n, 1) <= 0.01);
+      if (within(e.baseAmount) || within(e.originalAmount)) score += 2;
+    }
+    if (hint && dateHintMatches(hint, e.timestamp)) {
+      score += hint.month !== undefined && hint.year !== undefined ? 3 : 2;
+    }
+    if (score > 0) scored.push({ e, score });
+  }
+  scored.sort((a, b) => b.score - a.score || (b.e.timestamp || 0) - (a.e.timestamp || 0));
+  return scored.slice(0, 25).map((s) => s.e);
+}
+
+/** Exact total for the hinted period (e.g. "March 2024") over ALL matching
+ *  non-Income rows — answers period questions beyond the 12-month series. */
+export function periodAggregate(
+  expenses: Expense[],
+  question: string,
+  now: number = Date.now(),
+): { label: string; totalBase: number; count: number } | null {
+  const hint = parseDateHint(question, now);
+  if (!hint) return null;
+  let total = 0;
+  let count = 0;
+  for (const e of expenses) {
+    if (e.category === 'Income' || !Number.isFinite(e.baseAmount)) continue;
+    if (!dateHintMatches(hint, e.timestamp)) continue;
+    total += e.baseAmount;
+    count++;
+  }
+  return { label: hint.label, totalBase: round(total, 2), count };
+}
+
+function lastUserTurnText(history: CoachMessage[]): string {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role === 'user') return history[i].text ?? '';
+  }
+  return '';
+}
+
 export function buildContextPack(brief: CoachBrief, history?: CoachMessage[]): string {
   const cur = brief.baseCurrency;
-  const lines: string[] = [];
+  const sMoney = (v: number): string => `${v < 0 ? '-' : ''}${fmtMoney(Math.abs(v), cur)}`;
+  type Section = { name: string; lines: string[]; droppableFrom: number };
+  const sections: Section[] = [];
+  const add = (name: string, lines: string[], droppableFrom = Number.POSITIVE_INFINITY) => {
+    if (lines.length > 0) sections.push({ name, lines, droppableFrom });
+  };
 
   // ## PORTFOLIO
-  lines.push('## PORTFOLIO');
-  lines.push(`Net worth: **${fmtMoney(brief.netWorthBase, cur)}**`);
-  if (brief.portfolioReturnPct != null)
-    lines.push(`Return vs cost: ${brief.portfolioReturnPct >= 0 ? '+' : ''}${round(brief.portfolioReturnPct, 1)}%`);
-  lines.push(
+  const portfolioLines = [
+    '## PORTFOLIO',
+    `Net worth: **${fmtMoney(brief.netWorthBase, cur)}**`,
+    ...(brief.portfolioReturnPct != null
+      ? [`Return vs cost: ${brief.portfolioReturnPct >= 0 ? '+' : ''}${round(brief.portfolioReturnPct, 1)}%`]
+      : []),
     brief.allocationPct.length > 0
       ? `Allocation: ${brief.allocationPct.map((a) => `${a.assetClass} ${a.pct}%`).join(' | ')}`
       : 'Allocation: no holdings tracked yet',
-  );
-  if (brief.topHolding)
-    lines.push(`Top holding: ${brief.topHolding.symbol} (${brief.topHolding.pct}% of portfolio)`);
-  lines.push(`Crypto share: ${brief.cryptoSharePct}%`);
-  lines.push(`FX exposure: ${brief.fxExposurePct}% in non-base currencies`);
-  lines.push('');
+    ...(brief.topHolding ? [`Top holding: ${brief.topHolding.symbol} (${brief.topHolding.pct}% of portfolio)`] : []),
+    `Crypto share: ${brief.cryptoSharePct}%`,
+    `FX exposure: ${brief.fxExposurePct}% in non-base currencies`,
+  ];
+  add('PORTFOLIO', portfolioLines);
+
+  // ## ACCOUNTS — effective per-account values (portfolioPnl), matching screens
+  if (brief.accountsDetail && brief.accountsDetail.length > 0) {
+    const lines = ['## ACCOUNTS'];
+    for (const a of brief.accountsDetail) {
+      const segs = [a.platformName, fmtMoney(a.valueBase, cur)];
+      if (a.capitalBase > 0) segs.push(`deposits ${fmtMoney(a.capitalBase, cur)}`);
+      if (a.pnlBase != null) {
+        segs.push(
+          `P&L ${sMoney(a.pnlBase)}${a.returnPct != null ? ` (${a.returnPct >= 0 ? '+' : ''}${a.returnPct}%)` : ''}`,
+        );
+      }
+      lines.push(`- ${segs.join(' — ')}`);
+    }
+    add('ACCOUNTS', lines, 1);
+  }
+
+  // ## HOLDINGS — top 25 by value; remainder noted (their ids are not
+  // coach-actionable, totals above still include them)
+  if (brief.holdingsDetail && brief.holdingsDetail.length > 0) {
+    const sorted = [...brief.holdingsDetail].sort((x, y) => y.valueBase - x.valueBase);
+    const capped = sorted.length > 25;
+    const lines = ['## HOLDINGS'];
+    if (capped) lines.push(`- +${sorted.length - 25} more holdings not shown (ids not actionable here)`);
+    for (const h of sorted.slice(0, 25)) {
+      const pnlSeg = h.pnlPct != null ? ` (${h.pnlPct >= 0 ? '+' : ''}${h.pnlPct}%)` : '';
+      lines.push(
+        `- ${h.id} — ${h.symbol} — ${h.accountName || 'unknown account'} — ${h.units} @${h.entryPrice} → ${h.price ?? '—'} — ${fmtMoney(h.valueBase, cur)} — P&L ${sMoney(h.pnlBase)}${pnlSeg}`,
+      );
+    }
+    add('HOLDINGS', lines, capped ? 2 : 1);
+  }
+
+  // ## EMERGENCY LINES — the individual reserve lines behind the cushion total
+  if (brief.emergencyLines && brief.emergencyLines.length > 0) {
+    add(
+      'EMERGENCY LINES',
+      [
+        '## EMERGENCY LINES',
+        ...brief.emergencyLines.map(
+          (l) => `- ${l.name} (${l.kind}) — ${fmtMoney(l.valueBase, cur)}${l.liquid ? ' · liquid' : ''}`,
+        ),
+      ],
+      1,
+    );
+  }
 
   // ## SPENDING
-  lines.push('## SPENDING');
-  lines.push(`Last 30 days: **${fmtMoney(brief.spend30Base, cur)}**`);
-  lines.push(`Daily pace: ${fmtMoney(brief.dailyPace, cur)}`);
-  lines.push(`Projected month (31d): ${fmtMoney(brief.projectedMonthBase, cur)}`);
-  lines.push(
+  add('SPENDING', [
+    '## SPENDING',
+    `Last 30 days: **${fmtMoney(brief.spend30Base, cur)}**`,
+    `Daily pace: ${fmtMoney(brief.dailyPace, cur)}`,
+    `Projected month (31d): ${fmtMoney(brief.projectedMonthBase, cur)}`,
     brief.topCategory
       ? `Top category: ${brief.topCategory.name} (${brief.topCategory.pct}% of tracked spend)`
       : 'Top category: no spend tracked yet',
-  );
-  lines.push('');
+  ]);
+
+  // ## SPENDING HISTORY — all-history analytics (Task 2)
+  const sh = brief.spendingHistory;
+  if (sh && sh.coverage.count > 0) {
+    const lines = [
+      '## SPENDING HISTORY',
+      `Transactions: ${sh.coverage.count}, ${sh.coverage.firstWhen} – ${sh.coverage.lastWhen}`,
+      `Income (all time): ${fmtMoney(sh.incomeAllTimeBase, cur)} · last 90d: ${fmtMoney(sh.incomeLast90Base, cur)}`,
+      ...sh.months.map((m) => `${m.month}: spend ${fmtMoney(m.spendBase, cur)} · income ${fmtMoney(m.incomeBase, cur)}`),
+      `Top merchants (all time): ${sh.topMerchants.map((m) => `${m.merchant} ${fmtMoney(m.totalBase, cur)} (${m.count})`).join(' | ')}`,
+      ...sh.largest.map(
+        (l) => `Largest: ${l.id} — ${l.merchant || 'unknown'} — ${fmtMoney(l.amountBase, cur)} — ${l.when}`,
+      ),
+    ];
+    add('SPENDING HISTORY', lines, 3);
+  }
+
+  // ## MATCHED TRANSACTIONS — question-matched rows (set by coachAsk)
+  if ((brief.matchedExpenses && brief.matchedExpenses.length > 0) || brief.periodAggregate) {
+    const lines = ['## MATCHED TRANSACTIONS'];
+    if (brief.periodAggregate) {
+      lines.push(
+        `Period ${brief.periodAggregate.label}: total ${fmtMoney(brief.periodAggregate.totalBase, cur)} across ${brief.periodAggregate.count} transactions`,
+      );
+    }
+    for (const t of brief.matchedExpenses ?? []) {
+      lines.push(
+        `- ${t.id} — ${t.merchant || 'unknown'} — ${t.category} — ${fmtMoney(t.amountBase, cur)}${t.when ? ` — ${t.when}` : ''}`,
+      );
+    }
+    add('MATCHED TRANSACTIONS', lines, brief.periodAggregate ? 2 : 1);
+  }
 
   // ## SAFETY CUSHION
-  lines.push('## SAFETY CUSHION');
+  const cushionLines = ['## SAFETY CUSHION'];
   const e = brief.emergency;
   if (!e || e.lineCount === 0) {
-    lines.push('Not set up');
+    cushionLines.push('Not set up');
   } else {
-    lines.push(`Reserve: ${fmtMoney(e.reserve, cur)} / target ${fmtMoney(e.target, cur)}`);
+    cushionLines.push(`Reserve: ${fmtMoney(e.reserve, cur)} / target ${fmtMoney(e.target, cur)}`);
     if (e.coverageMonths != null)
-      lines.push(`Coverage: ${round(e.coverageMonths, 1)} months of average spend`);
+      cushionLines.push(`Coverage: ${round(e.coverageMonths, 1)} months of average spend`);
     const statusNote: Record<string, string> = {
       building: `building — ${fmtMoney(Math.max(0, e.target - e.reserve), cur)} gap`,
       ok: 'at or past target',
       over: 'past target',
       none: 'not set up',
     };
-    lines.push(`Status: ${statusNote[e.status] ?? e.status}`);
+    cushionLines.push(`Status: ${statusNote[e.status] ?? e.status}`);
     if (e.investedValue > 0)
-      lines.push(`Liquid: ${fmtMoney(e.liquidValue, cur)} · Invested: ${fmtMoney(e.investedValue, cur)}`);
+      cushionLines.push(`Liquid: ${fmtMoney(e.liquidValue, cur)} · Invested: ${fmtMoney(e.investedValue, cur)}`);
   }
-  lines.push('');
+  add('SAFETY CUSHION', cushionLines);
 
   // ## PORTFOLIO STRATEGY — the target the coach should anchor new-money
   // advice to. Present only when the user picked one; the coach must use
   // THIS allocation, not invent its own.
   const st = brief.strategy;
   if (st) {
-    lines.push('## YOUR STRATEGY (target allocation for new money)');
-    lines.push(`Strategy: ${st.name} — ${st.blurb}`);
     const targets = st.key === 'custom' ? (st.userTargets ?? {}) : st.target;
     const entries = Object.entries(targets);
-    lines.push(
+    add('YOUR STRATEGY', [
+      '## YOUR STRATEGY (target allocation for new money)',
+      `Strategy: ${st.name} — ${st.blurb}`,
       entries.length > 0
         ? `Targets: ${entries.map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(' | ')}`
         : 'Targets: not set yet — treat new money as flexible and recommend a sensible split',
-    );
-    lines.push('');
+    ]);
   }
 
   // ## RECENT
-  lines.push('## RECENT');
+  const recentLines = ['## RECENT'];
   if (brief.recentExpenses.length > 0) {
-    lines.push('Transactions (id — merchant — category — amount — date):');
+    recentLines.push('Transactions (id — merchant — category — amount — date):');
     for (const t of brief.recentExpenses)
-      lines.push(
+      recentLines.push(
         `- ${t.id} — ${t.merchant || 'unknown'} — ${t.category} — ${fmtMoney(t.amountBase, cur)}${t.when ? ` — ${t.when}` : ''}`,
       );
   } else {
-    lines.push('Transactions: none in the last 10 logged');
+    recentLines.push('Transactions: none in the last 10 logged');
   }
   if (brief.openHoldings.length > 0) {
-    lines.push('Holdings (id — symbol — units — class — currency):');
+    recentLines.push('Holdings (id — symbol — units — class — currency):');
     for (const h of brief.openHoldings)
-      lines.push(`- ${h.id} — ${h.symbol} — ${h.units} — ${h.assetClass} — ${h.currency}`);
+      recentLines.push(`- ${h.id} — ${h.symbol} — ${h.units} — ${h.assetClass} — ${h.currency}`);
   }
-  lines.push('');
+  add('RECENT', recentLines, 2);
+
+  // ## BUDGETS / RECURRING / DEBTS / GOALS — only when the view passed data
+  if (brief.budgetsBrief && brief.budgetsBrief.length > 0) {
+    add(
+      'BUDGETS',
+      [
+        '## BUDGETS',
+        ...brief.budgetsBrief.map(
+          (b) => `- ${b.category} — spent ${fmtMoney(b.spentBase, cur)} of ${fmtMoney(b.capBase, cur)} (${b.period})`,
+        ),
+      ],
+      1,
+    );
+  }
+  if (brief.recurringBrief && brief.recurringBrief.length > 0) {
+    add(
+      'RECURRING',
+      [
+        '## RECURRING',
+        ...brief.recurringBrief.map(
+          (r) => `- ${r.name} — ${fmtMoney(r.amountBase, cur)} / ${r.period}${r.nextDue ? ` — next ${r.nextDue}` : ''}`,
+        ),
+      ],
+      1,
+    );
+  }
+  if (brief.liabilitiesBrief && brief.liabilitiesBrief.length > 0) {
+    add(
+      'DEBTS',
+      [
+        '## DEBTS',
+        ...brief.liabilitiesBrief.map(
+          (l) => `- ${l.name} — balance ${fmtMoney(l.balanceBase, cur)} — min ${fmtMoney(l.minPaymentBase, cur)}/mo — APR ${l.apr}%`,
+        ),
+      ],
+      1,
+    );
+  }
+  if (brief.goalsBrief && brief.goalsBrief.length > 0) {
+    add(
+      'GOALS',
+      [
+        '## GOALS',
+        ...brief.goalsBrief.map(
+          (g) => `- ${g.name} — ${fmtMoney(g.fundedBase, cur)} of ${fmtMoney(g.targetBase, cur)}${g.deadline ? ` — by ${g.deadline}` : ''}`,
+        ),
+      ],
+      1,
+    );
+  }
 
   // ## CATEGORIES
-  lines.push('## CATEGORIES');
-  lines.push(
+  add('CATEGORIES', [
+    '## CATEGORIES',
     brief.categories.length > 0
       ? `Valid category names: ${brief.categories.join(', ')}`
       : 'Valid category names: (none defined yet)',
-  );
+  ]);
 
   // ## HISTORY — only the bounded recent turns, labeled so a weak model
   // separates prior context from the current question.
   if (history && history.length > 0) {
     const tail = history.slice(-HISTORY_TURNS);
-    lines.push('');
-    lines.push('## HISTORY (recent turns — context, not the current question)');
-    for (const m of tail)
-      lines.push(`${m.role === 'user' ? 'User' : 'Coach'}: ${m.text}`);
+    add(
+      'HISTORY',
+      [
+        '## HISTORY (recent turns — context, not the current question)',
+        ...tail.map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.text}`),
+      ],
+      1,
+    );
   }
 
-  return lines.join('\n');
+  // Budget enforcement: drop trailing detail lines from the lowest-priority
+  // sections first (matched rows, then history/analytics tails). Totals and
+  // section headers are protected by each section's droppableFrom index.
+  const render = (): string => sections.map((s) => s.lines.join('\n')).join('\n\n');
+  const DROP_ORDER = [
+    'MATCHED TRANSACTIONS',
+    'SPENDING HISTORY',
+    'HISTORY',
+    'RECENT',
+    'HOLDINGS',
+    'ACCOUNTS',
+    'EMERGENCY LINES',
+    'BUDGETS',
+    'RECURRING',
+    'DEBTS',
+    'GOALS',
+  ];
+  while (render().length > PACK_CHAR_BUDGET) {
+    let dropped = false;
+    for (const name of DROP_ORDER) {
+      const sec = sections.find((s) => s.name === name);
+      if (sec && sec.lines.length > sec.droppableFrom) {
+        sec.lines.pop();
+        dropped = true;
+        break;
+      }
+    }
+    if (!dropped) break;
+  }
+  return render();
 }
 
 /** Build the compact, LLM-safe brief from the full context. */
@@ -952,11 +1265,36 @@ export async function coachAsk(
   opts?: { skipActionValidation?: boolean },
 ): Promise<CoachAnswer & { degraded: boolean; llmError?: string }> {
   const brief = buildBrief(ctx);
+  // Question-matched old transactions + exact period total (spec §2): hints
+  // come from this question plus the last user turn, so follow-ups like
+  // "delete that GrabFood charge" still retrieve the right rows. Ordinal
+  // follow-ups ("delete the second one") reuse the previous question's
+  // matched set when the current message matched nothing on its own.
+  const hintText = [lastUserTurnText(history), question].filter(Boolean).join('\n');
+  let matched = findRelevantExpenses(ctx.expenses, hintText, ctx.now);
+  if (
+    matched.length === 0 &&
+    /\b(first|second|third|fourth|fifth|last)\b.*\b(one|row|charge|transaction)\b/i.test(question)
+  ) {
+    const prevQ = lastUserTurnText(history);
+    if (prevQ) matched = findRelevantExpenses(ctx.expenses, prevQ, ctx.now);
+  }
+  const brief2: CoachBrief = {
+    ...brief,
+    matchedExpenses: matched.map((e) => ({
+      id: e.id,
+      merchant: e.merchant ?? '',
+      category: e.category,
+      amountBase: round(e.baseAmount, 2),
+      when: Number.isFinite(e.timestamp) ? new Date(e.timestamp).toISOString().slice(0, 10) : '',
+    })),
+    periodAggregate: periodAggregate(ctx.expenses, hintText, ctx.now),
+  };
   let llmError: string | undefined;
 
   if (llm) {
     try {
-      const sys = coachSystemPrompt(brief, thinking);
+      const sys = coachSystemPrompt(brief2, thinking);
       // Bounded, labeled history window so cheap models can separate prior
       // context from the current question. The tail is "Context so far:"
       // because the system prompt already carries the full data pack; this
@@ -1025,7 +1363,7 @@ export async function coachAsk(
     }
   }
 
-  const fb = coachFallback(question, brief, images.length > 0);
+  const fb = coachFallback(question, brief2, images.length > 0);
   return { ...fb, degraded: Boolean(llm), llmError };
 }
 
