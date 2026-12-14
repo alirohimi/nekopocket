@@ -1111,10 +1111,16 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
   .gem-input-bar { max-width: none; margin: 0; padding: 10px 20px 14px; }
 }
 /* Phones: the side-by-side row squeezes the textarea to ~200px. Stack it:
-   full-width field on top, attach/send on their own row below. The matching
-   min-height override lives after the (pointer: coarse) textarea rule. */
+   full-width field on top, attach/send on their own row below, all inside
+   one rounded card (ChatGPT-mobile style composer). The matching textarea
+   overrides live after the (pointer: coarse) textarea rule below. */
 @media (max-width: 639px) {
-  .gem-input-bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px 12px; }
+  .gem-input-bar {
+    flex-direction: column; align-items: stretch; gap: 8px;
+    padding: 12px 14px 10px;
+    background: var(--card-2); border: 1px solid var(--line-2);
+    border-radius: 26px; box-shadow: var(--shadow-soft);
+  }
   .gem-textarea-row { flex: none; width: 100%; }
   .gem-input-bar-actions { width: 100%; justify-content: space-between; align-items: center; }
 }
@@ -1137,10 +1143,15 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 @media (pointer: coarse) {
   .gem-textarea { font-size: 16px; min-height: 92px; }
 }
-/* Phone widths: full-width field starts at ~2 lines instead of the coarse
-   92px tower; the auto-grow effect in CoachView expands it as text wraps. */
+/* Phone widths: the textarea loses its own box and sits inside the card
+   (borderless, transparent); starts ~3 lines tall instead of the coarse
+   92px tower. Auto-grow in CoachView expands it as text wraps. */
 @media (max-width: 639px) {
-  .gem-textarea { min-height: 64px; }
+  .gem-textarea {
+    border: 0; background: transparent; border-radius: 0;
+    padding: 2px 6px 4px; min-height: 72px;
+  }
+  .gem-textarea:focus { border-color: transparent; box-shadow: none; }
 }
 .gem-tool-btn {
   width: 40px; height: 40px; border-radius: 10px;
@@ -1192,6 +1203,20 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 .gem-send-btn:disabled {
   background: var(--bg-3); color: var(--faint);
   box-shadow: none; cursor: not-allowed;
+}
+/* Phone card composer, continued: focus ring moves to the card itself,
+   attach becomes a plain ghost button and send a circle (ChatGPT mobile).
+   Placed after the base tool/send rules so it wins on equal specificity. */
+@media (max-width: 639px) {
+  .gem-input-bar:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .gem-tool-btn {
+    background: transparent; border-color: transparent; border-radius: 50%;
+  }
+  .gem-tool-btn:hover { background: var(--bg-3); border-color: transparent; }
+  .gem-send-btn { border-radius: 50%; }
 }
 .gem-disclaimer {
   margin: 6px 0 0; text-align: center;
