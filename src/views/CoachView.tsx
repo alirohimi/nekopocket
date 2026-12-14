@@ -67,12 +67,6 @@ const SUGGESTIONS: { title: string; prompt: string; tag: string }[] = [
 
 const EXTRA_PROMPT = 'If the market crashed, what survives?';
 
-const BADGE: Record<string, string> = {
-  llm: 'AI Advisor',
-  rules: 'On-Device Rules',
-  system: 'System',
-};
-
 /** Verb-aware confirm-card copy for any of the 5 action types. */
 function actionTitle(a: Action): string {
   switch (a.action) {
@@ -590,15 +584,9 @@ export function CoachView() {
                         {m.image ? <img className="coach-msg-img" src={m.image} alt="Attached" /> : null}
                         {m.text ? <div>{m.text}</div> : null}
                       </div>
-                      <span className="gem-turn-time">
-                        {new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
                     </div>
                   ) : (
                     <div key={m.id} className="gem-turn-ai">
-                      <div className="gem-ai-avatar" aria-hidden="true">
-                        <ISparkle size={15} />
-                      </div>
                       <div className="gem-ai-body">
                         {m.image ? <img className="coach-msg-img" src={m.image} alt="Attached" /> : null}
                         {(() => {
@@ -625,18 +613,14 @@ export function CoachView() {
                           );
                         })()}
                         <div className="gem-ai-foot">
-                          <span>{m.source ? (BADGE[m.source] ?? m.source) : 'AI Advisor'}</span>
-                          <span>·</span>
-                          <span>{new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                           {m.text && (
                             <button
                               type="button"
                               className="gem-copy-btn"
                               onClick={() => void copyMessage(m.id, m.text)}
-                              aria-label="Copy response"
+                              aria-label={copiedId === m.id ? 'Copied' : 'Copy response'}
                             >
-                              {copiedId === m.id ? <ICheck size={12} /> : <ICopy size={12} />}
-                              <span>{copiedId === m.id ? 'Copied' : 'Copy'}</span>
+                              {copiedId === m.id ? <ICheck size={15} /> : <ICopy size={15} />}
                             </button>
                           )}
                         </div>
@@ -647,9 +631,6 @@ export function CoachView() {
 
                 {pending && (
                   <div className="gem-turn-ai">
-                    <div className="gem-ai-avatar spin" aria-hidden="true">
-                      <ISparkle size={15} />
-                    </div>
                     <div className="gem-ai-body">
                       <div className="gem-thinking">
                         <span className="gem-dots" aria-hidden="true">
