@@ -120,7 +120,17 @@ export function InvestmentsView() {
   const [activePie, setActivePie] = useState<'account' | 'class' | 'holding'>('account');
   const [excludeReserve, setExcludeReserve] = useState(false);
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
-  const [section, setSection] = useState<PageSection>(vault.accounts.length ? 'overview' : 'accounts');
+  const readSection = (): PageSection => {
+    const value = new URLSearchParams(window.location.search).get('section');
+    const sections: PageSection[] = ['overview', 'accounts', 'add', 'holding', 'strategy', 'rebalancer', 'breakdown', 'tools', 'fire'];
+    return sections.includes(value as PageSection) ? value as PageSection : vault.accounts.length ? 'overview' : 'accounts';
+  };
+  const [section, setSection] = useState<PageSection>(readSection);
+  useEffect(() => {
+    const restore = () => setSection(readSection());
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
 
   // Rebalancer simulator (aligned with active Target Strategy & assets)
   const [deployEnabled, setDeployEnabled] = useState(false);
@@ -1327,6 +1337,10 @@ export function InvestmentsView() {
 
   const manageRef = useRef<HTMLDivElement>(null);
   const showSection = (next: PageSection) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('page', 'investments');
+    url.searchParams.set('section', next);
+    if (url.href !== window.location.href) window.history.pushState({}, '', url);
     setSection(next);
     requestAnimationFrame(() => manageRef.current?.focus());
   };
