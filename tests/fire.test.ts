@@ -2,9 +2,9 @@
 // OmniFlow — tests for insights/fire.ts (FIRE & projection engine):
 //   (1) blendedReturn: allocation weighting, overrides, empty fallback;
 //   (2) projectGrowth: monthly compounding, end-of-month contributions,
-//       one point per year, hand-checked literal;
+//       monthly points and independent future value;
 //   (3) fireNumber: 4%-rule target + guards + rate extremes;
-//   (4) yearsToFire: crossing, interpolation, never-reaches, already-there;
+//   (4) yearsToFire: monthly crossing, never-reaches, already-there;
 //   (5) fireScenarios: conservative < expected < optimistic + floor clamp.
 // ============================================================================
 
@@ -18,10 +18,13 @@ import {
   buildFirePlanQuestion,
   capsuleSegments,
   fanPath,
+  fanBounds,
   fanArea,
   clampNum,
   FIRE_RETURN_DEFAULTS,
 } from '../src/insights/fire';
+import { estimateRetirementMonthlySpend } from '../src/insights/forecast';
+import type { Expense, Recurring } from '../src/domain/types';
 
 const YEAR = 31_536_000_000;
 const NOW = 1_700_000_000_000;
@@ -55,21 +58,19 @@ describe('blendedReturn', () => {
 describe('projectGrowth', () => {
   it('hand-check: 100k + 500/mo at 5% for 1 year', () => {
     // r = 1.05^(1/12) − 1; value = 100000×1.05 + 500×Σ_{k=0..11}(1+r)^k
-    // = 105000 + 500 × 12.2722616… = 111 136.13
+    // = 105000 + 500 × 12.2725775… = 111 136.29
     const { points, endValue } = projectGrowth(100_000, 500, 5, 1, NOW);
-    expect(points.length).toBe(1);
-    expect(points[0].at).toBe(NOW + YEAR);
-    expect(endValue).toBeCloseTo(111_136.13, 0);
-    expect(points[0].value).toBeCloseTo(111_136.13, 0);
+    expect(points.length).toBe(13);
+    expect(points[0]).toEqual({ at: NOW, value: 100_000 });
+    expect(points[12].at).toBe(NOW + YEAR);
+    expect(endValue).toBeCloseTo(111_136.29, 2);
   });
 
-  it('produces exactly one point per year, end of year N', () => {
-    const { points } = projectGrowth(10_000, 100, 6, 15, NOW);
-    expect(points.length).toBe(15);
-    expect(points[0].at).toBe(NOW + YEAR);
-    expect(points[14].at).toBe(NOW + 15 * YEAR);
-    // strictly growing for positive return + contribution
-    for (let i = 1; i < points.length; i++) expect(points[i].value).toBeGreaterThan(points[i - 1].value);
+  it('projects fractional years to the nearest full month', () => {
+    const { points, endValue } = projectGrowth(100_000, 2_000, 7, 15.5, NOW);
+    expect(points.length).toBe(187);
+    expect(points[186].at).toBe(NOW + 15.5 * YEAR);
+    expect(endValue).toBeCloseTo(941_185.88, 2);
   });
 
   it('zero start + zero contribution stays flat at zero', () => {
@@ -93,30 +94,22 @@ describe('fireNumber', () => {
 });
 
 describe('yearsToFire', () => {
-  const pts = [
-    { at: NOW + YEAR, value: 100_000 },
-    { at: NOW + 2 * YEAR, value: 120_000 },
-    { at: NOW + 3 * YEAR, value: 140_000 },
-  ];
+  const { points } = projectGrowth(100_000, 1_000, 0, 2, NOW);
 
-  it('interpolates a crossing between two yearly points', () => {
-    expect(yearsToFire(pts, 110_000, NOW)).toBeCloseTo(1.5, 6);
+  it('finds the crossing during the first year and at the year-one boundary', () => {
+    expect(yearsToFire(points, 106_000)).toBe(0.5);
+    expect(yearsToFire(points, 112_000)).toBe(1);
   });
 
-  it('exact hit on a point lands on that year', () => {
-    expect(yearsToFire(pts, 140_000, NOW)).toBeCloseTo(3, 6);
+  it('reports zero only if the starting balance has already reached the target', () => {
+    expect(yearsToFire(points, 100_000)).toBe(0);
+    expect(yearsToFire(points, 100_001)).toBe(1 / 12);
   });
 
-  it('target already reached at/before year 1 → 0', () => {
-    expect(yearsToFire(pts, 100_000, NOW)).toBe(0);
-  });
-
-  it('never reaches the target → null', () => {
-    expect(yearsToFire(pts, 999_999, NOW)).toBeNull();
-  });
-
-  it('empty series → null', () => {
-    expect(yearsToFire([], 10_000, NOW)).toBeNull();
+  it('returns null for an unreachable or missing target', () => {
+    expect(yearsToFire(points, 999_999)).toBeNull();
+    expect(yearsToFire(points, 0)).toBeNull();
+    expect(yearsToFire([], 100_000)).toBeNull();
   });
 });
 
@@ -125,6 +118,13 @@ describe('fireScenarios', () => {
     const s = fireScenarios(100_000, 1_000, 6, 10, NOW);
     expect(s.conservative.endValue).toBeLessThan(s.expected.endValue);
     expect(s.expected.endValue).toBeLessThan(s.optimistic.endValue);
+  });
+
+  it('converts each nominal scenario to purchasing power using compounded inflation', () => {
+    const { conservative, expected, optimistic } = fireScenarios(100_000, 0, 5, 10, NOW, 3);
+    expect(expected.endValue).toBeCloseTo(100_000 * (1.05 / 1.03) ** 10, 6);
+    expect(conservative.endValue).toBeCloseTo(100_000, 6);
+    expect(optimistic.endValue).toBeCloseTo(100_000 * (1.07 / 1.03) ** 10, 6);
   });
 
   it('clamps the conservative floor at 0.5% (never negative growth)', () => {
@@ -141,6 +141,7 @@ describe('buildFirePlanQuestion', () => {
     weightsText: 'equity-us 60%, gold 20%, cash 18%',
     contribution: 777,
     expectedReturnPct: 6.8,
+    inflationPct: 3,
     years: 30,
     annualSpend: 38_400,
     withdrawalRatePct: 3,
@@ -200,29 +201,51 @@ describe('capsuleSegments', () => {
 });
 
 describe('fanPath / fanArea', () => {
-  const pts = [
-    { at: 0, value: 100 },
-    { at: 1000, value: 150 },
-    { at: 2000, value: 210 },
-  ];
+  const scenarios = fireScenarios(100_000, 500, 7, 5, NOW);
+  const bounds = fanBounds(scenarios);
 
-  it('scales points into the box and smooths with beziers', () => {
-    const p = fanPath(pts, 280, 90);
-    expect(p).toContain('C');
-    expect(p.startsWith('M')).toBe(true);
-    // last point lands at the right edge minus the 6px pad
-    expect(p).toMatch(/274[., ]/);
-    expect(p).not.toContain('NaN');
+  it('plots scenarios on a common scale with one shared starting point', () => {
+    const paths = [scenarios.conservative, scenarios.expected, scenarios.optimistic]
+      .map(({ points }) => fanPath(points, 280, 90, bounds));
+    expect(new Set(paths.map((path) => path.split(' C')[0])).size).toBe(1);
+    const endY = paths.map((path) => Number(path.slice(path.lastIndexOf(',') + 1)));
+    expect(endY[0]).toBeGreaterThan(endY[1]);
+    expect(endY[1]).toBeGreaterThan(endY[2]);
+    expect(endY[2]).toBe(0);
+    expect(paths[2]).toMatch(/274\.0,0\.0$/);
   });
 
-  it('fewer than 2 points → empty path (chart hidden)', () => {
-    expect(fanPath([pts[0]], 280, 90)).toBe('');
-    expect(fanPath([], 280, 90)).toBe('');
+  it('fewer than 2 points gives an empty path', () => {
+    expect(fanPath(scenarios.expected.points.slice(0, 1), 280, 90, bounds)).toBe('');
+    expect(fanPath([], 280, 90, bounds)).toBe('');
   });
 
   it('fanArea closes to the bottom corners', () => {
-    const a = fanArea(pts, 280, 90);
-    expect(a).toContain(`L274,84 L0,84 Z`);
+    expect(fanArea(scenarios.expected.points, 280, 90, bounds)).toContain('L274,84 L0,84 Z');
+  });
+});
+
+describe('estimateRetirementMonthlySpend', () => {
+  const bill = {
+    merchant: 'Insurance', category: 'Bills', amount: 1_200, baseAmount: 1_200,
+    currency: 'MYR', period: 'yearly', active: true,
+  } as Recurring;
+  const transaction = {
+    merchant: ' insurance ', category: 'Bills', originalAmount: 1_200, baseAmount: 1_200,
+    originalCurrency: 'MYR', timestamp: NOW,
+  } as Expense;
+  const groceries = { ...transaction, merchant: 'Groceries', category: 'Food', originalAmount: 250, baseAmount: 250 };
+
+  it('includes ordinary spending and counts scheduled and recorded bills once', () => {
+    expect(estimateRetirementMonthlySpend([groceries, transaction], [bill], NOW)).toBe(350);
+    expect(estimateRetirementMonthlySpend([groceries], [bill], NOW)).toBe(350);
+  });
+
+  it('uses logged spending for inactive bills and excludes income and future items', () => {
+    const income = { ...groceries, category: 'Income' };
+    const future = { ...groceries, timestamp: NOW + 1 };
+    expect(estimateRetirementMonthlySpend([groceries, transaction, income, future], [{ ...bill, active: false }], NOW))
+      .toBe(1_450);
   });
 });
 

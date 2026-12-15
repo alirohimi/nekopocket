@@ -22,7 +22,7 @@ export interface AllocationWeight {
 }
 
 /** Default nominal annual return assumptions per asset class, percent.
- *  Long-run, after-inflation-ish planning figures — deliberately moderate. */
+ *  Planning assumptions that the user can override. */
 export const FIRE_RETURN_DEFAULTS: Record<string, number> = {
   'equity-us': 7,
   'equity-local': 7,
@@ -53,9 +53,9 @@ export function blendedReturn(
 }
 
 export interface GrowthPoint {
-  /** epoch ms at the end of the projection year. */
+  /** Epoch ms at the start or end of a projection month. */
   at: number;
-  /** end-of-year value, base currency. */
+  /** Portfolio balance in base currency. */
   value: number;
 }
 
@@ -69,10 +69,8 @@ const YEAR_MS = 31_536_000_000; // 365d — a planning year, leap-agnostic
 /**
  * Monthly compounding: monthlyRate = (1+annual)^(1/12) − 1;
  * value_m = value_{m-1} × (1+monthlyRate) + contribution, contribution added
- * at the END of each month, m = 1..years×12 (owner decision: surplus is
- * invested from month 1 and compounds). Emits ONE point per year — end of
- * year y at now + y×YEAR_MS. points[0] is the end of year 1; the start value
- * itself is NOT a point. `now` defaults to Date.now() (injectable for tests).
+ * at the end of each month in today's purchasing power. The series starts
+ * with today's balance and rounds the requested horizon to the nearest month.
  */
 export function projectGrowth(
   startValueBase: number,
@@ -81,21 +79,19 @@ export function projectGrowth(
   years: number,
   now: number = Date.now(),
 ): GrowthSeries {
-  const nYears = Math.max(1, Math.floor(years));
+  const months = Math.max(1, Math.round(years * 12));
   const monthlyRate = Math.pow(1 + annualReturnPct / 100, 1 / 12) - 1;
   const start = Number.isFinite(startValueBase) && startValueBase > 0 ? startValueBase : 0;
   const contribution =
     Number.isFinite(monthlyContributionBase) && monthlyContributionBase > 0 ? monthlyContributionBase : 0;
 
-  const points: GrowthPoint[] = [];
+  const points: GrowthPoint[] = [{ at: now, value: start }];
   let value = start;
-  for (let m = 1; m <= nYears * 12; m++) {
+  for (let month = 1; month <= months; month++) {
     value = value * (1 + monthlyRate) + contribution;
-    if (m % 12 === 0) {
-      points.push({ at: now + (m / 12) * YEAR_MS, value });
-    }
+    points.push({ at: now + (month / 12) * YEAR_MS, value });
   }
-  return { points, endValue: points.length > 0 ? points[points.length - 1].value : start };
+  return { points, endValue: value };
 }
 
 export interface FireScenarios {
@@ -105,21 +101,26 @@ export interface FireScenarios {
 }
 
 /** Conservative = expected − 2pp, Optimistic = expected + 2pp, both floored
- *  at 0.5% so a low expected return can never project NEGATIVE growth. */
+ *  at 0.5% so a low expected return can never project negative nominal returns. */
+export function realAnnualReturn(nominalPct: number, inflationPct: number): number {
+  return ((1 + nominalPct / 100) / (1 + inflationPct / 100) - 1) * 100;
+}
+
 export function fireScenarios(
   startValueBase: number,
   monthlyContributionBase: number,
   expectedReturnPct: number,
   years: number,
   now: number = Date.now(),
+  inflationPct = 0,
 ): FireScenarios {
   const expected = Number.isFinite(expectedReturnPct) ? expectedReturnPct : 5;
   const conservative = Math.max(0.5, expected - 2);
   const optimistic = Math.max(0.5, expected + 2);
   return {
-    conservative: projectGrowth(startValueBase, monthlyContributionBase, conservative, years, now),
-    expected: projectGrowth(startValueBase, monthlyContributionBase, expected, years, now),
-    optimistic: projectGrowth(startValueBase, monthlyContributionBase, optimistic, years, now),
+    conservative: projectGrowth(startValueBase, monthlyContributionBase, realAnnualReturn(conservative, inflationPct), years, now),
+    expected: projectGrowth(startValueBase, monthlyContributionBase, realAnnualReturn(expected, inflationPct), years, now),
+    optimistic: projectGrowth(startValueBase, monthlyContributionBase, realAnnualReturn(optimistic, inflationPct), years, now),
   };
 }
 
@@ -160,12 +161,28 @@ export function capsuleSegments(weights: AllocationWeight[]): CapsuleSegment[] {
 
 /** Scale a series into width×height (6px bottom/right pad) and return a
  *  smooth Catmull-Rom → cubic-bezier path. <2 points → '' (chart hidden). */
+interface FanBounds {
+  start: number;
+  end: number;
+  maxBalance: number;
+}
+
+export function fanBounds({ conservative, expected, optimistic }: FireScenarios): FanBounds {
+  return {
+    start: expected.points[0].at,
+    end: expected.points[expected.points.length - 1].at,
+    maxBalance: Math.max(...[conservative, expected, optimistic].flatMap((series) =>
+      series.points.map((point) => point.value))),
+  };
+}
+
 export function fanPath(
   points: { at: number; value: number }[],
   width: number,
   height: number,
+  bounds: FanBounds,
 ): string {
-  return fanRaw(points, width, height, false);
+  return fanRaw(points, width, height, bounds, false);
 }
 
 /** fanPath closed to the bottom corners — the gradient-fill area shape. */
@@ -173,31 +190,27 @@ export function fanArea(
   points: { at: number; value: number }[],
   width: number,
   height: number,
+  bounds: FanBounds,
 ): string {
-  return fanRaw(points, width, height, true);
+  return fanRaw(points, width, height, bounds, true);
 }
 
 function fanRaw(
   points: { at: number; value: number }[],
   width: number,
   height: number,
+  bounds: FanBounds,
   close: boolean,
 ): string {
   if (points.length < 2) return '';
-  const xs = points.map((p) => p.at);
-  const vs = points.map((p) => p.value);
-  const xMin = Math.min(...xs);
-  const xMax = Math.max(...xs);
-  const vMin = Math.min(...vs);
-  const vMax = Math.max(...vs);
-  const spanX = Math.max(1e-9, xMax - xMin);
-  const spanY = Math.max(1e-9, vMax - vMin);
+  const spanX = Math.max(1, bounds.end - bounds.start);
+  const spanY = Math.max(1, bounds.maxBalance);
   const pad = 6;
   const w = Math.max(10, width - pad);
   const h = Math.max(10, height - pad);
   const xy = points.map((p) => ({
-    x: ((p.at - xMin) / spanX) * w,
-    y: h - ((p.value - vMin) / spanY) * h,
+    x: ((p.at - bounds.start) / spanX) * w,
+    y: h - (p.value / spanY) * h,
   }));
   if (xy.length === 2) {
     const d = `M${xy[0].x.toFixed(1)},${xy[0].y.toFixed(1)} L${xy[1].x.toFixed(1)},${xy[1].y.toFixed(1)}`;
@@ -226,6 +239,7 @@ export interface FirePlanQuestionArgs {
   weightsText: string;
   contribution: number;
   expectedReturnPct: number;
+  inflationPct: number;
   years: number;
   annualSpend: number;
   withdrawalRatePct: number;
@@ -234,7 +248,14 @@ export interface FirePlanQuestionArgs {
   optimistic: GrowthSeries;
 }
 
-const yrs = (v: number | null): string => (v != null ? `${v.toFixed(1)} yrs` : 'not within horizon');
+export function formatFireTimeline(years: number): string {
+  if (years === 0) return 'already reached';
+  const months = Math.round(years * 12);
+  if (months < 12) return `${months} ${months === 1 ? 'month' : 'months'}`;
+  return `${years.toFixed(1)} yrs`;
+}
+
+const yrs = (v: number | null): string => (v != null ? formatFireTimeline(v) : 'not within horizon');
 
 /**
  * The AI advisor's self-contained question: embeds the USER-S CONFIGURED plan
@@ -246,7 +267,7 @@ export function buildFirePlanQuestion(a: FirePlanQuestionArgs): string {
   const m = a.fmt;
   const parts =
     `Analyze my FIRE plan: portfolio ${m(a.totalValue)} (${a.weightsText}); ` +
-    `investing ${m(a.contribution)}/mo at ${a.expectedReturnPct.toFixed(1)}%/yr for ${a.years} years → ` +
+    `investing ${m(a.contribution)}/mo at ${a.expectedReturnPct.toFixed(1)}% nominal per year with ${a.inflationPct}% annual inflation for ${a.years} years (values in today’s purchasing power) → ` +
     `conservative ${m(a.conservative.endValue)}, expected ${m(a.expected.endValue)}, ` +
     `optimistic ${m(a.optimistic.endValue)}. `;
   if (!(a.annualSpend > 0) || !(a.withdrawalRatePct > 0)) {
@@ -268,24 +289,13 @@ export function buildFirePlanQuestion(a: FirePlanQuestionArgs): string {
   );
 }
 
-export function yearsToFire(
-  points: GrowthPoint[],
-  target: number,
-  now: number = Date.now(),
-): number | null {
-  void now; // kept for call-site symmetry / future anchored epochs
-  if (!(target > 0) || points.length === 0) return null;
-  if (points[0].value >= target) return 0;
-  for (let i = 1; i < points.length; i++) {
-    const prev = points[i - 1];
-    const cur = points[i];
-    if (cur.value >= target && prev.value < target) {
-      const year = i + (target - prev.value) / (cur.value - prev.value);
-      return year;
-    }
-  }
-  return null;
+export function yearsToFire(points: GrowthPoint[], target: number): number | null {
+  if (!(target > 0)) return null;
+  const crossing = points.findIndex((point) =>
+    point.value >= target || Math.abs(point.value - target) <= target * 1e-12);
+  return crossing < 0 ? null : crossing / 12;
 }
+
 
 /**
  * Parse + clamp a number-field value for the FIRE advisor inputs. Empty or
