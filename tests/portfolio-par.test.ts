@@ -9,8 +9,9 @@
 // ============================================================================
 
 import { describe, expect, it } from 'vitest';
-import { valueInBase, buildPortfolio, calibrateRoboSleeves, calibrateAccountNavFactor, planDepositHoldingSync } from '../src/ai/portfolio';
+import { seedAllocationQuote, valueInBase, buildPortfolio, calibrateRoboSleeves, calibrateAccountNavFactor, planDepositHoldingSync } from '../src/ai/portfolio';
 import { effectiveBrokerValueBase } from '../src/insights/autoinvest';
+import { recordAutoTrackSample } from '../src/insights/autotrack';
 import { matchBrokerAccount } from '../src/ai/brokerSync';
 import { fxService } from '../src/services/fx';
 import type { RatesForBase } from '../src/services/fx';
@@ -337,6 +338,83 @@ describe('buildPortfolio — StashAway-style allocation sleeves', () => {
     const p = buildPortfolio([a], [s1], quotes, 'MYR', ratesOf(fx));
     expect(p.byAccount[0].valueBase).toBe(10000);
     expect(p.byAccount[0].pnlBase).toBe(0);
+  });
+
+  it('keeps the matched value through failed quotes, reload and recovery', () => {
+    const a = accOf({ initialDepositBase: 10000 });
+    const h = sleeve({ isAllocation: true, allocationPct: 100, refPrice: 5000 });
+    const [patch] = calibrateRoboSleeves([{
+      id: h.id, assetClass: h.assetClass, allocationPct: 100, livePrice: 5200,
+      refPrice: 5000, quoteCurrency: 'USD', curFxRate: 4,
+    }], 10000, 11234.56, 'MYR')!;
+    const saved = JSON.parse(JSON.stringify({ ...h, ...patch }));
+    const value = (quote?: QuoteSnapshot) => buildPortfolio([a], [saved],
+      quote ? { [h.symbol]: quote } : {}, 'MYR', () => 4).totalValueBase;
+    const cache: QuoteSnapshot = { symbol: h.symbol, assetClass: h.assetClass,
+      price: 1, currency: 'MYR', source: 'cache', asOf: 0 };
+    expect(value(cache)).toBeCloseTo(11234.56, 2);
+    expect(value()).toBeCloseTo(11234.56, 2);
+    expect(value({ ...cache, price: 5252, currency: 'USD', source: 'yahoo' }))
+      .toBeCloseTo(11234.56 * 1.01, 2);
+  });
+
+  it('preserves an offline match when the first real ticker arrives, then follows FX', () => {
+    const a = accOf({ initialDepositBase: 10000 });
+    const h = sleeve({ isAllocation: true, allocationPct: 100 });
+    const [patch] = calibrateRoboSleeves([{
+      id: h.id, assetClass: h.assetClass, allocationPct: 100, livePrice: 0,
+      refPrice: 0, quoteCurrency: 'MYR', curFxRate: 1,
+    }], 10000, 11000, 'MYR')!;
+    const waiting = { ...h, ...patch };
+    expect(buildPortfolio([a], [waiting], {}, 'MYR', () => 4).totalValueBase).toBeCloseTo(11000, 2);
+    const q: QuoteSnapshot = { symbol: h.symbol, assetClass: h.assetClass,
+      price: 5000, currency: 'USD', source: 'yahoo', asOf: 0 };
+    const seeded = { ...waiting, ...seedAllocationQuote(waiting, q, 4) };
+    const price = (rate: number) => buildPortfolio([a], [seeded], { [h.symbol]: q },
+      'MYR', () => rate).totalValueBase;
+    expect(price(4)).toBeCloseTo(11000, 2);
+    expect(price(4.04)).toBeCloseTo(11110, 2);
+    expect(seedAllocationQuote(seeded, q, 4.04)).toBeNull();
+  });
+
+  it('adds only the deposit delta during an allocation quote outage', () => {
+    const a = accOf({ initialDepositBase: 10000 });
+    const h = sleeve({ isAllocation: true, allocationPct: 100, refPrice: 5000, refFxRate: 4,
+      calibrationQuote: { price: 5500, currency: 'USD', factor: 1.1 } });
+    const q: QuoteSnapshot = { symbol: h.symbol, assetClass: h.assetClass, price: 1,
+      currency: 'MYR', source: 'cache', asOf: 0 };
+    const portfolio = buildPortfolio([a], [h], { [h.symbol]: q }, 'MYR', () => 4);
+    const plan = planDepositHoldingSync({ account: a, lines: portfolio.byAccount[0].lines,
+      oldDepositBase: 10000, newDepositBase: 10100, baseCurrency: 'MYR', rates: () => 4 })!;
+    const after = buildPortfolio([{ ...a, initialDepositBase: 10100 }],
+      [{ ...h, ...plan.holdingPatches[0] }], {}, 'MYR', () => 4);
+    expect(after.totalValueBase).toBeCloseTo(11100, 2);
+  });
+
+  it('resets old drift when matching a unit portfolio with cash again', () => {
+    const t0 = 1_700_000_000_000;
+    const t1 = t0 + 10 * 86_400_000;
+    const a = accOf({ navFactor: 1.2, initialDepositBase: 10000 });
+    const units = sleeve({ units: 100, currentPriceLocal: 100 });
+    const cash = sleeve({ id: 'cash', assetClass: 'cash', symbol: 'CASH', units: 300 });
+    const calibHistory = [
+      { at: t0, brokerValueBase: 10000, predictedValueBase: 10000, depositBase: 10000 },
+      { at: t1, brokerValueBase: 10100, predictedValueBase: 10000, depositBase: 10000 },
+    ];
+    const now = t1 + 10 * 86_400_000;
+    const before = buildPortfolio([{ ...a, calibHistory }], [units, cash], {}, 'MYR', () => 1, now);
+    expect(before.totalValueBase).toBeCloseTo(12000 * 1.01 + 300, 2);
+    const match = 12500;
+    const lines = before.byAccount[0].lines;
+    const navFactor = calibrateAccountNavFactor(lines, a.navFactor, match)!;
+    const afterMatch = recordAutoTrackSample(calibHistory, {
+      at: now, brokerValueBase: match, predictedValueBase: before.totalValueBase, depositBase: 10000,
+    });
+    const saved = { ...a, navFactor, calibHistory: afterMatch };
+    const after = buildPortfolio([saved], [units, cash], {}, 'MYR', () => 1, now);
+    expect(after.totalValueBase).toBeCloseTo(match, 2);
+    const later = buildPortfolio([saved], [{ ...units, currentPriceLocal: 101 }, cash], {}, 'MYR', () => 1, now);
+    expect(later.totalValueBase).toBeCloseTo((match - 300) * 1.01 + 300, 2);
   });
 
   it('one-time StashAway calibration matches today 1:1 and auto-tracks tomorrow ticker + FX moves', () => {

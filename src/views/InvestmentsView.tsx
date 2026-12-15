@@ -20,7 +20,7 @@ import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
 import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, predictedBrokerValueBase, portfolioPnl } from '../insights';
 import { recordAutoTrackSample, calibrationSanity, autoTrackDrift } from '../insights/autotrack';
-import { calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
+import { isMarketQuote, calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
 import { parseBrokerScreenshot } from '../ai/brokerSync';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
@@ -47,53 +47,14 @@ const isParClass = (c: InvestmentHolding['assetClass']) => PAR_CLASSES.includes(
 const parSymbolFor = (c: InvestmentHolding['assetClass']) =>
   c === 'cash' ? 'CASH' : c === 'mmf' ? 'MMF' : c.toUpperCase();
 
-/** Task 018: price the UNSEEDED non-par sleeves of one account (refPrice ≤ 1,
- *  no usable live quote at sync time) from the asset-class reference ticker,
- *  so a sync-time calibration sees them as MARKET sleeves — not silent par
- *  cash, which is what made `calibrateRoboSleeves` inflate `k` and skew every
- *  refPrice by a constant factor (the "huge error" vs. StashAway).
- *
- *  One class ticker fetch per asset class (cached in the map). Returns
- *  holdingId → { price, currency, fxRate } where `price` is in `currency`
- *  (the ticker's native quote currency, exactly like the creation flow's
- *  `fetchSleeveQuote`) and `fxRate` is base-per-quote (1 when in base), so
- *  the caller can seed the calibration input — and later `refPrice` +
- *  `refFxRate` — in one consistent unit system. Skipped (stays 0/absent)
- *  when the fetch fails or the FX rate is unavailable: the sleeve keeps its
- *  flat value until a live quote lands, same as the existing auto-heal. */
+/** Retry only missing symbols. A broad index and a fund share have
+ * different price levels, even when their percentage moves are similar. */
 async function healUnseededSleeves(
   sleeves: InvestmentHolding[],
-  rates: Awaited<ReturnType<typeof fxService.latest>> | null,
-  base: string,
-): Promise<Map<string, { price: number; currency: string; fxRate: number }>> {
-  const out = new Map<string, { price: number; currency: string; fxRate: number }>();
-  const byClass = new Map<InvestmentHolding['assetClass'], { price: number; currency: string } | null>();
-  for (const s of sleeves) {
-    if (!s.isAllocation || isParClass(s.assetClass)) continue;
-    if (Number.isFinite(s.refPrice) && (s.refPrice ?? 0) > 1) continue;
-    if (!byClass.has(s.assetClass)) {
-      const sym = classReferenceSymbol(s.assetClass);
-      const q = await marketDataService.quote({
-        id: '__ref__', accountId: '', symbol: sym,
-        assetClass: s.assetClass,
-        holdingCurrency: base, units: 1, averageEntryPrice: 1,
-        currentPriceLocal: 0, currentPriceBase: 0,
-      }).catch(() => null);
-      byClass.set(
-        s.assetClass,
-        q && Number.isFinite(q.price) && q.price > 0
-          ? { price: q.price, currency: q.currency || base }
-          : null,
-      );
-    }
-    const ref = byClass.get(s.assetClass);
-    if (!ref) continue;
-    const fx = ref.currency === base ? 1 : (rates ? fxService.toBase(1, ref.currency, rates) : 0);
-    if (Number.isFinite(fx) && fx > 0) {
-      out.set(s.id, { price: ref.price, currency: ref.currency, fxRate: fx });
-    }
-  }
-  return out;
+  quotes: ReturnType<typeof useLiveData>['quotes'],
+): Promise<typeof quotes> {
+  const missing = sleeves.filter((s) => !isParClass(s.assetClass) && !isMarketQuote(quotes[s.symbol]));
+  return missing.length ? marketDataService.batch(missing).catch(() => ({} as typeof quotes)) : {};
 }
 
 type PortfolioSection = 'satellite' | 'cash' | 'more';
@@ -265,11 +226,18 @@ export function InvestmentsView() {
     return m;
   }, [vault.accountHistory]);
 
+  const pnl = useMemo(() => {
+    if (!live.portfolio) return null;
+    return portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? [], {
+      rateToBase: (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0),
+    });
+  }, [live.portfolio, live.fx, base, vault.accounts, vault.contributions]);
+
   const lastCaptured = useRef<string>('');
   useEffect(() => {
-    if (!live.portfolio) return;
+    if (!pnl) return;
     const values: Record<string, number> = {};
-    for (const line of live.portfolio.byAccount) {
+    for (const line of pnl.accounts) {
       values[line.account.id] = Math.round(line.valueBase * 100) / 100;
     }
     const sig = JSON.stringify(values);
@@ -277,33 +245,7 @@ export function InvestmentsView() {
     lastCaptured.current = sig;
     store.captureAccountValues(values);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live.portfolio]);
-
-  // Auto-heal non-par allocation sleeves created while offline (refPrice <= 1):
-  // once a live quote lands, anchor refPrice + refFxRate so future market
-  // and FX moves calculate P&L automatically without needing to recreate.
-  useEffect(() => {
-    for (const h of vault.holdings) {
-      if (!h.isAllocation || isParClass(h.assetClass)) continue;
-      if (Number.isFinite(h.refPrice) && (h.refPrice ?? 0) > 1) continue;
-      const q = live.quotes[h.symbol];
-      if (q && (q.source === 'yahoo' || q.source === 'coingecko') && Number.isFinite(q.price) && q.price > 1) {
-        const curFx = q.currency === base ? 1 : (live.fx ? fxService.toBase(1, q.currency, live.fx) : 0);
-        store.updateHolding(h.id, {
-          refPrice: q.price,
-          ...(q.currency !== base && curFx > 0 ? { refFxRate: curFx } : {}),
-        });
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live.quotes, live.fx, vault.holdings]);
-
-  const pnl = useMemo(() => {
-    if (!live.portfolio) return null;
-    return portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? [], {
-      rateToBase: (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0),
-    });
-  }, [live.portfolio, live.fx, base, vault.accounts, vault.contributions]);
+  }, [pnl]);
 
   const reservedIds = useMemo(
     () => new Set((vault.emergency?.items ?? []).filter((i) => i.kind === 'account' && i.accountId).map((i) => i.accountId!)),
@@ -623,22 +565,18 @@ export function InvestmentsView() {
     assetClassName: InvestmentHolding['assetClass'],
     tickerStr: string,
   ): Promise<{ price: number; currency: string }> => {
-    const cleanTicker = tickerStr.trim().toUpperCase();
+    const cleanTicker = tickerStr.trim().toUpperCase() || classReferenceSymbol(assetClassName);
     try {
-      if (cleanTicker) {
-        const q = await marketDataService.quote({
-          id: '__ref__', accountId: '', symbol: cleanTicker,
-          assetClass: assetClassName,
-          holdingCurrency: base, units: 1, averageEntryPrice: 1,
-          currentPriceLocal: 0, currentPriceBase: 0,
-        });
-        return {
-          price: Number.isFinite(q.price) && q.price > 0 ? q.price : 0,
-          currency: q.currency || base,
-        };
-      }
-      const p = await marketDataService.referencePriceFor(assetClassName, base);
-      return { price: p, currency: base };
+      const q = await marketDataService.quote({
+        id: '__ref__', accountId: '', symbol: cleanTicker,
+        assetClass: assetClassName,
+        holdingCurrency: base, units: 1, averageEntryPrice: 1,
+        currentPriceLocal: 0, currentPriceBase: 0,
+      });
+      return {
+        price: Number.isFinite(q.price) && q.price > 0 ? q.price : 0,
+        currency: q.currency || base,
+      };
     } catch {
       return { price: 0, currency: base };
     }
@@ -675,6 +613,7 @@ export function InvestmentsView() {
           const curFx = quoteCur === base ? 1 : (rates ? fxService.toBase(1, quoteCur, rates) : 0);
           return {
             id: `tmp-${idx}`,
+            calibrationQuote: undefined as InvestmentHolding['calibrationQuote'],
             assetClass: r.assetClass,
             allocationPct: parseFloat(r.pct),
             refPrice: ref,
@@ -705,17 +644,19 @@ export function InvestmentsView() {
           for (const s of rawSleeves) {
             const p = byId.get(s.id);
             if (p) {
+              s.calibrationQuote = p.calibrationQuote;
               s.refPrice = p.refPrice;
               s.refFxRate = p.refFxRate;
             }
           }
         }
       }
-      const sleeves = rawSleeves.map(({ assetClass: ac, allocationPct, refPrice, refFxRate, ticker }) => ({
+      const sleeves = rawSleeves.map(({ assetClass: ac, allocationPct, refPrice, refFxRate, calibrationQuote, ticker }) => ({
         assetClass: ac,
         allocationPct,
         refPrice,
         refFxRate,
+        calibrationQuote,
         ticker,
       }));
       const id = store.addAllocationPortfolio({
@@ -970,6 +911,7 @@ export function InvestmentsView() {
         if (plan) {
           for (const hp of plan.holdingPatches) {
             store.updateHolding(hp.id, {
+              ...(hp.calibrationQuote ? { calibrationQuote: hp.calibrationQuote } : {}),
               ...(hp.units !== undefined ? { units: hp.units } : {}),
               ...(hp.averageEntryPrice !== undefined ? { averageEntryPrice: hp.averageEntryPrice } : {}),
               ...(hp.refPrice !== undefined ? { refPrice: hp.refPrice } : {}),
@@ -1003,7 +945,10 @@ export function InvestmentsView() {
   const [brokerCurDrafts, setBrokerCurDrafts] = useState<Record<string, string>>({});
   const [aiScanning, setAiScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
+  // Prefilled projections are not new observations from the broker.
+  const editedAccounts = useRef(new Set<string>());
   const openCostBasis = () => {
+    editedAccounts.current.clear();
     const seeds: Record<string, string> = {};
     const brokerSeeds: Record<string, string> = {};
     const pnlSeeds: Record<string, string> = {};
@@ -1060,6 +1005,7 @@ export function InvestmentsView() {
         setScanMsg('No matching portfolio cards recognized — check account names or enter manually.');
         return;
       }
+      for (const row of matched) editedAccounts.current.add(row.matchedAccountId!);
       setBrokerValueDrafts((prev) => {
         const next = { ...prev };
         for (const r of matched) next[r.matchedAccountId!] = String(r.currentValueBase);
@@ -1090,7 +1036,7 @@ export function InvestmentsView() {
         for (const r of matched) if (r.currency) next[r.matchedAccountId!] = r.currency;
         return next;
       });
-      setScanMsg(`AI synced ${matched.length} account${matched.length === 1 ? '' : 's'} — review & click Save to enable daily auto-tracking.`);
+      setScanMsg(`AI filled ${matched.length} account${matched.length === 1 ? '' : 's'} — review & click Save to enable daily auto-tracking.`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setScanMsg(`AI scan failed: ${msg}`);
@@ -1106,6 +1052,7 @@ export function InvestmentsView() {
     const now = Date.now();
     const rates = live.fx ?? (await fxService.latest(base).catch(() => null));
     for (const a of vault.accounts) {
+      if (!editedAccounts.current.has(a.id)) continue;
       const raw = (costDrafts[a.id] ?? '').trim();
       const totalInvested = parseFloat(raw);
       const braw = (brokerValueDrafts[a.id] ?? '').trim();
@@ -1124,41 +1071,30 @@ export function InvestmentsView() {
       if (braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && acctAllocSleeves.length > 0) {
         const depositForCalib = depositValid ? totalInvested : (a.initialDepositBase ?? 0);
         if (depositForCalib > 0) {
-          const needBatch = acctAllocSleeves.some((s) => !isParClass(s.assetClass) && !(live.quotes[s.symbol]?.price > 0));
-          const freshQuotes = needBatch ? await marketDataService.batch(acctAllocSleeves).catch(() => ({} as typeof live.quotes)) : {};
-          const mergedQuotes = { ...live.quotes, ...freshQuotes };
-          // Task 018: unseeded sleeves (offline creation, refPrice <= 1) get
-          // the class-ticker price NOW, so calibration sees them as market —
-          // not par — and k doesn't inflate by their slice.
-          const healedRefs = await healUnseededSleeves(acctAllocSleeves, rates, base);
+          const healedRefs = await healUnseededSleeves(acctAllocSleeves, live.quotes);
+          const unitValue = (line?.lines ?? []).reduce((sum, l) =>
+            l.holding.isAllocation ? sum : sum + l.valueBase / (l.appliedScale ?? 1), 0);
           const patches = calibrateRoboSleeves(
             acctAllocSleeves.map((s) => {
-              const q = mergedQuotes[s.symbol];
-              const healed = healedRefs.get(s.id);
-              const qCur = isParClass(s.assetClass) ? s.holdingCurrency : (q?.currency ?? s.holdingCurrency);
-              const curFx = qCur === base ? 1 : (rates ? fxService.toBase(1, qCur, rates) : 0);
-              const live = Number.isFinite(q?.price) && (q?.price ?? 0) > 0 ? q!.price : (healed?.price ?? 0);
-              const liveCur = Number.isFinite(q?.price) && (q?.price ?? 0) > 0 ? qCur : (healed?.currency ?? qCur);
-              const liveFx = Number.isFinite(q?.price) && (q?.price ?? 0) > 0
-                ? (Number.isFinite(curFx) ? curFx : 0)
-                : (healed?.fxRate ?? 0);
+              const q = healedRefs[s.symbol] ?? live.quotes[s.symbol];
+              const quoteCurrency = isMarketQuote(q) ? q.currency : s.holdingCurrency;
               return {
                 id: s.id,
                 assetClass: s.assetClass,
                 allocationPct: s.allocationPct ?? 0,
-                livePrice: live,
-                refPrice: Number.isFinite(s.refPrice) && (s.refPrice ?? 0) > 1 ? s.refPrice! : 0,
-                quoteCurrency: liveCur,
-                curFxRate: liveFx,
+                livePrice: isMarketQuote(q) ? q.price : 0,
+                refPrice: s.refPrice ?? 0,
+                quoteCurrency,
+                curFxRate: quoteCurrency === base ? 1 : (rates ? fxService.toBase(1, quoteCurrency, rates) : 0),
               };
             }),
             depositForCalib,
-            brokerVal,
+            brokerVal - unitValue,
             base,
           );
           if (patches) {
-            for (const p of patches) {
-              store.updateHolding(p.id, { refPrice: p.refPrice, refFxRate: p.refFxRate });
+            for (const { id, ...calibration } of patches) {
+              store.updateHolding(id, calibration);
             }
             if (a.brokerValueBase != null) patch.brokerValueBase = undefined;
             if (a.navFactor != null) patch.navFactor = undefined;
@@ -1181,7 +1117,7 @@ export function InvestmentsView() {
         }
       }
 
-      if (!didCalibrate && a.accountType === 'robo' && braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && line) {
+      if (!didCalibrate && !acctAllocSleeves.length && a.accountType === 'robo' && braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && line) {
         const factor = calibrateAccountNavFactor(line.lines, a.navFactor, brokerVal);
         if (factor != null) {
           patch.navFactor = factor;
@@ -2200,10 +2136,11 @@ export function InvestmentsView() {
                         {sectionAccounts.map((a) => {
                           const holdings = vault.holdings.filter((h) => h.accountId === a.id).length;
                           const isTarget = a.id === accountId;
-                          const line = accLines.get(a.id);
+                          const lastMatch = a.calibHistory?.[a.calibHistory.length - 1];
+                          const line = pnl?.accounts.find((row) => row.account.id === a.id);
                           const hasDeposit = typeof a.initialDepositBase === 'number' && a.initialDepositBase > 0;
                           const reserved = reservedIds.has(a.id);
-                          const effCost = line ? (line.depositBase ?? (line.costBase > 0 ? line.costBase : null)) : null;
+                          const effCost = line ? (line.capitalBase || (line.costBase > 0 ? line.costBase : null)) : null;
                           const effPnl = line && effCost != null && line.valueBase > 0 ? (line.pnlBase ?? line.valueBase - effCost) : null;
                           const effRet = effPnl != null && effCost && effCost > 0 ? (effPnl / effCost) * 100 : null;
                           const pnlGood = effPnl != null && effPnl >= 0;
@@ -2307,6 +2244,11 @@ export function InvestmentsView() {
                                   );
                                 })()}
                               </div>
+                              {a.accountType === 'robo' && lastMatch && (
+                                <div className="small muted">
+                                  Last match {formatMoney(lastMatch.brokerValueBase, base)} · {new Date(lastMatch.at).toLocaleDateString()}
+                                </div>
+                              )}
                               <div className="acc-daily">
                                 <DailyChangePill delta={dailyChange.get(a.id) ?? null} base={base} />
                               </div>
@@ -2896,7 +2838,7 @@ export function InvestmentsView() {
       {costOpen && (
         <Modal title="Sync with Broker / StashAway" onClose={() => setCostOpen(false)}>
           <p className="small muted" style={{ marginTop: 0 }}>
-            Sync once via screenshot or numbers: market portfolios calibrate to track live quotes &amp; FX daily, while cash/MMF accounts compound their annual yield daily automatically.
+            Save the value shown by your broker. OmniFlow estimates later changes from market prices and exchange rates. Cash and money market funds use the annual yield you enter.
           </p>
           <div
             className="subpanel"
@@ -2945,7 +2887,7 @@ export function InvestmentsView() {
               })();
               const hasParOnly = line ? line.lines.every((l) => isParClass(l.holding.assetClass)) : a.accountType === 'cash';
               return (
-                <div key={a.id} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div key={a.id} onChangeCapture={() => editedAccounts.current.add(a.id)} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="row" style={{ gap: 8 }}>
                     <div style={{ fontWeight: 700 }}>
                       {a.platformName} <span className="small muted">· live {formatMoney(liveValue, base)}</span>
@@ -2984,6 +2926,7 @@ export function InvestmentsView() {
                             type="button"
                             className="btn ghost sm"
                             onClick={() => {
+                              editedAccounts.current.add(a.id);
                               setBrokerValueDrafts((d) => ({ ...d, [a.id]: '' }));
                               const cNum = parseFloat((costDrafts[a.id] ?? '').trim());
                               if (Number.isFinite(cNum) && cNum > 0 && liveValue > 0) {
@@ -3051,7 +2994,10 @@ export function InvestmentsView() {
                           <span>Underlying Cur</span>
                           <ThemedSelect
                             value={brokerCurDrafts[a.id] ?? base}
-                            onChange={(v: string) => setBrokerCurDrafts((d) => ({ ...d, [a.id]: v }))}
+                            onChange={(v: string) => {
+                              editedAccounts.current.add(a.id);
+                              setBrokerCurDrafts((d) => ({ ...d, [a.id]: v }));
+                            }}
                             options={CURRENCIES.map((c) => ({ value: c.code, label: c.code }))}
                             aria-label={`Underlying currency for ${a.platformName}`}
                           />
@@ -3064,7 +3010,7 @@ export function InvestmentsView() {
             })}
           </div>
           <div className="row" style={{ marginTop: 14, gap: 8 }}>
-            <button className="btn sm" style={{ flex: 1 }} onClick={() => void saveCostBasis()}>Save</button>
+            <button className="btn sm" style={{ flex: 1 }} disabled={aiScanning} onClick={() => void saveCostBasis()}>Save</button>
             <button className="btn ghost sm" onClick={() => setCostOpen(false)}>Cancel</button>
           </div>
         </Modal>
