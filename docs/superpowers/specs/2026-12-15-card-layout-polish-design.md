@@ -1,6 +1,6 @@
 # Card Layout Polish — Design Doc
 
-Date: 2026-12-15 · Status: awaiting approval · Size: small change (short design)
+Date: 2026-12-15 · Status: approved · implemented 2026-12-15 (cherry-picked to main, deployed to Cloudflare Pages production) · Size: small change (short design)
 
 ## Intent & why
 
