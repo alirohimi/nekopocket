@@ -8,7 +8,8 @@ const invSrc = readFileSync(join(here, '..', 'src', 'views', 'InvestmentsView.ts
 
 describe('Portfolio navigation', () => {
   it('starts with account setup for an empty vault and overview for an existing portfolio', () => {
-    expect(invSrc).toContain("useState<PageSection>(vault.accounts.length ? 'overview' : 'accounts')");
+    expect(invSrc).toContain("vault.accounts.length ? 'overview' : 'accounts'");
+    expect(invSrc).toContain("useState<PageSection>(readSection)");
     expect(invSrc).toContain("section === 'overview' && hasAccounts");
   });
 

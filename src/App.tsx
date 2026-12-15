@@ -67,13 +67,26 @@ function readSavedTheme(): 'dark' | 'light' {
 function Shell() {
   const store = useVaultStore();
   const auth = useAuthStore();
-  const [tab, setTab] = useState<Tab>('dashboard');
+  const readTab = (): Tab => {
+    const value = new URLSearchParams(window.location.search).get('page');
+    return [...TABS, ...MORE_ITEMS].some((item) => item.id === value) ? value as Tab : 'dashboard';
+  };
+  const [tab, setTab] = useState<Tab>(readTab);
+  useEffect(() => {
+    const restore = () => setTab(readTab());
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
   const [initialCapture, setInitialCapture] = useState<ActivityEntry>('manual');
   const [coachPrompt, setCoachPrompt] = useState('');
   const activeTab = MORE_ITEMS.some(({ id }) => id === tab) ? 'more' : tab;
   const openTab = (next: Tab) => {
     setInitialCapture('manual');
     setCoachPrompt('');
+    const url = new URL(window.location.href);
+    url.searchParams.set('page', next);
+    url.searchParams.delete('section');
+    if (url.href !== window.location.href) window.history.pushState({}, '', url);
     setTab(next);
   };
   const openFromHome = (next: Tab) => {
@@ -82,8 +95,8 @@ function Shell() {
     if (next === 'coach') setCoachPrompt('Explain my spending this month.');
   };
   const openImport = () => {
+    openTab('expenses');
     setInitialCapture('pdf');
-    setTab('expenses');
   };
   const [theme, setTheme] = useState<'dark' | 'light'>(readSavedTheme);
   const base = store.vault?.prefs.baseCurrency ?? 'MYR';
