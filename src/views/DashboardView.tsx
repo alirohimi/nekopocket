@@ -337,7 +337,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                 ))}
               </div>
               {hasExpenses && (
-                <button className="btn ghost sm" type="button" onClick={() => onOpenTab('coach')}>
+                <button className="btn ghost sm home-coach-btn" type="button" onClick={() => onOpenTab('coach')}>
                   Ask Coach about spending <IChevron size={14} />
                 </button>
               )}

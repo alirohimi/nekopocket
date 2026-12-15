@@ -87,3 +87,10 @@ describe('Card layout polish — More menu', () => {
     expect(themeSrc).toMatch(/grid-template-columns: auto minmax\(0, 1fr\) auto/);
   });
 });
+
+describe('Card layout polish — Recent transactions footer', () => {
+  it('separates the Ask Coach button from the last transaction row', () => {
+    expect(dashSrc).toContain('home-coach-btn');
+    expect(themeSrc).toMatch(/\.home-coach-btn \{[^}]*margin-top: 14px/);
+  });
+});

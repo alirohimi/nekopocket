@@ -1774,6 +1774,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 }
 .home-summary > .kpi-card { flex: 1 1 220px; }
 .home-goal + .home-goal { margin-top: 12px; }
+.home-coach-btn { margin-top: 14px; }
 .home-summary h2, .home-card-title h2 { margin: 0; }
 .home-card-title {
   display: flex;
