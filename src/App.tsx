@@ -22,10 +22,10 @@ import { SignOutButton } from './components/SignOutButton';
 import { IHome, IWallet, ITrend, IGear, ILock, ICoach, ISun, IMoon, IDots, IShield, IChevron } from './icons';
 
 const MORE_ITEMS = [
-  { id: 'coach', label: 'Coach', ico: ICoach },
-  { id: 'emergency', label: 'Emergency fund', ico: IShield },
-  { id: 'goals', label: 'Savings goals', ico: IWallet },
-  { id: 'settings', label: 'Settings', ico: IGear },
+  { id: 'coach', label: 'Coach', ico: ICoach, blurb: 'Ask about your spending, holdings and plan' },
+  { id: 'emergency', label: 'Emergency fund', ico: IShield, blurb: 'Your essentials buffer and coverage' },
+  { id: 'goals', label: 'Savings goals', ico: IWallet, blurb: "Track what you're saving toward" },
+  { id: 'settings', label: 'Settings', ico: IGear, blurb: 'Preferences, sync, export and security' },
 ] as const;
 
 type MoreTab = (typeof MORE_ITEMS)[number]['id'];
@@ -38,6 +38,23 @@ const TABS = [
   { id: 'investments', label: 'Portfolio', ico: ITrend },
   { id: 'more', label: 'More', ico: IDots },
 ] as const;
+
+function MoreRow({ item, featured, onOpen }: {
+  item: (typeof MORE_ITEMS)[number];
+  featured?: boolean;
+  onOpen: (tab: Tab) => void;
+}) {
+  return (
+    <button type="button" className={`more-row${featured ? ' more-featured' : ''}`} onClick={() => onOpen(item.id)}>
+      <span className="more-ico"><item.ico size={20} /></span>
+      <span className="more-txt">
+        <span className="more-name">{item.label}</span>
+        <span className="more-blurb">{item.blurb}</span>
+      </span>
+      <IChevron size={16} />
+    </button>
+  );
+}
 
 function readSavedTheme(): 'dark' | 'light' {
   try {
@@ -125,6 +142,7 @@ function Shell() {
 
   if (store.status !== 'unlocked') return <VaultGate onReady={() => {}} />;
 
+  const moreItem = (id: MoreTab) => MORE_ITEMS.find((i) => i.id === id)!;
   const syncLabel = !cloudOn
     ? 'Temporary session'
     : store.syncState === 'syncing'
@@ -221,14 +239,18 @@ function Shell() {
         {tab === 'more' && (
           <>
             <div className="page-head"><h1 className="page-title">More</h1></div>
-            <div className="card more-list">
-              {MORE_ITEMS.map((item) => (
-                <button className="more-item" type="button" key={item.id} onClick={() => openTab(item.id)}>
-                  <item.ico size={20} />
-                  <span>{item.label}</span>
-                  <IChevron size={16} />
-                </button>
-              ))}
+            <div className="more">
+              <div className="card more-card more-featured-card">
+                <MoreRow item={moreItem('coach')} featured onOpen={openTab} />
+              </div>
+              <div className="more-group-label">Planning</div>
+              <div className="card more-card">
+                <MoreRow item={moreItem('emergency')} onOpen={openTab} />
+                <MoreRow item={moreItem('goals')} onOpen={openTab} />
+              </div>
+              <div className="card more-card">
+                <MoreRow item={moreItem('settings')} onOpen={openTab} />
+              </div>
             </div>
           </>
         )}

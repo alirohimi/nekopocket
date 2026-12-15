@@ -6,6 +6,7 @@ const themeSrc = readFileSync(resolve(__dirname, '../src/theme.css'), 'utf8');
 const dashSrc = readFileSync(resolve(__dirname, '../src/views/DashboardView.tsx'), 'utf8');
 const expSrc = readFileSync(resolve(__dirname, '../src/views/ExpensesView.tsx'), 'utf8');
 const invSrc = readFileSync(resolve(__dirname, '../src/views/InvestmentsView.tsx'), 'utf8');
+const appSrc = readFileSync(resolve(__dirname, '../src/App.tsx'), 'utf8');
 
 describe('Card layout polish — shared patterns', () => {
   it('defines a page stack gap so sibling cards never touch', () => {
@@ -67,5 +68,22 @@ describe('Card layout polish — Portfolio controls', () => {
 
   it('stops the FX bar stranding its chips at the far right', () => {
     expect(themeSrc).not.toMatch(/\.fx-bar \{[^}]*space-between/);
+  });
+});
+
+describe('Card layout polish — More menu', () => {
+  it('groups items with descriptions instead of one bare list', () => {
+    expect(appSrc).toContain('Ask about your spending, holdings and plan');
+    expect(appSrc).toContain('Your essentials buffer and coverage');
+    expect(appSrc).toContain("Track what you're saving toward");
+    expect(appSrc).toContain('Preferences, sync, export and security');
+    expect(appSrc).toContain('more-group-label');
+    expect(appSrc).not.toContain('more-list');
+  });
+
+  it('styles rows as icon-tile menu rows on token colors', () => {
+    expect(themeSrc).toMatch(/\.more-row \{[^}]*min-height: 64px/);
+    expect(themeSrc).toMatch(/\.more-ico \{[^}]*background: var\(--accent-soft\)/);
+    expect(themeSrc).toMatch(/grid-template-columns: auto minmax\(0, 1fr\) auto/);
   });
 });
