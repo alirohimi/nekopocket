@@ -438,6 +438,329 @@ export async function callLLM(
 }
 
 // ---------------------------------------------------------------------------
+// Tool-calling transport (coach agent loop).
+//
+// Normalized message/tool shapes translated per provider: OpenAI-style
+// tools+tool_calls (adacode relay, openai-compat, openai), Anthropic
+// input_schema + tool_use/tool_result blocks, Gemini functionDeclarations +
+// functionCall/functionResponse parts. The legacy single-shot `callLLM`
+// above is untouched — callers that inject a legacy transport keep the old
+// path, and the coach falls back to it when a provider rejects tools.
+// ---------------------------------------------------------------------------
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolCallReq {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface ChatMsg {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  /** Data-URL images attached to a user turn (first round only). */
+  images?: string[];
+  toolCalls?: ToolCallReq[];
+  toolCallId?: string;
+  toolName?: string;
+}
+
+export type ChatTransport = (
+  cfg: LLMConfig,
+  messages: ChatMsg[],
+  tools?: ToolDef[],
+  opts?: { maxTokens?: number },
+) => Promise<{ text: string; toolCalls: ToolCallReq[] }>;
+
+function parseToolArgs(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object') return raw as Record<string, unknown>;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
+    } catch {
+      /* fall through */
+    }
+  }
+  return {};
+}
+
+export async function callLLMChat(
+  cfg: LLMConfig,
+  messages: ChatMsg[],
+  tools: ToolDef[] = [],
+  opts: { maxTokens?: number } = {},
+): Promise<{ text: string; toolCalls: ToolCallReq[] }> {
+  const maxTokens = opts.maxTokens ?? 1024;
+
+  if (cfg.provider === 'anthropic') {
+    const model = cfg.model ?? 'claude-3-5-sonnet-latest';
+    const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+    const anthropicMessages: unknown[] = [];
+    let pendingResults: unknown[] = [];
+    const flushResults = () => {
+      if (pendingResults.length) {
+        anthropicMessages.push({ role: 'user', content: pendingResults });
+        pendingResults = [];
+      }
+    };
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'tool') {
+        pendingResults.push({ type: 'tool_result', tool_use_id: m.toolCallId ?? '', content: m.content });
+        continue;
+      }
+      flushResults();
+      if (m.role === 'assistant') {
+        const blocks: unknown[] = [];
+        if (m.content) blocks.push({ type: 'text', text: m.content });
+        for (const tc of m.toolCalls ?? []) {
+          blocks.push({ type: 'tool_use', id: tc.id, name: tc.name, input: tc.args });
+        }
+        anthropicMessages.push({ role: 'assistant', content: blocks.length ? blocks : '' });
+      } else {
+        const imgs = (m.images ?? []).filter(Boolean);
+        const content: unknown =
+          imgs.length === 0
+            ? m.content
+            : [
+                ...imgs.map((d) => {
+                  const mm = d.match(/^data:([^;]+);base64,(.*)$/);
+                  return {
+                    type: 'image',
+                    source: { type: 'base64', media_type: mm?.[1] ?? 'image/jpeg', data: mm?.[2] ?? d },
+                  };
+                }),
+                { type: 'text', text: m.content },
+              ];
+        anthropicMessages.push({ role: 'user', content });
+      }
+    }
+    flushResults();
+    const body: Record<string, unknown> = {
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: anthropicMessages,
+      // NOTE: extended `thinking` is intentionally NOT sent on tool rounds.
+      // Anthropic requires prior thinking blocks to be replayed verbatim in
+      // later turns; our loop only carries text+tool calls, so thinking
+      // stays off in tool mode (prompt-level style still applies).
+      ...(tools.length
+        ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) }
+        : {}),
+    };
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': cfg.apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`anthropic ${res.status}: ${await apiErrorBody(res)}`);
+    const j = await res.json();
+    const blocks: Array<Record<string, unknown>> = Array.isArray(j?.content) ? j.content : [];
+    const text = blocks
+      .filter((b) => b.type === 'text')
+      .map((b) => String(b.text ?? ''))
+      .join('');
+    const toolCalls: ToolCallReq[] = blocks
+      .filter((b) => b.type === 'tool_use')
+      .map((b) => ({
+        id: String(b.id ?? ''),
+        name: String(b.name ?? ''),
+        args: parseToolArgs(b.input),
+      }));
+    return { text, toolCalls };
+  }
+
+  if (cfg.provider === 'gemini') {
+    const model = cfg.model?.trim() || 'gemini-3.8-flash';
+    const url =
+      'https://generativelanguage.googleapis.com/v1beta/models/' +
+      encodeURIComponent(model) + ':generateContent';
+    const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+    const contents: unknown[] = [];
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'tool') {
+        let response: Record<string, unknown> = { output: m.content };
+        try {
+          const parsed = JSON.parse(m.content) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            response = parsed as Record<string, unknown>;
+          }
+        } catch {
+          /* keep {output} */
+        }
+        contents.push({
+          role: 'user',
+          parts: [{ functionResponse: { name: m.toolName ?? '', response } }],
+        });
+        continue;
+      }
+      const parts: Record<string, unknown>[] = [];
+      if (m.role === 'assistant') {
+        if (m.content) parts.push({ text: m.content });
+        for (const tc of m.toolCalls ?? []) {
+          parts.push({ functionCall: { name: tc.name, args: tc.args } });
+        }
+        contents.push({ role: 'model', parts });
+      } else {
+        if (m.content) parts.push({ text: m.content });
+        for (const d of m.images ?? []) {
+          const mm = d.match(/^data:([^;]+);base64,(.*)$/);
+          parts.push({ inline_data: { mime_type: mm?.[1] ?? 'image/jpeg', data: mm?.[2] ?? d } });
+        }
+        contents.push({ role: 'user', parts });
+      }
+    }
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0,
+      maxOutputTokens: maxTokens,
+    };
+    if (cfg.thinking && /^gemini-(2\.5|[3-9])/.test(model)) {
+      const budget = { low: 1024, medium: 8192, high: 24576 }[cfg.thinking];
+      generationConfig.thinkingConfig = { thinkingBudget: budget };
+      generationConfig.maxOutputTokens = Math.max(maxTokens, budget + 1024);
+    }
+    const body: Record<string, unknown> = {
+      contents,
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      generationConfig,
+      ...(tools.length
+        ? {
+            tools: [
+              {
+                functionDeclarations: tools.map((t) => ({
+                  name: t.name,
+                  description: t.description,
+                  parameters: t.parameters,
+                })),
+              },
+            ],
+          }
+        : {}),
+    };
+    let res: Response;
+    for (let attempt = 0; ; attempt++) {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey },
+        body: JSON.stringify(body),
+      });
+      if (res.ok || !(res.status === 503 || res.status === 429) || attempt >= 2) break;
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+    }
+    if (!res.ok) throw new Error(`gemini ${res.status}: ${await apiErrorBody(res)}`);
+    const j = await res.json();
+    const parts: Array<Record<string, unknown>> = j?.candidates?.[0]?.content?.parts ?? [];
+    if (!parts.length) throw new Error('gemini empty response');
+    const text = parts
+      .filter((p) => typeof p.text === 'string')
+      .map((p) => String(p.text))
+      .join('');
+    const toolCalls: ToolCallReq[] = [];
+    parts.forEach((p, i) => {
+      const fc = p.functionCall as { name?: string; args?: unknown } | undefined;
+      if (fc?.name) {
+        toolCalls.push({ id: `gemini-${i}`, name: fc.name, args: parseToolArgs(fc.args) });
+      }
+    });
+    return { text, toolCalls };
+  }
+
+  // OpenAI-shaped family: adacode (relay), openai-compat, openai default.
+  const openAiMessages = messages.map((m) => {
+    if (m.role === 'tool') {
+      return { role: 'tool', tool_call_id: m.toolCallId ?? '', content: m.content };
+    }
+    if (m.role === 'assistant') {
+      return {
+        role: 'assistant',
+        content: m.content || null,
+        ...(m.toolCalls?.length
+          ? {
+              tool_calls: m.toolCalls.map((tc) => ({
+                id: tc.id,
+                type: 'function',
+                function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+              })),
+            }
+          : {}),
+      };
+    }
+    const imgs = (m.images ?? []).filter(Boolean);
+    const content: unknown =
+      imgs.length === 0
+        ? m.content
+        : [
+            { type: 'text', text: m.content },
+            ...imgs.map((d) => ({ type: 'image_url', image_url: { url: d } })),
+          ];
+    return { role: m.role, content };
+  });
+  const openAiTools = tools.map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  }));
+
+  let url: string;
+  let headers: Record<string, string>;
+  let model: string;
+  let extra: Record<string, unknown> = {};
+  if (cfg.provider === 'adacode') {
+    model = cfg.model ?? 'claude-opus-4-6';
+    url = await getRelayUrl();
+    headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` };
+  } else if (cfg.provider === 'openai-compat') {
+    model = cfg.model?.trim() || 'gpt-4o-mini';
+    const rawBase = (cfg.baseUrl ?? '').trim() || 'https://api.openai.com/v1';
+    const clean = rawBase.replace(/\/+$/, '');
+    url = /\/v\d+(?:beta)?$/.test(clean) ? `${clean}/chat/completions` : `${clean}/v1/chat/completions`;
+    headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` };
+    extra = openaiReasoningEffort(model, cfg.thinking);
+  } else {
+    model = cfg.model ?? 'gpt-4o-mini';
+    url = 'https://api.openai.com/v1/chat/completions';
+    headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` };
+    extra = openaiReasoningEffort(model, cfg.thinking);
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      max_tokens: maxTokens,
+      ...extra,
+      messages: openAiMessages,
+      ...(openAiTools.length ? { tools: openAiTools, tool_choice: 'auto' } : {}),
+    }),
+  });
+  if (!res.ok) throw new Error(`${cfg.provider} ${res.status}: ${await apiErrorBody(res)}`);
+  const j = await res.json();
+  const msg = j?.choices?.[0]?.message ?? {};
+  const toolCalls: ToolCallReq[] = Array.isArray(msg.tool_calls)
+    ? msg.tool_calls.map((tc: { id?: string; function?: { name?: string; arguments?: unknown } }) => ({
+        id: String(tc.id ?? ''),
+        name: String(tc.function?.name ?? ''),
+        args: parseToolArgs(tc.function?.arguments),
+      }))
+    : [];
+  return { text: typeof msg.content === 'string' ? msg.content : '', toolCalls };
+}
+
+// ---------------------------------------------------------------------------
 // Unified entry point
 // ---------------------------------------------------------------------------
 

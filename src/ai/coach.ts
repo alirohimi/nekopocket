@@ -38,8 +38,9 @@ import type { PortfolioSummary } from './portfolio';
 import { portfolioPnl } from '../insights/autoinvest';
 import { budgetLine } from '../insights/budgets';
 import { spendOverLastDays } from './advisor';
-import type { LLMConfig } from './categorize';
-import { callLLM as callLLMDefault, callLLM } from './categorize';
+import type { ChatMsg, ChatTransport, LLMConfig } from './categorize';
+import { callLLM as callLLMDefault, callLLM, callLLMChat } from './categorize';
+import { buildCoachTools, COACH_TOOL_DEFS } from './coachTools';
 import { currencyInfo, FAMED_STRATEGIES } from '../domain/enums';
 import { computeEmergency } from '../insights/emergency';
 import {
@@ -1066,8 +1067,24 @@ function buildStrategyBrief(prefs: UserPreferences): CoachBrief['strategy'] {
  *  `thinking` selects the answer style: ON = show the working (a short
  *  "Thinking:" block of 2-4 reasoning steps, then the answer); OFF =
  *  answer-first, as concise as possible (fast mode). */
-export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true): string {
-  const pack = buildContextPack(brief);
+/** Tools-mode snapshot: totals only — detail comes from tool calls, so the
+ *  prompt stays small and the model fetches exactly what it needs. */
+function compactSnapshot(brief: CoachBrief): string {
+  const cur = brief.baseCurrency;
+  return [
+    '## SNAPSHOT (totals only — fetch detail with your tools)',
+    `Net worth: **${fmtMoney(brief.netWorthBase, cur)}**`,
+    `Last 30 days spend: ${fmtMoney(brief.spend30Base, cur)} · pace ${fmtMoney(brief.dailyPace, cur)}/day`,
+    brief.emergency && brief.emergency.lineCount > 0
+      ? `Emergency reserve: ${fmtMoney(brief.emergency.reserve, cur)} of ${fmtMoney(brief.emergency.target, cur)} target — call portfolio_overview for detail`
+      : 'Emergency reserve: not set up',
+    `Accounts: ${brief.accountsDetail?.length ? brief.accountsDetail.map((a) => `${a.id} — ${a.platformName}`).join(' | ') : 'none'}`,
+    `Categories: ${brief.categories.join(', ') || '(none defined)'}`,
+  ].join('\n');
+}
+
+export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true, toolsMode = false): string {
+  const pack = toolsMode ? compactSnapshot(brief) : buildContextPack(brief);
   const styleRules = thinking
     ? [
         '- THINKING ON: start with the single line "Thinking:", then 2-3 reasoning steps. Each step is ONE short phrase (<= 8 words), describing only the *decision logic* — e.g. "check cushion status", "cushion past target", "direct new money to strategy split". NEVER put numbers, percentages, or amounts in a thinking step.',
@@ -1109,7 +1126,9 @@ export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true): 
     'User: What is my currency exposure?',
     "Coach: **30%** of your portfolio sits outside your base currency. That is a position, whether you intended it or not — a deliberate hedge beats an accidental one.",
     '',
-    ACTION_CONTRACT,
+    toolsMode
+      ? 'You have tools to fetch exact data (search_expenses, spending_summary, portfolio_overview, account_detail) and propose_action to propose a data change for the user to confirm — it never applies directly. Prefer tools for specifics; answer only from tool results or the snapshot above, and never invent ids or numbers. Call propose_action ONLY when the user explicitly asks to create, log, add, edit, adjust, or delete expenses or holdings.'
+      : ACTION_CONTRACT,
   ].join('\n');
 }
 
@@ -1372,6 +1391,64 @@ const COACH_MAX_TOKENS = { thinking: 2048, fast: 1024 } as const;
  *  PROMPT-LEVEL switch — the adaCode gateway ignores OpenAI/Anthropic-style
  *  thinking parameters (verified: accepted but no reasoning tokens
  *  returned), so prompt control + max_tokens is the real lever. */
+/**
+ * Native tool-calling loop (bounded): model fetches detail via read tools,
+ * may record ONE validated proposal via propose_action (confirm-card gated,
+ * never applied here), then answers. Returns null when rounds exhaust so
+ * the caller falls back to the legacy single-call pack path. Any transport
+ * error propagates to the caller's catch → legacy path → rules tier.
+ */
+async function runCoachToolLoop(args: {
+  llm: LLMConfig;
+  ctx: CoachContext;
+  brief: CoachBrief;
+  thinking: boolean;
+  history: CoachMessage[];
+  question: string;
+  images: string[];
+  chatTransport?: ChatTransport;
+}): Promise<{ text: string; proposed: Action | null } | null> {
+  const chat: ChatTransport = args.chatTransport ?? callLLMChat;
+  const messages: ChatMsg[] = [
+    { role: 'system', content: coachSystemPrompt(args.brief, args.thinking, true) },
+  ];
+  for (const m of args.history.slice(-HISTORY_TURNS)) {
+    messages.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text });
+  }
+  messages.push({ role: 'user', content: args.question, images: args.images });
+  const { execute } = buildCoachTools(args.ctx, args.brief);
+  let proposed: Action | null = null;
+  for (let round = 0; round < 5; round++) {
+    const res = await chat(args.llm, messages, COACH_TOOL_DEFS, {
+      maxTokens: COACH_MAX_TOKENS[args.thinking ? 'thinking' : 'fast'],
+    });
+    if (!res.toolCalls.length) {
+      return { text: res.text, proposed };
+    }
+    messages.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls });
+    for (const tc of res.toolCalls) {
+      let result: unknown;
+      try {
+        result = execute(tc.name, tc.args);
+      } catch (e) {
+        result = { error: e instanceof Error ? e.message : String(e) };
+      }
+      if (
+        tc.name === 'propose_action' &&
+        result &&
+        typeof result === 'object' &&
+        (result as { proposed?: boolean }).proposed
+      ) {
+        proposed = (result as { action: Action }).action;
+      }
+      let content = JSON.stringify(result ?? null);
+      if (content.length > 4000) content = content.slice(0, 4000);
+      messages.push({ role: 'tool', toolCallId: tc.id, toolName: tc.name, content });
+    }
+  }
+  return null;
+}
+
 export async function coachAsk(
   question: string,
   ctx: CoachContext,
@@ -1380,7 +1457,7 @@ export async function coachAsk(
   images: string[] = [],
   thinking: boolean = true,
   transport: (cfg: LLMConfig, sys: string, user: string, images?: string[]) => Promise<string> = callLLMDefault,
-  opts?: { skipActionValidation?: boolean },
+  opts?: { skipActionValidation?: boolean; chatTransport?: ChatTransport },
 ): Promise<CoachAnswer & { degraded: boolean; llmError?: string }> {
   const brief = buildBrief(ctx);
   // Question-matched old transactions + exact period total (spec §2): hints
@@ -1450,14 +1527,41 @@ export async function coachAsk(
         .map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.text}`)
         .join('\n');
       const user = tail ? `Context so far:\n${tail}\n\nUser: ${question}` : question;
+      // Native tool-calling loop first (default transport only — an injected
+      // legacy transport means the caller wants the single-call path exactly
+      // as before). Any loop failure falls back to that legacy call below.
       // Thinking ON gives the model more room to work through the analysis;
       // OFF keeps it tight and fast. The default transport (categorize.callLLM)
       // caps at 256 tokens — too small for a thinking-mode reply (the
       // reasoning block + answer gets cut off mid-sentence). Wrap it with a
       // thinking-aware cap; an injected test transport is called as-is.
-      const raw = transport === callLLMDefault
-        ? await callLLM(llm, sys, user, images, false, COACH_MAX_TOKENS[thinking ? 'thinking' : 'fast'])
-        : await transport(llm, sys, user, images);
+      let raw: string | null = null;
+      let toolProposed: Action | null = null;
+      if (transport === callLLMDefault && !opts?.skipActionValidation) {
+        try {
+          const loopRes = await runCoachToolLoop({
+            llm,
+            ctx,
+            brief: brief2,
+            thinking,
+            history,
+            question,
+            images,
+            chatTransport: opts?.chatTransport,
+          });
+          if (loopRes) {
+            raw = loopRes.text;
+            toolProposed = loopRes.proposed;
+          }
+        } catch {
+          raw = null; // provider rejected tools etc. — legacy call below
+        }
+      }
+      if (raw === null) {
+        raw = transport === callLLMDefault
+          ? await callLLM(llm, sys, user, images, false, COACH_MAX_TOKENS[thinking ? 'thinking' : 'fast'])
+          : await transport(llm, sys, user, images);
+      }
       const clean = stripActionMarker(raw.trim());
       // FIRE-advisor mode (opts.skipActionValidation): the analysis card is
       // prose-only — it must NEVER surface the action contract. Strip ANY
@@ -1472,6 +1576,10 @@ export async function coachAsk(
         llmError = 'model replied with an unusable action marker';
         // fall through to the rule-engine fallback below
       } else {
+      // A validated propose_action tool call wins over marker parsing.
+      if (toolProposed) {
+        return { text: clean, source: 'llm', degraded: false, proposedAction: toolProposed };
+      }
       // Validate against the user's REAL category list (ctx.categories).
       // Threading it here — not defaulting to [] — is what lets
       // add_expense / edit_expense proposals pass category validation;
