@@ -359,7 +359,7 @@ h1, h2, h3, .font-display { font-family: var(--font-display); }
 
 /* Inline FX / Context Bar */
 .fx-bar {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
   background: var(--card);
   border: 1px solid var(--card-border);
   border-radius: var(--radius);
@@ -1362,6 +1362,8 @@ textarea { resize: vertical; min-height: 44px; }
   padding: 11px 13px; font: inherit; font-size: 15px; text-align: left; cursor: pointer;
 }
 .tsel-compact .tsel-trigger { min-height: 0; padding: 5px 10px; font-size: 12.5px; }
+.tsel-nav { width: 210px; flex: none; }
+.tsel-nav .tsel-trigger { min-height: 36px; padding: 7px 12px; font-size: 13px; }
 .tsel-trigger:hover { border-color: var(--accent); }
 .tsel-open .tsel-trigger, .tsel-trigger:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
 .tsel-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1707,6 +1709,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   button, .chip, .seg button { touch-action: manipulation; }
   .acc-name button.chip { min-height: 44px; padding: 10px 14px; font-size: 13px; }
   .dep-edit { min-height: 44px; }
+  .tsel-nav .tsel-trigger { min-height: 44px; }
   .selbar-toggle, .selbar-clear, .selbar-del { min-height: 44px; padding: 10px 14px; }
   .hist-cats .chip { min-height: 44px; }
   .hist-search { min-height: 52px; }
@@ -1801,8 +1804,8 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 }
 .more-item + .more-item { border-top: 1px solid var(--line); }
 .more-item:hover { color: var(--accent); }
-.portfolio-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; }
-.portfolio-nav .tsel { width: min(100%, 260px); }
+.portfolio-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.portfolio-controls .controls-right { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .portfolio-section { scroll-margin-top: 84px; }
 
 .settings-advanced { margin-top: 20px; }

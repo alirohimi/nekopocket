@@ -41,6 +41,8 @@ export interface ThemedSelectProps {
   /** Compact variant for dense table rows (Expense Import): smaller trigger
    *  that does NOT force the 48px form-field min-height. */
   compact?: boolean;
+  /** Nav-size variant: matches segmented controls (36px trigger, fixed width via .tsel-nav). */
+  size?: 'nav';
   'aria-label'?: string;
   disabled?: boolean;
 }
@@ -58,6 +60,7 @@ export function ThemedSelect({
   options,
   placeholder,
   compact = false,
+  size,
   disabled,
   'aria-label': ariaLabel,
 }: ThemedSelectProps) {
@@ -219,7 +222,7 @@ export function ThemedSelect({
   return (
     <div
       ref={rootRef}
-      className={`tsel${compact ? ' tsel-compact' : ''}${open ? ' tsel-open' : ''}`}
+      className={`tsel${compact ? ' tsel-compact' : ''}${size === 'nav' ? ' tsel-nav' : ''}${open ? ' tsel-open' : ''}`}
       style={compact ? { width: '100%', maxWidth: compact ? 110 : undefined } : undefined}
     >
       <button

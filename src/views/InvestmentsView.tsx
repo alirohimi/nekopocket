@@ -1360,45 +1360,48 @@ export function InvestmentsView() {
       </div>
 
       {hasAccounts && (
-        <div className="portfolio-nav">
+        <div className="portfolio-controls">
           <div className="seg" role="group" aria-label="Portfolio views">
             <button type="button" aria-pressed={section === 'overview'} onClick={() => showSection('overview')}>Overview</button>
             <button type="button" aria-pressed={section === 'accounts'} onClick={() => showSection('accounts')}>Accounts &amp; holdings</button>
           </div>
           <ThemedSelect
+            size="nav"
             value={toolOptions.some((option) => option.value === section) ? section : ''}
             placeholder="Portfolio tools"
             onChange={(value) => showSection(value as PageSection)}
             options={toolOptions}
             aria-label="Portfolio tools"
           />
+          {overview && (
+            <div className="controls-right">
+              <div className="seg" role="group" aria-label="Display currency">
+                {displayCurrencies.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={displayCur === c}
+                    onClick={() => setDisplayCur(c)}
+                  >
+                    {c} ({currencyInfo(c).symbol})
+                  </button>
+                ))}
+              </div>
+              <div className="seg" role="group" aria-label="Chart mode">
+                <button type="button" aria-pressed={chartMode === 'donut'} onClick={() => setChartMode('donut')}>Donut</button>
+                <button type="button" aria-pressed={chartMode === 'pie'} onClick={() => setChartMode('pie')}>Pie</button>
+              </div>
+              <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading}>
+                <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       <div ref={manageRef} className="portfolio-section" tabIndex={-1}>
       {overview && (
       <>
-        <div className="page-controls">
-          <div className="seg" role="group" aria-label="Display currency">
-            {displayCurrencies.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={displayCur === c}
-                onClick={() => setDisplayCur(c)}
-              >
-                {c} ({currencyInfo(c).symbol})
-              </button>
-            ))}
-          </div>
-          <div className="seg" role="group" aria-label="Chart mode">
-            <button type="button" aria-pressed={chartMode === 'donut'} onClick={() => setChartMode('donut')}>Donut</button>
-            <button type="button" aria-pressed={chartMode === 'pie'} onClick={() => setChartMode('pie')}>Pie</button>
-          </div>
-          <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading}>
-            <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </div>
 
       {/* ==================== FX RATES INLINE BAR ==================== */}
       <div className="fx-bar">
