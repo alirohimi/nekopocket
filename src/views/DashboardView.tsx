@@ -285,6 +285,11 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
             <section className="kpi-card home-spending">
               <h2 className="kpi-card-lbl">Spent this month</h2>
               <div className="kpi-card-val">{formatMoney(spentThisMonth, base)}</div>
+              <div className="kpi-card-sub">
+                {projected > 0
+                  ? `~${formatMoney(dailyPace, base)}/day pace · ${formatMoney(projected, base)} proj.`
+                  : 'No spending in the last 30 days'}
+              </div>
             </section>
           )}
           {nw.hasData && (
@@ -309,10 +314,10 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
 
       <div className="grid-12">
         {/* Recent activity and charts */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+        <div className="stack-col">
           {recent.length > 0 && (
             <section className="card">
-              <div className="home-card-title">
+              <div className="card-head">
                 <h2 ref={recentHeading} tabIndex={-1}>Recent transactions</h2>
                 <button className="btn ghost sm" onClick={() => onOpenTab('expenses')}>
                   View history <IChevron size={14} />
@@ -341,20 +346,22 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
 
           {nw.hasData && (
             <div className="card">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div className="card-head">
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>Net Worth Trend</h2>
+                  <h2>Net Worth Trend</h2>
                   <div className="small muted">Daily snapshot history in {base}</div>
                 </div>
-                <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading} title={metaLine || undefined}>
-                  <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
-                </button>
-                {nwDelta ? (
-                  <span className={`hero-delta ${nwDelta.up ? 'up' : 'down'}`}>
-                    {nwDelta.up ? '▲' : '▼'} {formatMoney(Math.abs(nwDelta.d), base)}
-                    {Math.abs(nwDelta.pct) >= 0.05 ? ` (${nwDelta.up ? '+' : ''}${nwDelta.pct.toFixed(1)}%)` : ''}
-                  </span>
-                ) : null}
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading} title={metaLine || undefined}>
+                    <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
+                  </button>
+                  {nwDelta ? (
+                    <span className={`hero-delta ${nwDelta.up ? 'up' : 'down'}`}>
+                      {nwDelta.up ? '▲' : '▼'} {formatMoney(Math.abs(nwDelta.d), base)}
+                      {Math.abs(nwDelta.pct) >= 0.05 ? ` (${nwDelta.up ? '+' : ''}${nwDelta.pct.toFixed(1)}%)` : ''}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
               {netWorthHistory.length >= 2 ? (
@@ -378,9 +385,9 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
 
           {forecast && (
             <div className="card">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div className="card-head">
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>6-month net worth projection</h2>
+                  <h2>6-month net worth projection</h2>
                   <div className="small muted">
                     {forecast.incomeSource === 'salary'
                       ? <>salary {sym}{forecast.monthlyIncome.toFixed(0)}/mo</>
@@ -421,8 +428,8 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
 
           {topExpenses.length > 3 && (
             <div className="card">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <h2 style={{ margin: 0, fontSize: 16 }}>Biggest Spending (7d)</h2>
+              <div className="card-head">
+                <h2>Biggest Spending (7d)</h2>
                 <button className="btn ghost sm" onClick={() => onOpenTab('expenses')}>
                   View ledger <IChevron size={14} />
                 </button>
@@ -443,7 +450,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
         </div>
 
         {/* Planning details and insights */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+        <div className="stack-col">
           {nw.hasData && (aiLoading ? (
             <div className="card ai-summary-card">
               <span className="spinner sm" />
@@ -466,8 +473,8 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
 
           {emRes.lines.length > 0 && (
             <div className="card">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <h2 style={{ margin: 0, fontSize: 16 }}>Emergency fund</h2>
+              <div className="card-head">
+                <h2>Emergency fund</h2>
                 <button className="btn ghost sm" onClick={() => onOpenTab('emergency')}>
                   Manage fund <IChevron size={14} />
                 </button>
@@ -491,11 +498,25 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
           )}
 
           {(vault.savingsGoals?.length ?? 0) > 0 && (
-            <section className="card home-card-title">
-              <h2>Savings goals</h2>
-              <button className="btn ghost sm" onClick={() => onOpenTab('goals')}>
-                View goals <IChevron size={14} />
-              </button>
+            <section className="card">
+              <div className="card-head">
+                <h2>Savings goals</h2>
+                <button className="btn ghost sm" onClick={() => onOpenTab('goals')}>
+                  View goals <IChevron size={14} />
+                </button>
+              </div>
+              {(vault.savingsGoals ?? []).map((g) => {
+                const pct = g.target > 0 ? Math.min(100, Math.round((g.funded / g.target) * 100)) : 0;
+                return (
+                  <div className="home-goal" key={g.id}>
+                    <div className="row" style={{ marginBottom: 4 }}>
+                      <span className="grow small" style={{ fontWeight: 600 }}>{g.name}</span>
+                      <span className="small muted">{formatMoney(g.funded, base)} of {formatMoney(g.target, base)}</span>
+                    </div>
+                    <div className="bar" style={{ height: 5 }}><i style={{ width: `${pct}%` }} /></div>
+                  </div>
+                );
+              })}
             </section>
           )}
 
@@ -669,9 +690,8 @@ function SalaryInputCard({ baseCurrency, store }: {
     : '';
 
   return (
-    <>
-      <h2 className="section-title">Monthly income</h2>
-      <div className="card">
+    <div className="card">
+      <div className="card-head"><h2>Monthly income</h2></div>
         <label className="field">
           <span className="field-label">
             <IWallet size={15} /> Salary
@@ -731,8 +751,7 @@ function SalaryInputCard({ baseCurrency, store }: {
             </button>
           </div>
         ) : null}
-      </div>
-    </>
+    </div>
   );
 }
 
