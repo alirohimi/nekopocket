@@ -33,8 +33,9 @@ describe('Disclosure (mobile-first collapsible sections)', () => {
     expect(themeSrc).toContain('.disclosure-chev');
   });
 
-  it('auto-expands and hides the toggle on fine pointers (desktop keeps one-glance view)', () => {
-    expect(themeSrc).toMatch(/@media \(pointer: fine\)\s*\{[\s\S]*\.disclosure-toggle \{ display: none; \}/);
+  it('keeps the toggle available when the body is collapsed on desktop', () => {
+    expect(discSrc).toContain('hidden={!open}');
+    expect(themeSrc).not.toMatch(/\.disclosure-toggle\s*\{\s*display:\s*none/);
   });
 
   it('wraps the Portfolio secondary sections (accounts, add holding, emergency forms)', () => {

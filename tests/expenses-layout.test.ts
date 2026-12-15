@@ -59,7 +59,7 @@ describe('Task 012: section spacing + consistent control alignment (Expenses)', 
     // the SpendingBreakdown JSX; the sort row must stay between the two.
     const breakdown = viewSrc.indexOf('<SpendingBreakdown');
     const sortRow = viewSrc.indexOf('<div className="row hist-sort"');
-    const history = viewSrc.indexOf('<h2 className="section-title">History</h2>');
+    const history = viewSrc.indexOf('<h2 ref={historyRef} tabIndex={-1} className="section-title">History</h2>');
     expect(breakdown).toBeGreaterThan(-1);
     expect(sortRow).toBeGreaterThan(breakdown);
     expect(history).toBeGreaterThan(sortRow);

@@ -43,6 +43,34 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
   // Auto-unlock / auto-create already ran (or will run): the app renders.
   if (status === 'unlocked') return null;
 
+  if (!auth.cloudAvailable) {
+    const startSession = async () => {
+      setLocalErr(null);
+      setBusy(true);
+      try {
+        await createVault(crypto.randomUUID());
+        onReady();
+      } catch (e) {
+        setLocalErr(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="gate">
+        <div className="panel">
+          <h1>Start a temporary session</h1>
+          <p>Your entries are kept in this tab. Refreshing or closing it clears them.</p>
+          <p>To keep a copy, export your transactions from Settings before you leave.</p>
+          <button className="btn" type="button" disabled={busy} onClick={() => void startSession()}>
+            {busy ? 'Starting…' : 'Start session'}
+          </button>
+          {(localErr || error) && <div className="err" role="alert">{localErr ?? error}</div>}
+        </div>
+      </div>
+    );
+  }
+
   // 'creating': no vault row under this account yet — either a brand-new
   // account or the data was just erased (Settings → Danger zone) on a
   // session that no longer holds the key in memory (after a refresh the

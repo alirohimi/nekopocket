@@ -11,8 +11,6 @@ import { useToast } from '../components/Toast';
 import { DelButton } from '../components/DelButton';
 import { Disclosure } from '../components/Disclosure';
 import { Modal } from '../components/Sheet';
-import { EmergencyPanel } from './EmergencyPanel';
-import { SavingsGoalsPanel } from './SavingsGoalsPanel';
 import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
@@ -107,7 +105,7 @@ const SECTION_META: Record<PortfolioSection, { title: string; subtitle: string }
 
 /** Which single section the page shows below the dashboard — one dropdown
  *  replaces the old always-on stack of sections (design 2026-12-13). */
-type PageSection = 'overview' | 'rebalancer' | 'breakdown' | 'accounts' | 'add' | 'tools' | 'fire';
+type PageSection = 'overview' | 'accounts' | 'add' | 'holding' | 'strategy' | 'rebalancer' | 'breakdown' | 'tools' | 'fire';
 
 const BUCKET_PALETTE = ['#4f46e5', '#f59e0b', '#10b981', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b'];
 
@@ -161,7 +159,7 @@ export function InvestmentsView() {
   const [activePie, setActivePie] = useState<'account' | 'class' | 'holding'>('account');
   const [excludeReserve, setExcludeReserve] = useState(false);
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
-  const [section, setSection] = useState<PageSection>('overview');
+  const [section, setSection] = useState<PageSection>(vault.accounts.length ? 'overview' : 'accounts');
 
   // Rebalancer simulator (aligned with active Target Strategy & assets)
   const [deployEnabled, setDeployEnabled] = useState(false);
@@ -746,6 +744,7 @@ export function InvestmentsView() {
           ? `Created & calibrated ${name} to ${formatMoney(curStart, base)} — future moves track live prices`
           : `Created ${name} — ${sleeves.length} asset${sleeves.length > 1 ? 's' : ''} tracking live prices`,
       );
+      showSection('accounts');
       return;
     }
     const id = store.addAccount({
@@ -755,7 +754,8 @@ export function InvestmentsView() {
     setAccountId(id);
     setPlatform('');
     setDeposit('');
-    toast(`Account "${name}" created and set as target`);
+    toast(`Created ${name}`);
+    showSection('accounts');
   };
 
   const toReserve = (id: string) => {
@@ -1384,10 +1384,23 @@ export function InvestmentsView() {
   }, [vault.holdings, vault.accounts]);
 
   const manageRef = useRef<HTMLDivElement>(null);
-  const jumpToAdd = () => {
-    setSection('add');
-    manageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const showSection = (next: PageSection) => {
+    setSection(next);
+    requestAnimationFrame(() => manageRef.current?.focus());
   };
+  const openHolding = (id: string) => {
+    setAccountId(id);
+    showSection('holding');
+  };
+  const hasAccounts = vault.accounts.length > 0;
+  const overview = section === 'overview' && hasAccounts;
+  const toolOptions: { value: PageSection; label: string }[] = [
+    { value: 'breakdown', label: 'Portfolio breakdown' },
+    { value: 'strategy', label: 'Target allocation' },
+    { value: 'rebalancer', label: 'Rebalance new money' },
+    { value: 'tools', label: 'Contributions & auto-invest' },
+    { value: 'fire', label: 'Retirement projection' },
+  ];
 
   const usdToBase = live.fx ? fxService.toBase(1, 'USD', live.fx) : null;
   const baseToIdr = live.fx ? convertFromBase(1, 'IDR') : null;
@@ -1396,22 +1409,33 @@ export function InvestmentsView() {
     <>
       {/* ==================== PAGE HEADER & CONTROLS ==================== */}
       <div className="page-head">
-        <div>
-          <div className="page-badge">
-            <span className="dot" />
-            <span>{vault.prefs.displayName ? `${vault.prefs.displayName}'s Portfolio` : 'Personal Portfolio'}</span>
-            <span>•</span>
-            <span>{vault.holdings.length} holdings · {vault.accounts.length} accounts</span>
-            {deployEnabled && rebalancerPlan && (
-              <span className="chip sm ok" style={{ marginLeft: 4 }}>+{formatMoney(newCapitalBase, base)} Active</span>
-            )}
-          </div>
-          <h1 className="page-title">Portfolio Allocation &amp; Rebalancer</h1>
-          <p className="page-sub">
-            Unified view of your investments, emergency buffer, P&amp;L, and capital deployment.
-          </p>
-        </div>
+        <h1 className="page-title">Portfolio</h1>
+        {section !== 'add' && (
+          <button className="btn sm" onClick={() => showSection('add')}>
+            <IPlus size={15} /> Add investment account
+          </button>
+        )}
+      </div>
 
+      {hasAccounts && (
+        <div className="portfolio-nav">
+          <div className="seg" role="group" aria-label="Portfolio views">
+            <button type="button" aria-pressed={section === 'overview'} onClick={() => showSection('overview')}>Overview</button>
+            <button type="button" aria-pressed={section === 'accounts'} onClick={() => showSection('accounts')}>Accounts &amp; holdings</button>
+          </div>
+          <ThemedSelect
+            value={toolOptions.some((option) => option.value === section) ? section : ''}
+            placeholder="Portfolio tools"
+            onChange={(value) => showSection(value as PageSection)}
+            options={toolOptions}
+            aria-label="Portfolio tools"
+          />
+        </div>
+      )}
+
+      <div ref={manageRef} className="portfolio-section" tabIndex={-1}>
+      {overview && (
+      <>
         <div className="page-controls">
           <div className="seg" role="group" aria-label="Display currency">
             {displayCurrencies.map((c) => (
@@ -1432,11 +1456,7 @@ export function InvestmentsView() {
           <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading}>
             <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
           </button>
-          <button className="btn sm" onClick={jumpToAdd}>
-            <IPlus size={15} /> Add Account / Holding
-          </button>
         </div>
-      </div>
 
       {/* ==================== FX RATES INLINE BAR ==================== */}
       <div className="fx-bar">
@@ -1574,27 +1594,15 @@ export function InvestmentsView() {
         </div>
       </section>
 
-      {/* ==================== SECTION PICKER + SELECTED SECTION ==================== */}
-      <div ref={manageRef}>
-        <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap', gap: 10 }}>
-          <label className="field" style={{ maxWidth: 420 }}>
-            <span>Section</span>
-            <ThemedSelect
-              value={section}
-              onChange={(v: string) => setSection(v as PageSection)}
-              options={[
-                { value: 'overview', label: 'Overview (dashboard only)' },
-                { value: 'rebalancer', label: 'Capital Rebalancer' },
-                { value: 'breakdown', label: 'Portfolio Breakdown' },
-                { value: 'accounts', label: `Accounts & Holdings (${vault.accounts.length})` },
-                { value: 'add', label: 'Add Account / Holding' },
-                { value: 'tools', label: 'Reserve, Goals & Auto-Invest' },
-                { value: 'fire', label: 'FIRE & Projection' },
-              ]}
-              aria-label="Portfolio section"
-            />
-          </label>
-        </div>
+      </>
+      )}
+
+        {section === 'rebalancer' && investRows.length === 0 && (
+          <p className="empty">Add an investment holding to see how new money would change your allocation.</p>
+        )}
+        {section === 'breakdown' && accountRows.length === 0 && (
+          <p className="empty">Your breakdown will appear after you add investment values.</p>
+        )}
 
       {/* ==================== CAPITAL DEPLOYMENT REBALANCER ==================== */}
       {section === 'rebalancer' && investRows.length > 0 && (() => {
@@ -1814,7 +1822,7 @@ export function InvestmentsView() {
                 <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>
                   <div className="small muted" style={{ textAlign: 'center' }}>
                     {activeStrategyKey === 'custom'
-                      ? 'Set your % weights in Target Strategy below (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
+                      ? 'Set your weights under Portfolio tools → Target allocation (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
                       : 'Select a target strategy preset on the left to calculate your deposit split.'}
                   </div>
                 </div>
@@ -1935,14 +1943,12 @@ export function InvestmentsView() {
       )}
 
         {section === 'add' && (
-          <div className="grid-2">
-            <Disclosure id="accounts" title="1. New Account" defaultOpen>
+            <Disclosure id="accounts" title="Add investment account" defaultOpen forceOpen={0}>
               <div className="card">
-                <h2 className="disclosure-desktop-title">1. New Account</h2>
                 <p className="small muted" style={{ margin: '0 0 10px' }}>
                   {isRobo
                     ? 'All-in-one setup: creates the account AND its target allocation sleeves together.'
-                    : 'Creates the account first — then add individual stocks, crypto, or cash holdings in Step 2.'}
+                    : 'Once the account is saved, you can add what you hold in it.'}
                 </p>
                 <div className="row small" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
                   {[
@@ -2077,13 +2083,14 @@ export function InvestmentsView() {
                 </button>
               </div>
             </Disclosure>
+        )}
 
-            <Disclosure id="add-holding" title="2. Add Holding to Account" defaultOpen>
+        {section === 'holding' && (
+            <Disclosure id="add-holding" title="Add holding" defaultOpen forceOpen={0}>
               <div className="card">
-                <h2 className="disclosure-desktop-title">2. Add Holding to Account</h2>
                 {vault.accounts.length === 0 ? (
                   <div className="empty">
-                    Create an account in Step 1 first — then add individual stocks, ETFs, crypto, or cash holdings here.
+                    Add an investment account to start tracking holdings.
                   </div>
                 ) : (
                   <>
@@ -2102,7 +2109,7 @@ export function InvestmentsView() {
                     {targetIsRobo ? (
                       <>
                         <p className="small muted" style={{ margin: '0 0 10px' }}>
-                          <strong>{targetAcct?.platformName}</strong> already tracks the allocation sleeves set in Step 1. Add another % sleeve below only if you want to expand its mix.
+                          <strong>{targetAcct?.platformName}</strong> already tracks the allocation you added during account setup. Add another % sleeve below only if you want to expand its mix.
                         </p>
                         <div className="cols">
                           <label className="field"><span>Asset class</span>
@@ -2171,18 +2178,21 @@ export function InvestmentsView() {
                 )}
               </div>
             </Disclosure>
-          </div>
         )}
 
-        {section === 'accounts' && (
+        {section === 'accounts' && (!hasAccounts ? (
+          <section className="card home-start">
+            <h2>No accounts yet</h2>
+            <p>Add a brokerage, crypto, robo-advisor, or cash account to start tracking investments.</p>
+          </section>
+        ) : (
           <div className="grid-2">
             <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Your Accounts ({vault.accounts.length})</h2>
-                <button className="btn ghost sm" onClick={jumpToAdd}>+ New Account</button>
               </div>
               {vault.accounts.length === 0 ? (
-                <div className="empty">No accounts yet — switch to "+ Add Account / Holding" to create one.</div>
+                <div className="empty">No accounts yet.</div>
               ) : (
                 <div>
                   {(Object.keys(SECTION_META) as PortfolioSection[]).map((section) => {
@@ -2199,7 +2209,6 @@ export function InvestmentsView() {
                         </div>
                         {sectionAccounts.map((a) => {
                           const holdings = vault.holdings.filter((h) => h.accountId === a.id).length;
-                          const isTarget = a.id === accountId;
                           const line = accLines.get(a.id);
                           const hasDeposit = typeof a.initialDepositBase === 'number' && a.initialDepositBase > 0;
                           const reserved = reservedIds.has(a.id);
@@ -2213,11 +2222,6 @@ export function InvestmentsView() {
                               <div className="acc-head">
                                 <div className="acc-name grow">
                                   {a.platformName}
-                                  {isTarget && (
-                                    <button className="chip sm on" aria-pressed onClick={() => setAccountId(a.id)} title="Holding form target">
-                                      <ICheck size={12} /> target
-                                    </button>
-                                  )}
                                   {reserved && (
                                     <button className="chip sm ok" aria-pressed title="Remove from emergency reserve" onClick={() => unReserve(a.id)}>
                                       in reserve
@@ -2250,7 +2254,6 @@ export function InvestmentsView() {
                                         toast(nextSub ? `"${a.platformName}" excluded as sleeve.` : `"${a.platformName}" included in totals.`, 'ok');
                                       },
                                     },
-                                    { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); jumpToAdd(); } },
                                     { label: 'Edit amount put in', icon: IPlus, onClick: () => openDeposit(a.id) },
                                     {
                                       label: a.accountType === 'robo' ? 'Sync StashAway value & P&L' : 'Use broker value',
@@ -2311,6 +2314,9 @@ export function InvestmentsView() {
                                 <DailyChangePill delta={dailyChange.get(a.id) ?? null} base={base} />
                               </div>
                               <div className="acc-foot">
+                                <button type="button" className="btn ghost sm" onClick={() => openHolding(a.id)}>
+                                  <IPlus size={14} /> Add holding
+                                </button>
                                 <span className="muted small">
                                   {a.accountType === 'robo' ? 'Robo-advisor' : a.accountType}
                                   {holdings > 0 ? ` · ${holdings} ${holdings === 1 ? 'asset' : 'assets'}` : ' · 0 assets'}
@@ -2350,10 +2356,9 @@ export function InvestmentsView() {
             <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Holdings ({vault.holdings.length})</h2>
-                <button className="btn ghost sm" onClick={jumpToAdd}>+ Add Holding</button>
               </div>
               {vault.holdings.length === 0 ? (
-                <div className="empty">No holdings yet — add one under "+ Add Account / Holding".</div>
+                <div className="empty">No holdings yet. Use Add holding on an account.</div>
               ) : (
                 [...grouped.entries()].map(([plat, holds]) => (
                   <div key={plat} style={{ marginTop: 12 }}>
@@ -2446,7 +2451,7 @@ export function InvestmentsView() {
               )}
             </div>
           </div>
-        )}
+        ))}
 
         {section === 'fire' && (
           <FirePanel vault={vault} live={live} />
@@ -2455,110 +2460,16 @@ export function InvestmentsView() {
         {section === 'tools' && (
           <div className="grid-2">
             <div>
-              <h3 className="section-title" style={{ marginTop: 0 }}>Emergency Reserve</h3>
-              <EmergencyPanel />
-              <h3 className="section-title">Savings Goals</h3>
-              <SavingsGoalsPanel />
+              <h3 className="section-title" style={{ marginTop: 0 }}>Contributions</h3>
+              <ContributionPanel fx={live.fx} />
             </div>
             <div>
-              <h3 className="section-title" style={{ marginTop: 0 }}>Money In (Contributions)</h3>
-              <ContributionPanel fx={live.fx} />
-              {vault.autoInvests && vault.autoInvests.length > 0 && (
-                <>
-                  <h3 className="section-title">Auto-Invest</h3>
-                  <AutoInvestPanel fx={live.fx} />
-                </>
-              )}
+              <h3 className="section-title" style={{ marginTop: 0 }}>Auto-invest</h3>
+              <AutoInvestPanel fx={live.fx} />
             </div>
           </div>
         )}
-      </div>
-
-      {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
-      {section === 'overview' && (
-      <div className="grid-12">
-        <section className="card">
-          <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <h2 style={{ margin: 0 }}>Asset Allocation</h2>
-              <div className="small muted">
-                {activePie === 'account' ? 'By Account Bucket' : activePie === 'class' ? 'By Asset Class' : 'By Individual Holding'}
-                {excludeReserve ? ' · Portfolio Only (No Reserve)' : ' · Incl. Reserve'}
-              </div>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <div className="seg" role="tablist" aria-label="Allocation view">
-                <button type="button" aria-pressed={activePie === 'account'} onClick={() => { setActivePie('account'); setSelectedSlice(null); }}>By Account</button>
-                <button type="button" aria-pressed={activePie === 'class'} onClick={() => { setActivePie('class'); setSelectedSlice(null); }}>By Class</button>
-                <button type="button" aria-pressed={activePie === 'holding'} onClick={() => { setActivePie('holding'); setSelectedSlice(null); }}>By Holding</button>
-              </div>
-              <button
-                type="button"
-                className={`chip sm${excludeReserve ? ' on' : ''}`}
-                aria-pressed={excludeReserve}
-                onClick={() => { setExcludeReserve((v) => !v); setSelectedSlice(null); }}
-                title="Hide emergency reserve & cash accounts to view investment portfolio allocation only"
-                style={{ cursor: 'pointer', minHeight: 34 }}
-              >
-                {excludeReserve ? '✓ Portfolio Only' : 'Exclude Reserve'}
-              </button>
-            </div>
-          </div>
-
-          <AllocationPie
-            slices={pieSlices}
-            total={totalPieValue}
-            base={base}
-            mode={chartMode}
-            selectedKey={selectedSlice}
-            onSelect={setSelectedSlice}
-            formatValue={fmtDisplay}
-            title={activePie === 'account' ? 'buckets' : activePie === 'class' ? 'classes' : 'holdings'}
-          />
-        </section>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Selected Asset / Overall Detail Inspector */}
-          <section className="card">
-            <div className="row" style={{ alignItems: 'flex-start', marginBottom: 14 }}>
-              <div>
-                <span className="kpi-tag">{inspector.tag}</span>
-                <h2 style={{ margin: '8px 0 2px', fontSize: 20, fontWeight: 800 }}>{inspector.title}</h2>
-                <div className="small muted">{inspector.subtitle}</div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div className="small muted">Value Share</div>
-                <div className="font-display" style={{ fontSize: 24, fontWeight: 800 }}>
-                  {inspector.sharePct.toFixed(2)}%
-                </div>
-              </div>
-            </div>
-
-            <dl className="detail-dl">
-              <div className="detail-dl-row">
-                <dt>Current Value</dt>
-                <dd>{fmtDisplay(inspector.valueBase)}</dd>
-              </div>
-              <div className="detail-dl-row">
-                <dt>Net Deposits (Cost Basis)</dt>
-                <dd>{inspector.depositBase > 0 ? fmtDisplay(inspector.depositBase) : '—'}</dd>
-              </div>
-              <div className="detail-dl-row">
-                <dt>Net Profit / Loss</dt>
-                <dd style={{ color: inspector.pnlBase == null ? 'var(--muted)' : inspector.pnlBase >= 0 ? 'var(--good)' : 'var(--bad)' }}>
-                  {inspector.pnlBase != null
-                    ? `${inspector.pnlBase >= 0 ? '+' : '−'}${fmtDisplay(Math.abs(inspector.pnlBase))}${inspector.retPct != null ? ` (${inspector.retPct >= 0 ? '+' : '−'}${Math.abs(inspector.retPct).toFixed(2)}%)` : ''}`
-                    : '—'}
-                </dd>
-              </div>
-              <div className="detail-dl-row" style={{ paddingTop: 10, borderTop: '1px solid var(--line)', fontSize: 12 }}>
-                <dt>Other Currencies</dt>
-                <dd style={{ fontWeight: 600, color: 'var(--text-2)' }}>{otherCurrenciesLine(inspector.valueBase)}</dd>
-              </div>
-            </dl>
-          </section>
-
-          {/* Best-practice Target Strategy Card: visual mix bar, Actual vs Target drift, & validated custom editor */}
+        {section === 'strategy' && (
           <section className="card">
             <div className="row" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
               <div>
@@ -2720,6 +2631,94 @@ export function InvestmentsView() {
               );
             })()}
           </section>
+        )}
+      </div>
+
+      {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
+      {overview && (
+      <div className="grid-12">
+        <section className="card">
+          <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Asset Allocation</h2>
+              <div className="small muted">
+                {activePie === 'account' ? 'By Account Bucket' : activePie === 'class' ? 'By Asset Class' : 'By Individual Holding'}
+                {excludeReserve ? ' · Portfolio Only (No Reserve)' : ' · Incl. Reserve'}
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <div className="seg" role="tablist" aria-label="Allocation view">
+                <button type="button" aria-pressed={activePie === 'account'} onClick={() => { setActivePie('account'); setSelectedSlice(null); }}>By Account</button>
+                <button type="button" aria-pressed={activePie === 'class'} onClick={() => { setActivePie('class'); setSelectedSlice(null); }}>By Class</button>
+                <button type="button" aria-pressed={activePie === 'holding'} onClick={() => { setActivePie('holding'); setSelectedSlice(null); }}>By Holding</button>
+              </div>
+              <button
+                type="button"
+                className={`chip sm${excludeReserve ? ' on' : ''}`}
+                aria-pressed={excludeReserve}
+                onClick={() => { setExcludeReserve((v) => !v); setSelectedSlice(null); }}
+                title="Hide emergency reserve & cash accounts to view investment portfolio allocation only"
+                style={{ cursor: 'pointer', minHeight: 34 }}
+              >
+                {excludeReserve ? '✓ Portfolio Only' : 'Exclude Reserve'}
+              </button>
+            </div>
+          </div>
+
+          <AllocationPie
+            slices={pieSlices}
+            total={totalPieValue}
+            base={base}
+            mode={chartMode}
+            selectedKey={selectedSlice}
+            onSelect={setSelectedSlice}
+            formatValue={fmtDisplay}
+            title={activePie === 'account' ? 'buckets' : activePie === 'class' ? 'classes' : 'holdings'}
+          />
+        </section>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Selected Asset / Overall Detail Inspector */}
+          <section className="card">
+            <div className="row" style={{ alignItems: 'flex-start', marginBottom: 14 }}>
+              <div>
+                <span className="kpi-tag">{inspector.tag}</span>
+                <h2 style={{ margin: '8px 0 2px', fontSize: 20, fontWeight: 800 }}>{inspector.title}</h2>
+                <div className="small muted">{inspector.subtitle}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div className="small muted">Value Share</div>
+                <div className="font-display" style={{ fontSize: 24, fontWeight: 800 }}>
+                  {inspector.sharePct.toFixed(2)}%
+                </div>
+              </div>
+            </div>
+
+            <dl className="detail-dl">
+              <div className="detail-dl-row">
+                <dt>Current Value</dt>
+                <dd>{fmtDisplay(inspector.valueBase)}</dd>
+              </div>
+              <div className="detail-dl-row">
+                <dt>Net Deposits (Cost Basis)</dt>
+                <dd>{inspector.depositBase > 0 ? fmtDisplay(inspector.depositBase) : '—'}</dd>
+              </div>
+              <div className="detail-dl-row">
+                <dt>Net Profit / Loss</dt>
+                <dd style={{ color: inspector.pnlBase == null ? 'var(--muted)' : inspector.pnlBase >= 0 ? 'var(--good)' : 'var(--bad)' }}>
+                  {inspector.pnlBase != null
+                    ? `${inspector.pnlBase >= 0 ? '+' : '−'}${fmtDisplay(Math.abs(inspector.pnlBase))}${inspector.retPct != null ? ` (${inspector.retPct >= 0 ? '+' : '−'}${Math.abs(inspector.retPct).toFixed(2)}%)` : ''}`
+                    : '—'}
+                </dd>
+              </div>
+              <div className="detail-dl-row" style={{ paddingTop: 10, borderTop: '1px solid var(--line)', fontSize: 12 }}>
+                <dt>Other Currencies</dt>
+                <dd style={{ fontWeight: 600, color: 'var(--text-2)' }}>{otherCurrenciesLine(inspector.valueBase)}</dd>
+              </div>
+            </dl>
+          </section>
+
+
         </div>
       </div>
       )}

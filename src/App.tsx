@@ -8,26 +8,36 @@ import { AuthProvider, useAuthStore } from './auth/AuthProvider';
 import { ToastProvider } from './components/Toast';
 import { VaultGate } from './views/VaultGate';
 import { AccountGate } from './views/AccountGate';
+import { EmergencyPanel } from './views/EmergencyPanel';
+import { SavingsGoalsPanel } from './views/SavingsGoalsPanel';
 import { RecoveryGate } from './views/RecoveryGate';
 import { DashboardView } from './views/DashboardView';
-import { ExpensesView } from './views/ExpensesView';
+import { ExpensesView, type ActivityEntry } from './views/ExpensesView';
 import { InvestmentsView } from './views/InvestmentsView';
 import { SettingsView } from './views/SettingsView';
 import { CoachView } from './views/CoachView';
 import { currencyInfo } from './domain/enums';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignOutButton } from './components/SignOutButton';
-import { IHome, IWallet, ITrend, IGear, ILock, ICoach, ISun, IMoon } from './icons';
+import { IHome, IWallet, ITrend, IGear, ILock, ICoach, ISun, IMoon, IDots, IShield, IChevron } from './icons';
 
-type Tab = 'dashboard' | 'expenses' | 'investments' | 'coach' | 'settings';
-
-const TABS: { id: Tab; label: string; ico: (p: { size?: number }) => JSX.Element }[] = [
-  { id: 'dashboard', label: 'Home', ico: IHome },
-  { id: 'investments', label: 'Portfolio', ico: ITrend },
-  { id: 'expenses', label: 'Expenses', ico: IWallet },
+const MORE_ITEMS = [
   { id: 'coach', label: 'Coach', ico: ICoach },
+  { id: 'emergency', label: 'Emergency fund', ico: IShield },
+  { id: 'goals', label: 'Savings goals', ico: IWallet },
   { id: 'settings', label: 'Settings', ico: IGear },
-];
+] as const;
+
+type MoreTab = (typeof MORE_ITEMS)[number]['id'];
+type PrimaryTab = 'dashboard' | 'expenses' | 'investments' | 'more';
+type Tab = PrimaryTab | MoreTab;
+
+const TABS = [
+  { id: 'dashboard', label: 'Home', ico: IHome },
+  { id: 'expenses', label: 'Activity', ico: IWallet },
+  { id: 'investments', label: 'Portfolio', ico: ITrend },
+  { id: 'more', label: 'More', ico: IDots },
+] as const;
 
 function readSavedTheme(): 'dark' | 'light' {
   try {
@@ -41,6 +51,23 @@ function Shell() {
   const store = useVaultStore();
   const auth = useAuthStore();
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [initialCapture, setInitialCapture] = useState<ActivityEntry>('manual');
+  const [coachPrompt, setCoachPrompt] = useState('');
+  const activeTab = MORE_ITEMS.some(({ id }) => id === tab) ? 'more' : tab;
+  const openTab = (next: Tab) => {
+    setInitialCapture('manual');
+    setCoachPrompt('');
+    setTab(next);
+  };
+  const openFromHome = (next: Tab) => {
+    openTab(next);
+    if (next === 'expenses') setInitialCapture('history');
+    if (next === 'coach') setCoachPrompt('Explain my spending this month.');
+  };
+  const openImport = () => {
+    setInitialCapture('pdf');
+    setTab('expenses');
+  };
   const [theme, setTheme] = useState<'dark' | 'light'>(readSavedTheme);
   const base = store.vault?.prefs.baseCurrency ?? 'MYR';
   const symbol = currencyInfo(base).symbol;
@@ -99,7 +126,7 @@ function Shell() {
   if (store.status !== 'unlocked') return <VaultGate onReady={() => {}} />;
 
   const syncLabel = !cloudOn
-    ? 'Session only'
+    ? 'Temporary session'
     : store.syncState === 'syncing'
       ? 'Syncing…'
       : store.syncState === 'error'
@@ -128,9 +155,9 @@ function Shell() {
               <button
                 key={t.id}
                 type="button"
-                className={`topnav-btn${tab === t.id ? ' on' : ''}`}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={() => setTab(t.id)}
+                className={`topnav-btn${activeTab === t.id ? ' on' : ''}`}
+                aria-current={activeTab === t.id ? 'page' : undefined}
+                onClick={() => openTab(t.id)}
               >
                 <t.ico size={16} />
                 <span>{t.label}</span>
@@ -149,14 +176,16 @@ function Shell() {
               {theme === 'dark' ? <ISun size={15} /> : <IMoon size={15} />}
               <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
-            <button
-              className="lockbtn"
-              title="Lock now"
-              aria-label="Lock the app now (wipes in-memory passphrase; re-asked on return)"
-              onClick={() => store.lock()}
-            >
-              <ILock size={16} />
-            </button>
+            {auth.cloudAvailable && (
+              <button
+                className="lockbtn"
+                title="Lock now"
+                aria-label="Lock the app now (wipes in-memory passphrase; re-asked on return)"
+                onClick={() => store.lock()}
+              >
+                <ILock size={16} />
+              </button>
+            )}
             {auth.cloudAvailable && auth.user && (
               <SignOutButton onSignOut={() => void auth.signOut()} />
             )}
@@ -181,29 +210,54 @@ function Shell() {
           </div>
         )}
         {tab === 'dashboard' && (
-          <ErrorBoundary context="Home"><DashboardView onOpenTab={setTab} /></ErrorBoundary>
+          <ErrorBoundary context="Home"><DashboardView onOpenTab={openFromHome} onImport={openImport} /></ErrorBoundary>
         )}
         {tab === 'expenses' && (
-          <ErrorBoundary context="Expenses"><ExpensesView /></ErrorBoundary>
+          <ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} /></ErrorBoundary>
         )}
         {tab === 'investments' && (
           <ErrorBoundary context="Portfolio"><InvestmentsView /></ErrorBoundary>
         )}
+        {tab === 'more' && (
+          <>
+            <div className="page-head"><h1 className="page-title">More</h1></div>
+            <div className="card more-list">
+              {MORE_ITEMS.map((item) => (
+                <button className="more-item" type="button" key={item.id} onClick={() => openTab(item.id)}>
+                  <item.ico size={20} />
+                  <span>{item.label}</span>
+                  <IChevron size={16} />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {tab === 'emergency' && (
+          <ErrorBoundary context="Emergency fund">
+            <div className="page-head"><h1 className="page-title">Emergency fund</h1></div>
+            <EmergencyPanel />
+          </ErrorBoundary>
+        )}
+        {tab === 'goals' && (
+          <ErrorBoundary context="Savings goals">
+            <div className="page-head"><h1 className="page-title">Savings goals</h1></div>
+            <SavingsGoalsPanel />
+          </ErrorBoundary>
+        )}
         {tab === 'coach' && (
-          <ErrorBoundary context="Coach"><CoachView /></ErrorBoundary>
+          <ErrorBoundary context="Coach"><CoachView initialDraft={coachPrompt} /></ErrorBoundary>
         )}
         {tab === 'settings' && (
           <ErrorBoundary context="Settings"><SettingsView /></ErrorBoundary>
         )}
       </main>
 
-      <nav className="tabbar" role="tablist">
+      <nav className="tabbar" aria-label="Primary navigation">
         {TABS.map((t) => (
           <button
             key={t.id}
-            role="tab"
-            aria-current={tab === t.id}
-            onClick={() => setTab(t.id)}
+            aria-current={activeTab === t.id ? 'page' : undefined}
+            onClick={() => openTab(t.id)}
           >
             <span className="tab-ico"><t.ico size={20} /></span>
             {t.label}

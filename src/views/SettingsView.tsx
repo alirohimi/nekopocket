@@ -227,15 +227,7 @@ export function SettingsView() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <div className="page-badge">
-            <span className="dot" /> AES-256-GCM Encrypted Vault
-          </div>
-          <h1 className="page-title">Settings &amp; Security</h1>
-          <p className="page-sub">
-            Manage base currency, cloud sync, encryption keys, CSV exports, and AI configuration.
-          </p>
-        </div>
+        <h1 className="page-title">Settings</h1>
       </div>
 
       <div className="grid-2" style={{ alignItems: 'start' }}>
@@ -255,14 +247,14 @@ export function SettingsView() {
             </label>
             <div className="list" style={{ marginTop: 12 }}>
               <label className="row">
-                <span>Auto-categorize new expenses (AI engine)</span>
+                <span>Suggest categories for new expenses</span>
                 <span className="switch">
                   <input type="checkbox" checked={prefs.autoCategorize} onChange={(e) => store.setPrefs({ autoCategorize: e.target.checked })} />
                   <span className="track" aria-hidden="true" />
                 </span>
               </label>
               <label className="row">
-                <span>Advisor rules (overspend, concentration, pace)</span>
+                <span>Show spending and portfolio insights</span>
                 <span className="switch">
                   <input type="checkbox" checked={prefs.advisorRules} onChange={(e) => store.setPrefs({ advisorRules: e.target.checked })} />
                   <span className="track" aria-hidden="true" />
@@ -272,59 +264,53 @@ export function SettingsView() {
           </div>
 
           <div className="card">
-            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>AI Assistant</h2>
-            {store.llmConfig ? (
-              <div className="notice" style={{ borderColor: 'var(--ok, #2e7d32)' }}>
-                <div className="small" style={{ fontWeight: 600, marginBottom: 6 }}>
-                  {store.isAdminUser ? 'AI engine (admin-managed)' : 'AI engine'}
-                </div>
-                <p className="muted small" style={{ margin: 0, marginBottom: 10 }}>
-                  {store.isAdminUser
-                    ? 'The AI model below is the single platform default you manage in the admin section. Every user — including you — runs on it. There is no per-user key or model override.'
-                    : 'The AI model is set centrally by your administrator. You do not configure it - your expenses are categorized automatically.'}
+            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Account &amp; Sync</h2>
+            {auth.cloudAvailable ? (
+              auth.user ? (
+                <>
+                  <div className="list">
+                    <div className="row">
+                      <span>Signed in</span>
+                      <span className="muted small">{auth.user.email}</span>
+                    </div>
+                    <div className="row">
+                      <span>Vault sync</span>
+                      <span className="badge">
+                        {store.syncState === 'synced' ? 'synced' : store.syncState === 'error' ? 'error' : store.syncState}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="muted small" style={{ marginTop: 8 }}>
+                    Your encrypted vault is stored in the database under this
+                    {auth.user.user_metadata?.display_name
+                      ? ` ${auth.user.user_metadata.display_name}'s`
+                      : ''}{' '}
+                    account ({auth.user.email}). Only ciphertext is stored.
+                  </p>
+                </>
+              ) : (
+                <p className="muted small" style={{ margin: 0 }}>
+                  Not signed in. Sign in or create an account at the top of the
+                  app to load your vault from the database.
                 </p>
-                <div className="list">
-                  {store.isAdminUser ? (
-                    <>
-                      <div className="row"><span>Provider</span><span className="badge">{store.llmConfig.provider}</span></div>
-                      {store.llmConfig.model && (
-                        <div className="row"><span>Model</span><span className="muted small">{store.llmConfig.model}</span></div>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <div className="row"><span>Provider</span><span className="badge">Managed</span></div>
-                      <div className="row"><span>Model</span><span className="muted small">{genericModelName()}</span></div>
-                    </>
-                  )}
-                </div>
-              </div>
+              )
             ) : (
               <p className="muted small" style={{ margin: 0 }}>
-                No AI model is configured yet, so OmniFlow categorizes with the free
-                on-device rule engine. An administrator can set the shared model in the
-                admin section below - no per-user setup is needed.
+                You’re in a temporary session. Refreshing or closing this tab clears your entries.
+                Export your transactions above to keep a copy.
               </p>
-            )}
-            {store.error && (
-              <div className="card" style={{ marginTop: 10, borderColor: 'var(--bad)' }}>
-                <div className="small" style={{ color: 'var(--bad)' }}>{store.error}</div>
-                <button className="btn ghost sm" style={{ marginTop: 6 }} onClick={() => store.retrySync()}>
-                  Retry cloud save
-                </button>
-              </div>
             )}
           </div>
 
           <div className="card">
             <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Data &amp; Export</h2>
             <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <button className="btn ghost sm" onClick={() => store.lock()}>Lock vault now</button>
+              {auth.cloudAvailable && <button className="btn ghost sm" onClick={() => store.lock()}>Lock vault now</button>}
               <button
                 className="btn ghost sm"
                 onClick={() => downloadCsv('omniflow-expenses.csv', expensesToCsv(vault.expenses))}
               >
-                Export expenses CSV
+                Export transactions CSV
               </button>
               <button
                 className="btn ghost sm"
@@ -376,60 +362,9 @@ export function SettingsView() {
             </div>
           </div>
 
-          <div className="card">
-            <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Security Architecture</h2>
-            <p className="muted small" style={{ margin: 0 }}>
-              Everything is encrypted at rest with AES-256-GCM using a key derived
-              from your password (PBKDF2, 210k iterations). Only the ciphertext
-              is written to the database; your password and decrypted data never
-              leave this device. A wrong password fails to decrypt — there is
-              no bypass and no recovery.
-            </p>
-          </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          <div className="card">
-            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Account &amp; Sync</h2>
-            {auth.cloudAvailable ? (
-              auth.user ? (
-                <>
-                  <div className="list">
-                    <div className="row">
-                      <span>Signed in</span>
-                      <span className="muted small">{auth.user.email}</span>
-                    </div>
-                    <div className="row">
-                      <span>Vault sync</span>
-                      <span className="badge">
-                        {store.syncState === 'synced' ? 'synced' : store.syncState === 'error' ? 'error' : store.syncState}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="muted small" style={{ marginTop: 8 }}>
-                    Your encrypted vault is stored in the database under this
-                    {auth.user.user_metadata?.display_name
-                      ? ` ${auth.user.user_metadata.display_name}'s`
-                      : ''}{' '}
-                    account ({auth.user.email}). Only ciphertext is stored.
-                  </p>
-                </>
-              ) : (
-                <p className="muted small" style={{ margin: 0 }}>
-                  Not signed in. Sign in or create an account at the top of the
-                  app to load your vault from the database.
-                </p>
-              )
-            ) : (
-              <p className="muted small" style={{ margin: 0 }}>
-                Database is not configured. Build the app with{' '}
-                <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code>{' '}
-                to store your encrypted vault in the shared database. Without it
-                the vault exists only in this session and is lost on reload.
-              </p>
-            )}
-          </div>
-
           {auth.cloudAvailable && auth.user && (
             <div className="card">
               <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Change Password</h2>
@@ -459,6 +394,62 @@ export function SettingsView() {
             </div>
           )}
 
+        </div>
+      </div>
+
+      <details className="card settings-advanced">
+        <summary>Advanced settings</summary>
+        <div className="grid-2">
+          <div className="card">
+            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>AI Assistant</h2>
+            {store.llmConfig ? (
+              <div className="notice" style={{ borderColor: 'var(--ok, #2e7d32)' }}>
+                <div className="small" style={{ fontWeight: 600, marginBottom: 6 }}>
+                  {store.isAdminUser ? 'AI engine (admin-managed)' : 'AI engine'}
+                </div>
+                <p className="muted small" style={{ margin: 0, marginBottom: 10 }}>
+                  {store.isAdminUser
+                    ? 'The admin controls below manage the shared model for Coach.'
+                    : 'Your administrator manages the shared model for Coach.'}
+                </p>
+                <div className="list">
+                  {store.isAdminUser ? (
+                    <>
+                      <div className="row"><span>Provider</span><span className="badge">{store.llmConfig.provider}</span></div>
+                      {store.llmConfig.model && (
+                        <div className="row"><span>Model</span><span className="muted small">{store.llmConfig.model}</span></div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="row"><span>Provider</span><span className="badge">Managed</span></div>
+                      <div className="row"><span>Model</span><span className="muted small">{genericModelName()}</span></div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="muted small" style={{ margin: 0 }}>
+                Coach uses on-device rules when a shared model is unavailable.
+              </p>
+            )}
+            {store.error && (
+              <div className="card" style={{ marginTop: 10, borderColor: 'var(--bad)' }}>
+                <div className="small" style={{ color: 'var(--bad)' }}>{store.error}</div>
+                <button className="btn ghost sm" style={{ marginTop: 6 }} onClick={() => store.retrySync()}>
+                  Retry cloud save
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Vault encryption</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              OmniFlow encrypts vault records in your browser with AES-256-GCM before cloud storage.
+              The vault key is derived from your password.
+            </p>
+          </div>
           <div className="card" style={{ borderColor: 'color-mix(in srgb, var(--bad) 25%, var(--card-border))' }}>
             <h2 style={{ margin: '0 0 12px', fontSize: 16, color: 'var(--bad)' }}>Danger Zone</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
@@ -520,281 +511,281 @@ export function SettingsView() {
             </div>
           </div>
         </div>
-      </div>
 
-      {store.isAdminUser && auth.cloudAvailable && auth.user && (
-        <section style={{ marginTop: 24, paddingTop: 24, borderTop: '1px solid var(--line)' }} aria-label="Admin AI model control">
-          <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <div className="page-badge" style={{ marginBottom: 6 }}>
-                <span className="dot" /> Admin Console
+        {store.isAdminUser && auth.cloudAvailable && auth.user && (
+          <section style={{ marginTop: 24, paddingTop: 24, borderTop: '1px solid var(--line)' }} aria-label="Admin AI model control">
+            <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div className="page-badge" style={{ marginBottom: 6 }}>
+                  <span className="dot" /> Admin Console
+                </div>
+                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>AI Model Control</h2>
+                <p className="small muted" style={{ margin: '4px 0 0' }}>
+                  Shared platform AI engine for all users ({auth.user.email}). Clearing it falls back to free on-device rules.
+                </p>
               </div>
-              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>AI Model Control</h2>
-              <p className="small muted" style={{ margin: '4px 0 0' }}>
-                Shared platform AI engine for all users ({auth.user.email}). Clearing it falls back to free on-device rules.
-              </p>
+              <span className={`chip sm${store.defaultLlm && store.defaultLlm.provider !== 'none' ? ' ok' : ''}`}>
+                {store.defaultLlm && store.defaultLlm.provider !== 'none'
+                  ? `Active: ${store.defaultLlm.provider}${store.defaultLlm.model ? ` · ${store.defaultLlm.model}` : ''}`
+                  : 'On-Device Rules (free)'}
+              </span>
             </div>
-            <span className={`chip sm${store.defaultLlm && store.defaultLlm.provider !== 'none' ? ' ok' : ''}`}>
-              {store.defaultLlm && store.defaultLlm.provider !== 'none'
-                ? `Active: ${store.defaultLlm.provider}${store.defaultLlm.model ? ` · ${store.defaultLlm.model}` : ''}`
-                : 'On-Device Rules (free)'}
-            </span>
-          </div>
 
-          <div className="grid-2" style={{ alignItems: 'start' }}>
-            {/* Left: Provider, API Key, Gemini/Model Presets, Save & Test */}
-            <div className="card">
-              <div className="row" style={{ marginBottom: 12 }}>
-                <h2 style={{ margin: 0, fontSize: 16 }}>Platform AI Provider</h2>
-                {defKeyMasked && defProvider !== 'none' && (
-                  <span className="chip sm ok">Key Stored · …{(store.defaultLlm?.key_finger ?? '').slice(-8)}</span>
-                )}
-              </div>
+            <div className="grid-2" style={{ alignItems: 'start' }}>
+              {/* Left: Provider, API Key, Gemini/Model Presets, Save & Test */}
+              <div className="card">
+                <div className="row" style={{ marginBottom: 12 }}>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>Platform AI Provider</h2>
+                  {defKeyMasked && defProvider !== 'none' && (
+                    <span className="chip sm ok">Key Stored · …{(store.defaultLlm?.key_finger ?? '').slice(-8)}</span>
+                  )}
+                </div>
 
-              <label className="field"><span>Provider</span>
-                <ThemedSelect
-                  value={defProvider}
-                  onChange={(v: string) => {
-                    const next = v as LLMProvider;
-                    setDefProvider(next);
-                    setTestResult(null);
-                    if (next === 'gemini' && !defModel.startsWith('gemini-')) setDefModel('gemini-2.5-flash');
-                    else if (next === 'openai' && !defModel.startsWith('gpt-')) setDefModel('gpt-4o-mini');
-                    else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
-                    else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
-                    else if (next === 'openai-compat') setTestResult(null);
-                  }}
-                  options={[
-                    { value: 'none', label: 'None (on-device rules)' },
-                    { value: 'gemini', label: 'Google Gemini API (AI Studio)' },
-                    { value: 'openai', label: 'OpenAI' },
-                    { value: 'anthropic', label: 'Anthropic' },
-                    { value: 'adacode', label: 'adaCode' },
-                    { value: 'openai-compat', label: 'OpenAI Compatible (custom endpoint)' },
-                  ]}
-                  aria-label="LLM provider"
-                />
-              </label>
+                <label className="field"><span>Provider</span>
+                  <ThemedSelect
+                    value={defProvider}
+                    onChange={(v: string) => {
+                      const next = v as LLMProvider;
+                      setDefProvider(next);
+                      setTestResult(null);
+                      if (next === 'gemini' && !defModel.startsWith('gemini-')) setDefModel('gemini-2.5-flash');
+                      else if (next === 'openai' && !defModel.startsWith('gpt-')) setDefModel('gpt-4o-mini');
+                      else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
+                      else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
+                      else if (next === 'openai-compat') setTestResult(null);
+                    }}
+                    options={[
+                      { value: 'none', label: 'None (on-device rules)' },
+                      { value: 'gemini', label: 'Google Gemini API (AI Studio)' },
+                      { value: 'openai', label: 'OpenAI' },
+                      { value: 'anthropic', label: 'Anthropic' },
+                      { value: 'adacode', label: 'adaCode' },
+                      { value: 'openai-compat', label: 'OpenAI Compatible (custom endpoint)' },
+                    ]}
+                    aria-label="LLM provider"
+                  />
+                </label>
 
-              {defProvider !== 'none' && (
-                <>
-                  {defProvider === 'openai-compat' && (
+                {defProvider !== 'none' && (
+                  <>
+                    {defProvider === 'openai-compat' && (
+                      <label className="field">
+                        <span>Base URL (OpenAI-compatible endpoint)</span>
+                        <input
+                          value={defBaseUrl}
+                          onChange={(e) => setDefBaseUrl(e.target.value)}
+                          placeholder="https://openrouter.ai/api/v1"
+                          autoComplete="off"
+                        />
+                        <span className="muted small" style={{ marginTop: 4 }}>
+                          Works with OpenRouter, Groq, DeepSeek, LM Studio, Ollama, vLLM — any
+                          server exposing <code>/chat/completions</code>. A bare host gets
+                          <code> /v1</code> appended automatically.
+                        </span>
+                      </label>
+                    )}
                     <label className="field">
-                      <span>Base URL (OpenAI-compatible endpoint)</span>
-                      <input
-                        value={defBaseUrl}
-                        onChange={(e) => setDefBaseUrl(e.target.value)}
-                        placeholder="https://openrouter.ai/api/v1"
-                        autoComplete="off"
+                      <span>
+                        {defProvider === 'gemini' ? 'Gemini API Key (AI Studio)' : 'API Key'}
+                      </span>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <input
+                          type={defKeyVisible ? 'text' : 'password'}
+                          value={defKey}
+                          onChange={(e) => setDefKey(e.target.value)}
+                          placeholder={
+                            defKeyMasked
+                              ? 'Already stored — leave blank to keep'
+                              : defProvider === 'gemini'
+                                ? 'AIza… or AQ…'
+                                : defProvider === 'anthropic'
+                                  ? 'sk-ant-…'
+                                  : 'sk-…'
+                          }
+                          autoComplete="off"
+                          style={{ flex: 1, minWidth: 0 }}
+                        />
+                        <button
+                          type="button"
+                          className="btn ghost sm"
+                          onClick={() => setDefKeyVisible((v) => !v)}
+                          style={{ flex: 'none' }}
+                        >
+                          {defKeyVisible ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                    </label>
+
+                    <label className="field"><span>Thinking mode</span>
+                      <ThemedSelect
+                        value={defThinking}
+                        onChange={(v: string) => setDefThinking(v as 'low' | 'medium' | 'high')}
+                        options={[
+                          { value: 'low', label: 'Low — fast, concise, answer-first' },
+                          { value: 'medium', label: 'Medium — balanced reasoning (recommended)' },
+                          { value: 'high', label: 'High — deepest reasoning, slower' },
+                        ]}
+                        aria-label="Thinking mode"
                       />
                       <span className="muted small" style={{ marginTop: 4 }}>
-                        Works with OpenRouter, Groq, DeepSeek, LM Studio, Ollama, vLLM — any
-                        server exposing <code>/chat/completions</code>. A bare host gets
-                        <code> /v1</code> appended automatically.
+                        Applies to every AI surface — the coach, auto-categorizer, and
+                        screenshot sync — mapped to each provider's native thinking control.
                       </span>
                     </label>
-                  )}
-                  <label className="field">
-                    <span>
-                      {defProvider === 'gemini' ? 'Gemini API Key (AI Studio)' : 'API Key'}
-                    </span>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+
+                    <label className="field"><span>Model</span>
                       <input
-                        type={defKeyVisible ? 'text' : 'password'}
-                        value={defKey}
-                        onChange={(e) => setDefKey(e.target.value)}
+                        value={defModel}
+                        onChange={(e) => setDefModel(e.target.value)}
                         placeholder={
-                          defKeyMasked
-                            ? 'Already stored — leave blank to keep'
-                            : defProvider === 'gemini'
-                              ? 'AIza… or AQ…'
+                          defProvider === 'gemini'
+                            ? 'gemini-2.5-flash'
+                            : defProvider === 'openai'
+                              ? 'gpt-4o-mini'
                               : defProvider === 'anthropic'
-                                ? 'sk-ant-…'
-                                : 'sk-…'
+                                ? 'claude-sonnet-4-20250514'
+                                : defProvider === 'adacode'
+                                  ? 'adacode-3.0-flash'
+                                  : 'provider-specific, e.g. meta-llama/llama-3.3-70b-instruct'
                         }
-                        autoComplete="off"
-                        style={{ flex: 1, minWidth: 0 }}
                       />
-                      <button
-                        type="button"
-                        className="btn ghost sm"
-                        onClick={() => setDefKeyVisible((v) => !v)}
-                        style={{ flex: 'none' }}
-                      >
-                        {defKeyVisible ? 'Hide' : 'Show'}
-                      </button>
-                    </div>
-                  </label>
+                    </label>
 
-                  <label className="field"><span>Thinking mode</span>
-                    <ThemedSelect
-                      value={defThinking}
-                      onChange={(v: string) => setDefThinking(v as 'low' | 'medium' | 'high')}
-                      options={[
-                        { value: 'low', label: 'Low — fast, concise, answer-first' },
-                        { value: 'medium', label: 'Medium — balanced reasoning (recommended)' },
-                        { value: 'high', label: 'High — deepest reasoning, slower' },
-                      ]}
-                      aria-label="Thinking mode"
-                    />
-                    <span className="muted small" style={{ marginTop: 4 }}>
-                      Applies to every AI surface — the coach, auto-categorizer, and
-                      screenshot sync — mapped to each provider's native thinking control.
-                    </span>
-                  </label>
+                    {(() => {
+                      const presets: Record<string, { id: string; label: string }[]> = {
+                        gemini: [
+                          { id: 'gemini-2.5-flash', label: '2.5 Flash (Recommended)' },
+                          { id: 'gemini-2.5-pro', label: '2.5 Pro' },
+                          { id: 'gemini-2.0-flash', label: '2.0 Flash' },
+                        ],
+                        openai: [
+                          { id: 'gpt-4o-mini', label: 'gpt-4o-mini' },
+                          { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
+                          { id: 'gpt-4o', label: 'gpt-4o' },
+                        ],
+                        anthropic: [
+                          { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+                          { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
+                        ],
+                        adacode: [
+                          { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
+                        ],
+                      };
+                      const list = presets[defProvider] ?? [];
+                      if (list.length === 0) return null;
+                      return (
+                        <div className="preset-chips" style={{ marginTop: 8 }}>
+                          {list.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`preset-btn${defModel.trim() === p.id ? ' on' : ''}`}
+                              onClick={() => setDefModel(p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
 
-                  <label className="field"><span>Model</span>
-                    <input
-                      value={defModel}
-                      onChange={(e) => setDefModel(e.target.value)}
-                      placeholder={
-                        defProvider === 'gemini'
-                          ? 'gemini-2.5-flash'
-                          : defProvider === 'openai'
-                            ? 'gpt-4o-mini'
-                            : defProvider === 'anthropic'
-                              ? 'claude-sonnet-4-20250514'
-                              : defProvider === 'adacode'
-                                ? 'adacode-3.0-flash'
-                                : 'provider-specific, e.g. meta-llama/llama-3.3-70b-instruct'
-                      }
-                    />
-                  </label>
-
-                  {(() => {
-                    const presets: Record<string, { id: string; label: string }[]> = {
-                      gemini: [
-                        { id: 'gemini-2.5-flash', label: '2.5 Flash (Recommended)' },
-                        { id: 'gemini-2.5-pro', label: '2.5 Pro' },
-                        { id: 'gemini-2.0-flash', label: '2.0 Flash' },
-                      ],
-                      openai: [
-                        { id: 'gpt-4o-mini', label: 'gpt-4o-mini' },
-                        { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
-                        { id: 'gpt-4o', label: 'gpt-4o' },
-                      ],
-                      anthropic: [
-                        { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
-                        { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
-                      ],
-                      adacode: [
-                        { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
-                      ],
-                    };
-                    const list = presets[defProvider] ?? [];
-                    if (list.length === 0) return null;
-                    return (
-                      <div className="preset-chips" style={{ marginTop: 8 }}>
-                        {list.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className={`preset-btn${defModel.trim() === p.id ? ' on' : ''}`}
-                            onClick={() => setDefModel(p.id)}
-                          >
-                            {p.label}
-                          </button>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </>
-              )}
-
-              <div className="row" style={{ marginTop: 14, gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  className="btn sm"
-                  style={{ flex: 1 }}
-                  disabled={defBusy || (defProvider !== 'none' && !defKey.trim() && !defKeyMasked)}
-                  onClick={() => void saveDefaultLlm()}
-                >
-                  {defBusy ? 'Saving…' : defProvider === 'none' ? 'Clear AI Model' : 'Save AI Model'}
-                </button>
-                {defProvider !== 'none' && (
+                <div className="row" style={{ marginTop: 14, gap: 8, flexWrap: 'wrap' }}>
                   <button
-                    className="btn ghost sm"
-                    disabled={testing || (!defKey.trim() && !defKeyMasked)}
-                    onClick={() => void runKeyTest()}
+                    className="btn sm"
+                    style={{ flex: 1 }}
+                    disabled={defBusy || (defProvider !== 'none' && !defKey.trim() && !defKeyMasked)}
+                    onClick={() => void saveDefaultLlm()}
                   >
-                    {testing ? 'Testing…' : 'Test Connection'}
+                    {defBusy ? 'Saving…' : defProvider === 'none' ? 'Clear AI Model' : 'Save AI Model'}
                   </button>
+                  {defProvider !== 'none' && (
+                    <button
+                      className="btn ghost sm"
+                      disabled={testing || (!defKey.trim() && !defKeyMasked)}
+                      onClick={() => void runKeyTest()}
+                    >
+                      {testing ? 'Testing…' : 'Test Connection'}
+                    </button>
+                  )}
+                </div>
+
+                {(testResult || adminMsg) && (
+                  <div
+                    className="subpanel"
+                    style={{
+                      marginTop: 12,
+                      borderColor: testResult
+                        ? (testResult.ok ? 'var(--good)' : 'var(--bad)')
+                        : 'var(--line)',
+                    }}
+                  >
+                    {testResult && (
+                      <div
+                        className="small"
+                        style={{
+                          color: testResult.ok ? 'var(--good)' : 'var(--bad)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {testResult.ok
+                          ? 'Connection verified — AI Coach & auto-categorizer are ready.'
+                          : `Connection failed: ${testResult.detail}`}
+                      </div>
+                    )}
+                    {adminMsg && (
+                      <div className="small muted" style={{ marginTop: testResult ? 6 : 0 }}>
+                        {adminMsg}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {(testResult || adminMsg) && (
-                <div
-                  className="subpanel"
-                  style={{
-                    marginTop: 12,
-                    borderColor: testResult
-                      ? (testResult.ok ? 'var(--good)' : 'var(--bad)')
-                      : 'var(--line)',
-                  }}
-                >
-                  {testResult && (
-                    <div
-                      className="small"
-                      style={{
-                        color: testResult.ok ? 'var(--good)' : 'var(--bad)',
-                        fontWeight: 600,
-                      }}
-                    >
-                      {testResult.ok
-                        ? 'Connection verified — AI Coach & auto-categorizer are ready.'
-                        : `Connection failed: ${testResult.detail}`}
-                    </div>
-                  )}
-                  {adminMsg && (
-                    <div className="small muted" style={{ marginTop: testResult ? 6 : 0 }}>
-                      {adminMsg}
-                    </div>
-                  )}
+              {/* Right: Registered Users & Vault Sync */}
+              <div className="card">
+                <div className="row" style={{ marginBottom: 12 }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 16 }}>Users &amp; Vault Sync</h2>
+                    <div className="small muted">{members.length} registered {members.length === 1 ? 'account' : 'accounts'}</div>
+                  </div>
+                  <button type="button" className="btn ghost sm" onClick={() => void refreshAdmin()}>
+                    Refresh
+                  </button>
                 </div>
-              )}
-            </div>
 
-            {/* Right: Registered Users & Vault Sync */}
-            <div className="card">
-              <div className="row" style={{ marginBottom: 12 }}>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>Users &amp; Vault Sync</h2>
-                  <div className="small muted">{members.length} registered {members.length === 1 ? 'account' : 'accounts'}</div>
-                </div>
-                <button type="button" className="btn ghost sm" onClick={() => void refreshAdmin()}>
-                  Refresh
-                </button>
-              </div>
-
-              {members.length === 0 ? (
-                <div className="empty">No members registered yet.</div>
-              ) : (
-                <div className="list" style={{ marginTop: 0 }}>
-                  {members.map((m) => {
-                    const isThisAdmin = adminIds.includes(m.user_id);
-                    const isSelf = m.user_id === myUserId;
-                    const syncRow = vaultSync.find((v) => v.user_id === m.user_id);
-                    return (
-                      <div key={m.user_id} className="item">
-                        <div className="grow" style={{ minWidth: 0 }}>
-                          <div className="title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span>{m.display_name || m.email}</span>
-                            {isThisAdmin && <span className="chip sm ok">admin</span>}
-                            {isSelf && <span className="chip sm">you</span>}
-                          </div>
-                          <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {m.email}
-                            {syncRow ? ` · synced ${new Date(syncRow.updated_at).toLocaleDateString()}` : ' · no vault yet'}
+                {members.length === 0 ? (
+                  <div className="empty">No members registered yet.</div>
+                ) : (
+                  <div className="list" style={{ marginTop: 0 }}>
+                    {members.map((m) => {
+                      const isThisAdmin = adminIds.includes(m.user_id);
+                      const isSelf = m.user_id === myUserId;
+                      const syncRow = vaultSync.find((v) => v.user_id === m.user_id);
+                      return (
+                        <div key={m.user_id} className="item">
+                          <div className="grow" style={{ minWidth: 0 }}>
+                            <div className="title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span>{m.display_name || m.email}</span>
+                              {isThisAdmin && <span className="chip sm ok">admin</span>}
+                              {isSelf && <span className="chip sm">you</span>}
+                            </div>
+                            <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {m.email}
+                              {syncRow ? ` · synced ${new Date(syncRow.updated_at).toLocaleDateString()}` : ' · no vault yet'}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        )}
+      </details>
     </>
   );
 }
