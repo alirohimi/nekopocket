@@ -49,7 +49,6 @@ describe('Card layout polish — Activity', () => {
     expect(themeSrc).toMatch(/\.activity-capture \{[^}]*max-width: 760px/);
   });
 });
-
 describe('Card layout polish — Portfolio controls', () => {
   it('renders the tools picker at nav size, not form-field size', () => {
     expect(invSrc).toContain('size="nav"');

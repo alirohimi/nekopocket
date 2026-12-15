@@ -1761,6 +1761,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   max-width: 640px;
   padding: clamp(22px, 5vw, 40px);
 }
+.activity-capture { max-width: 760px; }
 .home-start h2 { margin: 0; font-size: clamp(20px, 4vw, 26px); }
 .home-start p { color: var(--muted); margin: 8px 0 24px; }
 .home-start-actions { display: flex; gap: 10px; flex-wrap: wrap; }

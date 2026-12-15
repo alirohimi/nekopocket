@@ -516,7 +516,8 @@ export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: A
         </div>
       </div>
 
-      <div className="card">
+      <div className="page-stack">
+      <div className="card activity-capture">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
           <div className="subtabs" style={{ marginBottom: 0 }}>
             <button
@@ -742,6 +743,7 @@ export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: A
           budgets={vault.budgets ?? []}
           baseCurrency={base}
         />
+      </div>
       </div>
 
       {/* Task 007: Order-by control — key selector + direction toggle.
