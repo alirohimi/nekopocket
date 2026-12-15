@@ -61,6 +61,55 @@ export function matchBrokerAccount<T extends { id: string; platformName: string 
   return bestScore >= 20 ? best : null;
 }
 
+const normalizeAccountName = (name: string) => name.toLowerCase()
+  .replace(/\bstahsaway\b/g, 'stashaway')
+  .replace(/\bportfolio\b|\bportofolio\b/g, 'portfolio')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim();
+
+function matchScreenshotAccount(
+  label: string,
+  subtitle: string,
+  accounts: Array<{ id: string; platformName: string }>,
+) {
+  const name = normalizeAccountName(label);
+  if (!name) return null;
+  const candidates = accounts.map((account) => ({ account, name: normalizeAccountName(account.platformName) }));
+  const exact = candidates.filter((candidate) =>
+    candidate.name === name || candidate.name.replace(/^stashaway /, '') === name,
+  );
+  if (exact.length) return exact.length === 1 ? exact[0].account : null;
+
+  // StashAway truncates the end of custom names on mobile. Preserve the
+  // leading duration so the 2- and 4-month emergency funds stay distinct.
+  const fundLabel = name.match(/^(?:stashaway )?(\d+) months? emergency funds?\b/);
+  if (fundLabel) {
+    const duration = fundLabel[1];
+    const sameFund = candidates.filter((candidate) =>
+      candidate.name.match(/\b(\d+) months? emergency funds?\b/)?.[1] === duration,
+    );
+    if (sameFund.length) return sameFund.length === 1 ? sameFund[0].account : null;
+
+    const cardText = `${name} ${normalizeAccountName(subtitle)}`;
+    const simple = /\bsimple\b|\bearning \d/.test(cardText);
+    const usd = /\busd cash yield\b/.test(cardText);
+    const product = usd || (!simple && duration === '2') ? 'usd cash yield'
+      : simple || duration === '4' ? 'simple' : null;
+    if (!product) return null;
+    const aliases = candidates.filter((candidate) =>
+      candidate.name === `stashaway ${product}` || candidate.name.startsWith(`stashaway ${product} `),
+    );
+    return aliases.length === 1 ? aliases[0].account : null;
+  }
+
+  // Permit a visible multiword label at a word boundary, including one
+  // truncated on screen. A generic word like "Cash" needs an exact name.
+  if (!name.includes(' ')) return null;
+  const prefixes = candidates.filter((candidate) => candidate.name
+    .replace(/^stashaway /, '').startsWith(`${name.replace(/^stashaway /, '')} `));
+  return prefixes.length === 1 ? prefixes[0].account : null;
+}
+
 function stripJsonFences(raw: string): string {
   const trimmed = raw.trim();
   const m = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -73,15 +122,16 @@ export async function parseBrokerScreenshot(
   accounts: Array<{ id: string; platformName: string }>,
   baseCurrency: string,
 ): Promise<ParsedBrokerAccountRow[]> {
-  const accountList = accounts.map((a) => `- "${a.platformName}"`).join('\n');
   const sys =
     'You extract structured portfolio balances from brokerage app screenshots (e.g. StashAway, HATA, IBKR). Return strict JSON only.';
   const prompt = [
     `Extract every portfolio/account card visible in this screenshot. Base display currency is ${baseCurrency}.`,
-    accountList ? `Known OmniFlow accounts:\n${accountList}` : '',
     'Return ONLY JSON matching this exact shape:',
-    '{"accounts":[{"accountName":"exact label on screen","matchedKnownName":"closest name from Known OmniFlow accounts or empty string","currentValueBase":47171.40,"pnlBase":-2151.99,"annualYieldPct":3.40,"currency":"MYR"}]}',
+    '{"accounts":[{"accountName":"exact label on screen","subtitle":"text underneath the label on that same card","currentValueBase":47171.40,"pnlBase":-2151.99,"annualYieldPct":3.40,"currency":"MYR"}]}',
     'Rules:',
+    '- Copy the visible card label and subtitle verbatim, including the leading number and any ellipsis. Do not infer hidden words or substitute another account name.',
+    '- Keep each balance, P&L and yield on the same row as its visible card label. The balance is the larger amount on the right, above P&L.',
+    '- Use the amounts as displayed, without converting the screenshot totals.',
     '- Preserve negative sign on negative P&L (e.g. -RM2,151.99 -> -2151.99, +RM1,208.16 -> 1208.16).',
     '- If an annual yield rate like "3.40% p.a." is shown for a portfolio, put 3.40 in annualYieldPct; otherwise null.',
     '- Use "USD" in currency if the portfolio is USD Cash Yield / USD-denominated cash fund, else "MYR" (or displayed currency).',
@@ -102,11 +152,8 @@ export async function parseBrokerScreenshot(
     const val = typeof r.currentValueBase === 'number' ? r.currentValueBase : Number(r.currentValueBase);
     if (!Number.isFinite(val) || val <= 0) continue;
     const rawName = String(r.accountName ?? '').trim();
-    const hintName = String(r.matchedKnownName ?? '').trim();
-    const matched =
-      (hintName ? accounts.find((a) => a.platformName.toLowerCase() === hintName.toLowerCase()) : null) ??
-      matchBrokerAccount(hintName || rawName, accounts) ??
-      matchBrokerAccount(rawName, accounts);
+    if (/^(?:(?:overall|portfolio|account) |grand )?total(?: (?:portfolio )?(?:value|balance))?$/i.test(rawName)) continue;
+    const matched = matchScreenshotAccount(rawName, String(r.subtitle ?? ''), accounts);
     const pnlRaw = r.pnlBase == null ? null : Number(r.pnlBase);
     const yieldRaw = r.annualYieldPct == null ? null : Number(r.annualYieldPct);
     const cur = typeof r.currency === 'string' && r.currency.trim() ? r.currency.trim().toUpperCase() : baseCurrency;
@@ -120,7 +167,16 @@ export async function parseBrokerScreenshot(
       currency: cur,
     });
   }
-  return out;
+  // Repeated candidates need review. Applying them in sequence silently
+  // replaced the first balance with the last one from the screenshot.
+  const counts = new Map<string, number>();
+  for (const row of out) {
+    const id = row.matchedAccountId;
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return out.map((row) => row.matchedAccountId && (counts.get(row.matchedAccountId) ?? 0) > 1
+    ? { ...row, matchedAccountId: null, matchedAccountName: row.extractedName }
+    : row);
 }
 
 // ============================================================================
@@ -163,12 +219,10 @@ export async function parseHoldingsScreenshot(
   baseCurrency: string,
   transport?: HoldingsTransport,
 ): Promise<ExtractedHoldingRow[]> {
-  const accountList = accounts.map((a) => `- "${a.platformName}"`).join('\n');
   const sys =
     'You extract structured holdings rows from portfolio app screenshots (e.g. HATA, StashAway, broker apps). Return strict JSON only.';
   const prompt = [
     'Extract every holding row visible in this screenshot (symbol, units/quantity, average buy price, total cost, current price, total value — whichever fields the screen actually shows).',
-    accountList ? `Known OmniFlow accounts:\n${accountList}` : '',
     'Return ONLY JSON matching this exact shape:',
     '{"holdings":[{"accountName":"exact account label on screen","symbol":"BTC","assetClass":"crypto","units":0.6,"entryPrice":310000,"totalCost":186000,"currentPrice":320000,"totalValue":192000,"currency":"MYR"}]}',
     'Rules:',

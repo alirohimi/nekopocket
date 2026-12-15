@@ -17,6 +17,8 @@ import { currencyInfo } from '../domain/enums';
 import { autoTrackDrift } from '../insights/autotrack';
 
 export interface HoldingLine {
+  /** Exact NAV and drift multipliers used when this unit position was priced. */
+  appliedScale?: number;
   holding: InvestmentHolding;
   quote: QuoteSnapshot | undefined;
   valueBase: number;      // value in base currency
@@ -135,6 +137,24 @@ export function planQuoteWritebacks(
   return out;
 }
 
+/** Allocation holdings store 1 as a placeholder, never a cached market price. */
+export function isMarketQuote(q: QuoteSnapshot | undefined): q is QuoteSnapshot {
+  return !!q && (q.source === 'yahoo' || q.source === 'coingecko')
+    && Number.isFinite(q.price) && q.price > 0;
+}
+
+export function seedAllocationQuote(h: InvestmentHolding, q: QuoteSnapshot | undefined, fx: number) {
+  if (!h.isAllocation || h.assetClass === 'cash' || h.assetClass === 'mmf') return null;
+  if (!isMarketQuote(q) || !Number.isFinite(fx) || fx <= 0) return null;
+  if ((h.refPrice ?? 0) > 0 && (h.refPrice !== 1 || h.refFxRate || h.calibrationQuote)) return null;
+  const factor = h.calibrationQuote?.factor ?? 1;
+  return {
+    refPrice: q.price / factor,
+    refFxRate: fx,
+    calibrationQuote: { price: q.price, currency: q.currency, factor },
+  };
+}
+
 export function buildPortfolio(
   accounts: InvestmentAccount[],
   holdings: InvestmentHolding[],
@@ -174,12 +194,15 @@ export function buildPortfolio(
       const rawRef = Number.isFinite(h.refPrice) && (h.refPrice ?? 0) > 0 ? h.refPrice! : 0;
       const unseededFallback = !isPar && rawRef === 1 && !(h.refFxRate && h.refFxRate > 0);
       const ref = unseededFallback ? 0 : rawRef;
-      const live = q && Number.isFinite(q.price) && q.price > 0 ? q.price : ref; // offline -> flat
-      const scale = ref > 0 ? live / ref : 1; // no ref -> value = the slice (flat)
-      const quoteCur = isPar ? h.holdingCurrency : (q?.currency ?? h.holdingCurrency);
+      const anchor = h.calibrationQuote;
+      const market = !isPar && isMarketQuote(q) ? q : undefined;
+      const live = market?.price ?? anchor?.price ?? ref;
+      const scale = isPar ? 1 : ref > 0 ? live / ref : (anchor?.factor ?? 1);
+      const quoteCur = market?.currency ?? anchor?.currency ?? h.holdingCurrency;
       const curFxRaw = quoteCur === base ? 1 : rates(quoteCur);
       const curFx = Number.isFinite(curFxRaw) && curFxRaw > 0 ? curFxRaw : 0;
-      const fxScale = (h.refFxRate && h.refFxRate > 0 && curFx > 0) ? (curFx / h.refFxRate) : 1;
+      const canTrackFx = !isPar && ref > 0 && curFx > 0 && (market || anchor);
+      const fxScale = canTrackFx && h.refFxRate && h.refFxRate > 0 ? curFx / h.refFxRate : 1;
       const drift = driftById.get(h.accountId) ?? 1;
       const valueBase = ((h.allocationPct ?? 0) / 100) * deposit * scale * fxScale * drift;
       // valueBase is authoritative (totals + P&L are base-currency). Local is
@@ -201,6 +224,7 @@ export function buildPortfolio(
     return {
       holding: h,
       quote: q,
+      appliedScale: scale,
       valueBase: valueBase * scale,
       valueLocal: valueLocal * scale,
       costBase,
@@ -286,6 +310,7 @@ export interface SleeveCalibrationInput {
 }
 
 export interface CalibratedSleevePatch {
+  calibrationQuote: NonNullable<InvestmentHolding['calibrationQuote']>;
   id: string;
   refPrice: number;
   refFxRate?: number;
@@ -310,8 +335,7 @@ export function calibrateRoboSleeves(
     if (!(s.allocationPct > 0)) continue;
     const isPar = s.assetClass === 'cash' || s.assetClass === 'mmf';
     const slice = (s.allocationPct / 100) * depositBase;
-    const price = s.livePrice > 0 ? s.livePrice : s.refPrice;
-    if (isPar || !(price > 0)) {
+    if (isPar) {
       parBase += slice;
     } else {
       marketBase += slice;
@@ -321,19 +345,21 @@ export function calibrateRoboSleeves(
   if (!(marketBase > 0) || !(remaining > 0)) return null;
   const k = remaining / marketBase;
 
+  if (!Number.isFinite(k) || k <= 0) return null;
   const patches: CalibratedSleevePatch[] = [];
   for (const s of sleeves) {
     if (!(s.allocationPct > 0)) continue;
     const isPar = s.assetClass === 'cash' || s.assetClass === 'mmf';
     if (isPar) continue;
-    const price = s.livePrice > 0 ? s.livePrice : s.refPrice;
-    if (!(price > 0)) continue;
-    const newRef = price / k;
-    if (!Number.isFinite(newRef) || !(newRef > 0)) continue;
+    // Never use a cost reference as today's quote. A missing ticker starts
+    // tracking at the first usable price, keeping its share of the match.
+    const fx = s.quoteCurrency === baseCurrency ? 1 : s.curFxRate;
+    const price = Number.isFinite(s.livePrice) && s.livePrice > 0 && Number.isFinite(fx) && fx > 0 ? s.livePrice : 0;
     patches.push({
       id: s.id,
-      refPrice: newRef,
-      refFxRate: s.quoteCurrency !== baseCurrency && s.curFxRate > 0 ? s.curFxRate : undefined,
+      refPrice: price / k,
+      refFxRate: price > 0 ? fx : 0,
+      calibrationQuote: { price, currency: s.quoteCurrency, factor: k },
     });
   }
   return patches.length > 0 ? patches : null;
@@ -360,7 +386,8 @@ export function calibrateAccountNavFactor(
     if (!l.ok || !(l.valueBase > 0)) continue;
     const isPar = l.holding.assetClass === 'cash' || l.holding.assetClass === 'mmf';
     if (isPar) parBase += l.valueBase;
-    else unscaledMarketBase += l.valueBase / curScale;
+    // The new sample restarts drift at 1, so undo both old multipliers.
+    else unscaledMarketBase += l.valueBase / (l.appliedScale ?? curScale);
   }
   const targetMarket = targetValueBase - parBase;
   if (!(unscaledMarketBase > 0) || !(targetMarket > 0)) return null;
@@ -369,6 +396,7 @@ export function calibrateAccountNavFactor(
 }
 
 export interface DepositSyncHoldingPatch {
+  calibrationQuote?: InvestmentHolding['calibrationQuote'];
   id: string;
   units?: number;
   averageEntryPrice?: number;
@@ -434,19 +462,17 @@ export function planDepositHoldingSync(args: {
       }
       const oldSliceVal = l.valueBase > 0 ? l.valueBase : weight * Math.max(0, oldDepositBase);
       const newSliceVal = Math.max(0.01, oldSliceVal + weight * deltaBase);
-      const qCur = l.quote?.currency ?? h.holdingCurrency;
-      const curFxRaw = qCur === baseCurrency ? 1 : rates(qCur);
-      const curFx = Number.isFinite(curFxRaw) && curFxRaw > 0 ? curFxRaw : 1;
-      const refFx = h.refFxRate && h.refFxRate > 0 ? h.refFxRate : (qCur !== baseCurrency ? curFx : undefined);
-      const fxScale = refFx && refFx > 0 ? curFx / refFx : 1;
-      const livePrice =
-        l.quote && Number.isFinite(l.quote.price) && l.quote.price > 0
-          ? l.quote.price
-          : (Number.isFinite(h.refPrice) && (h.refPrice ?? 0) > 1 ? h.refPrice! : 0);
       const patch: DepositSyncHoldingPatch = { id: h.id, units: newUnits };
-      if (livePrice > 0) {
-        patch.refPrice = livePrice * fxScale * ((weight * newDepositBase) / newSliceVal);
-        if (refFx) patch.refFxRate = refFx;
+      // Rebase the existing valuation so only the new money is added.
+      // Price, FX and drift are already included in the old slice value.
+      if (oldDepositBase > 0 && newDepositBase > 0 && oldSliceVal > 0) {
+        const ratio = (newDepositBase / oldDepositBase) * (oldSliceVal / newSliceVal);
+        if (h.refPrice && h.refPrice > 0 && (h.refPrice !== 1 || h.refFxRate)) {
+          patch.refPrice = h.refPrice * ratio;
+        }
+        if (h.calibrationQuote) {
+          patch.calibrationQuote = { ...h.calibrationQuote, factor: h.calibrationQuote.factor / ratio };
+        }
       }
       holdingPatches.push(patch);
       summaryParts.push(`${h.symbol} ${deltaBase >= 0 ? '+' : ''}${Math.round(weight * deltaBase * 100) / 100}`);

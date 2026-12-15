@@ -127,6 +127,7 @@ export interface NewAccountInput {
 
 /** One sleeve of a StashAway-style allocation portfolio. */
 export interface AllocationSleeveInput {
+  calibrationQuote?: InvestmentHolding['calibrationQuote'];
   assetClass: InvestmentHolding['assetClass'];
   allocationPct: number;     // target weight, 0-100
   refPrice?: number;         // class ticker level when the allocation was set
@@ -1248,6 +1249,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
               isAllocation: true,
               allocationPct: s.allocationPct,
               refPrice: ref,
+              calibrationQuote: s.calibrationQuote,
               ...(s.refFxRate && s.refFxRate > 0 ? { refFxRate: s.refFxRate } : {}),
             } as InvestmentHolding;
           });
@@ -1305,7 +1307,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const clean = withoutUndefined(patch);
         const next = {
           ...prev,
-          holdings: prev.holdings.map((h) => (h.id === id ? { ...h, ...clean } : h)),
+          holdings: prev.holdings.map((h) => {
+            if (h.id !== id) return h;
+            const merged = { ...h, ...clean };
+            if (h.symbol !== merged.symbol || h.assetClass !== merged.assetClass) {
+              delete merged.calibrationQuote;
+              if (!clean.refFxRate) delete merged.refFxRate;
+              if (!clean.refPrice) delete merged.refPrice;
+            }
+            return merged;
+          }),
           updatedAt: Date.now(),
         };
         void persist(next);

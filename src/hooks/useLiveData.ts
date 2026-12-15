@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import type { QuoteSnapshot } from '../domain/types';
 import { fxService, marketDataService, type RatesForBase } from '../services';
-import { buildPortfolio, planQuoteWritebacks, type PortfolioSummary } from '../ai/portfolio';
+import { isMarketQuote, seedAllocationQuote, buildPortfolio, planQuoteWritebacks, type PortfolioSummary } from '../ai/portfolio';
 import { useVaultStore } from '../store/store';
 
 export interface LiveData {
@@ -84,6 +84,19 @@ export function useLiveData(): LiveData {
       code === base ? 1 : fxService.toBase(1, code, fx);
     return buildPortfolio(accounts, holdings, quotes, base, rateToBase);
   }, [store.vault, fx, quotes, base, accounts, holdings]);
+
+  // Start an offline match at the first genuine quote without losing its P&L.
+  useEffect(() => {
+    if (!base || !fx) return;
+    for (const h of holdings) {
+      const q = quotes[h.symbol];
+      if (!isMarketQuote(q)) continue;
+      const rate = q.currency === base ? 1 : fxService.toBase(1, q.currency, fx);
+      const patch = seedAllocationQuote(h, q, rate);
+      if (patch) store.updateHolding(h.id, patch);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quotes, fx, holdings, base]);
 
   // Persist live prices as the new fallback: without this write-back the
   // stored price stays at the entry price forever, so any failed/lagging
