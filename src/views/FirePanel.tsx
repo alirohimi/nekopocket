@@ -21,15 +21,17 @@ import { useVaultStore } from '../store/store';
 import type { VaultBlob } from '../domain/types';
 import type { LiveData } from '../hooks/useLiveData';
 import { formatMoney } from '../domain/enums';
-import { forecastCashFlow } from '../insights/forecast';
+import { estimateRetirementMonthlySpend, forecastCashFlow } from '../insights/forecast';
 import {
   blendedReturn,
   buildFirePlanQuestion,
   capsuleSegments,
   fanPath,
+  fanBounds,
   fanArea,
   fireScenarios,
   fireNumber,
+  formatFireTimeline,
   yearsToFire,
   type AllocationWeight,
   type FireScenarios,
@@ -46,22 +48,10 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
   const portfolio = live.portfolio;
   const now = Date.now();
 
-  // Cash-flow inputs: salary-authoritative income and trailing spending —
-  // the same rates the Home forecast trusts (DashboardView pattern). Hooks
-  // run unconditionally (before the data guard) per the rules of hooks.
-  const cash = useMemo(
-    () =>
-      forecastCashFlow(
-        0,
-        1,
-        vault.expenses,
-        vault.recurring ?? undefined,
-        base,
-        now,
-        vault.salary ?? null,
-      ),
-    [vault.expenses, vault.recurring, base, vault.salary, now],
-  );
+  const cash = forecastCashFlow(0, 1, vault.expenses, undefined, base, now, vault.salary);
+  const monthlySpend = estimateRetirementMonthlySpend(vault.expenses, vault.recurring ?? [], now);
+  const annualSpendFallback = Math.round(monthlySpend * 12);
+  const contributionFallback = Math.max(0, Math.round(cash.monthlyIncome - monthlySpend));
 
   const weights: AllocationWeight[] = useMemo(
     () => (portfolio?.byAssetClass ?? []).map((row) => ({ assetClass: row.assetClass, weightPct: row.pct })),
@@ -74,24 +64,25 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
   const [expectedReturn, setExpectedReturn] = useState(() =>
     weights.length > 0 ? blendedReturn(weights) : 6,
   );
-  const [contribution, setContribution] = useState(() =>
-    Math.max(0, Math.round(cash.monthlyIncome - cash.monthlyExpenses)),
-  );
-  const [annualSpend, setAnnualSpend] = useState(() => Math.round(cash.monthlyExpenses * 12));
-  const annualSpendFallback = useMemo(() => Math.round(cash.monthlyExpenses * 12), []);
+  const [inflation, setInflation] = useState(3);
+  const [contributionOverride, setContribution] = useState<number>();
+  const [annualSpendOverride, setAnnualSpend] = useState<number>();
   const [withdrawalRate, setWithdrawalRate] = useState(4);
 
+  const contribution = contributionOverride ?? contributionFallback;
+  const annualSpend = annualSpendOverride ?? annualSpendFallback;
   const totalValue = portfolio?.totalValueBase ?? 0;
   const scenarios = useMemo(
-    () => fireScenarios(totalValue, contribution, expectedReturn, years, now),
+    () => fireScenarios(totalValue, contribution, expectedReturn, years, now, inflation),
+    // The origin is shared by the three curves and only changes with the plan.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [totalValue, contribution, expectedReturn, years],
+    [totalValue, contribution, expectedReturn, years, inflation],
   );
 
   const target = fireNumber(annualSpend, withdrawalRate);
-  const yExpected = yearsToFire(scenarios.expected.points, target, now);
-  const yConservative = yearsToFire(scenarios.conservative.points, target, now);
-  const yOptimistic = yearsToFire(scenarios.optimistic.points, target, now);
+  const yExpected = yearsToFire(scenarios.expected.points, target);
+  const yConservative = yearsToFire(scenarios.conservative.points, target);
+  const yOptimistic = yearsToFire(scenarios.optimistic.points, target);
   const progressPct = target > 0 ? Math.min(100, (totalValue / target) * 100) : 0;
 
   // Data guard: the planner needs holdings to mean anything.
@@ -129,7 +120,8 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
         base={base}
         years={years} setYears={setYears}
         expectedReturn={expectedReturn} setExpectedReturn={setExpectedReturn}
-        contribution={contribution} setContribution={setContribution}
+        inflation={inflation} setInflation={setInflation}
+        contribution={contribution} setContribution={setContribution} contributionFallback={contributionFallback}
         scenarios={scenarios}
       />
       <FireCardBlock
@@ -154,7 +146,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
           .slice(0, 4)
           .map((row) => `${row.assetClass} ${row.pct.toFixed(0)}%`)
           .join(', ')}
-        plan={{ contribution, expectedReturnPct: expectedReturn, years, annualSpend, withdrawalRatePct: withdrawalRate }}
+        plan={{ contribution, expectedReturnPct: expectedReturn, inflationPct: inflation, years, annualSpend, withdrawalRatePct: withdrawalRate }}
         scenarios={scenarios}
       />
     </div>
@@ -182,6 +174,7 @@ function AiAdvisorCard({
   plan: {
     contribution: number;
     expectedReturnPct: number;
+    inflationPct: number;
     years: number;
     annualSpend: number;
     withdrawalRatePct: number;
@@ -222,6 +215,7 @@ function AiAdvisorCard({
         weightsText,
         contribution: plan.contribution,
         expectedReturnPct: plan.expectedReturnPct,
+        inflationPct: plan.inflationPct,
         years: plan.years,
         annualSpend: plan.annualSpend,
         withdrawalRatePct: plan.withdrawalRatePct,
@@ -286,6 +280,9 @@ function SimulatorCard({
   setYears,
   expectedReturn,
   setExpectedReturn,
+  inflation,
+  setInflation,
+  contributionFallback,
   contribution,
   setContribution,
   scenarios,
@@ -295,6 +292,9 @@ function SimulatorCard({
   setYears: (v: number) => void;
   expectedReturn: number;
   setExpectedReturn: (v: number) => void;
+  inflation: number;
+  setInflation: (v: number) => void;
+  contributionFallback: number;
   contribution: number;
   setContribution: (v: number) => void;
   scenarios: FireScenarios;
@@ -309,22 +309,31 @@ function SimulatorCard({
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Horizon</span>
           <NumField value={years} onCommit={setYears} fallback={15} min={1} max={50}
-            placeholder="15" label="Years" inputMode="numeric" className="fire-num-input" />
-          <span className="muted small">years</span>
+            placeholder="15" label="Years" className="fire-num-input" />
+          <span className="muted small">years · nearest month</span>
         </div>
         <div className="fire-slider-row">
-          <span className="muted small" style={{ minWidth: 110 }}>Expected return</span>
+          <span className="muted small" style={{ minWidth: 110 }}>Nominal return</span>
           <NumField value={expectedReturn} onCommit={setExpectedReturn} fallback={6} min={0.5} max={30} step={0.5}
             placeholder="e.g. 7" label="Expected annual return" className="fire-num-input" />
           <span className="muted small">% / yr</span>
         </div>
         <div className="fire-slider-row">
+          <span className="muted small" style={{ minWidth: 110 }}>Inflation</span>
+          <NumField value={inflation} onCommit={setInflation} fallback={3} min={0} max={30} step={0.1}
+            label="Annual inflation" className="fire-num-input" />
+          <span className="muted small">% / yr</span>
+        </div>
+        <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Invest / month</span>
-          <NumField value={contribution} onCommit={setContribution} fallback={0} min={0}
+          <NumField value={contribution} onCommit={setContribution} fallback={contributionFallback} min={0}
             step={50} label="Monthly contribution" className="fire-num-input" />
         </div>
 
-        <ScenarioFan scenarios={scenarios} base={base} years={years} />
+        <p className="muted small">
+          Projected balances and contributions are in today's {base}. The default contribution uses income less estimated spending.
+        </p>
+        <ScenarioFan scenarios={scenarios} base={base} />
 
         <div className="fire-cards">
           <div className="fire-card">
@@ -435,11 +444,9 @@ function AllocationCard({
 function ScenarioFan({
   scenarios,
   base,
-  years,
 }: {
   scenarios: FireScenarios;
   base: string;
-  years: number;
 }) {
   const fmt = (v: number) => formatMoney(v, base);
   const W = 280;
@@ -447,6 +454,8 @@ function ScenarioFan({
   if (scenarios.expected.points.length < 2) {
     return <div className="placeholder" style={{ marginTop: 10 }}>Not enough data to draw a projection.</div>;
   }
+  const bounds = fanBounds(scenarios);
+  const months = scenarios.expected.points.length - 1;
   return (
     <div style={{ marginTop: 10 }}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }} aria-label="Growth projection fan">
@@ -456,10 +465,10 @@ function ScenarioFan({
             <stop offset="1" stopColor="#6366f1" stopOpacity="0" />
           </linearGradient>
         </defs>
-        <path d={fanArea(scenarios.expected.points, W, H)} fill="url(#fire-fan-fill)" />
-        <path d={fanPath(scenarios.conservative.points, W, H)} fill="none" stroke="#475569" strokeWidth="1.6" strokeDasharray="4 3" />
-        <path d={fanPath(scenarios.expected.points, W, H)} fill="none" stroke="#818cf8" strokeWidth="2.5" />
-        <path d={fanPath(scenarios.optimistic.points, W, H)} fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="4 3" />
+        <path d={fanArea(scenarios.expected.points, W, H, bounds)} fill="url(#fire-fan-fill)" />
+        <path d={fanPath(scenarios.conservative.points, W, H, bounds)} fill="none" stroke="#475569" strokeWidth="1.6" strokeDasharray="4 3" />
+        <path d={fanPath(scenarios.expected.points, W, H, bounds)} fill="none" stroke="#818cf8" strokeWidth="2.5" />
+        <path d={fanPath(scenarios.optimistic.points, W, H, bounds)} fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="4 3" />
       </svg>
       <div className="fire-fan-legend">
         <span><i style={{ background: '#475569' }} /> Conservative · {fmt(scenarios.conservative.endValue)}</span>
@@ -467,7 +476,7 @@ function ScenarioFan({
         <span><i style={{ background: '#4ade80' }} /> Optimistic · {fmt(scenarios.optimistic.endValue)}</span>
       </div>
       <div className="muted small" style={{ marginTop: 4, paddingLeft: 2 }}>
-        {years}-year horizon · monthly compounding
+        {months} months · monthly compounding
       </div>
     </div>
   );
@@ -523,6 +532,10 @@ function FireCardBlock({
         <span className="muted small">%</span>
       </div>
 
+      <p className="muted small">
+        Default annual spending is {fmt(annualSpendFallback)}, based on the last 30 days of spending and monthly equivalents of active bills.
+      </p>
+
       {target > 0 ? (
         <>
           <div className="fire-hero">
@@ -533,21 +546,21 @@ function FireCardBlock({
             </div>
             <div className="fire-hero-sub">
               {progressPct.toFixed(1)}% funded
-              {yExpected != null && <> · <b>~{yExpected.toFixed(1)} yrs</b> at {fmt(contribution)}/mo</>}
+              {yExpected != null && <> · <b>{formatFireTimeline(yExpected)}</b>{yExpected > 0 && ` at ${fmt(contribution)}/mo`}</>}
             </div>
           </div>
           <div className="fire-cards">
             <div className="fire-card">
               <div className="muted">Best case (optimistic)</div>
-              <strong>{yOptimistic != null ? `${yOptimistic.toFixed(1)} yrs` : 'beyond horizon'}</strong>
+              <strong>{yOptimistic != null ? formatFireTimeline(yOptimistic) : 'beyond horizon'}</strong>
             </div>
             <div className="fire-card">
               <div className="muted">Expected</div>
-              <strong>{yExpected != null ? `${yExpected.toFixed(1)} yrs` : 'beyond horizon'}</strong>
+              <strong>{yExpected != null ? formatFireTimeline(yExpected) : 'beyond horizon'}</strong>
             </div>
             <div className="fire-card">
               <div className="muted">Worst case (conservative)</div>
-              <strong>{yConservative != null ? `${yConservative.toFixed(1)} yrs` : 'beyond horizon'}</strong>
+              <strong>{yConservative != null ? formatFireTimeline(yConservative) : 'beyond horizon'}</strong>
             </div>
           </div>
         </>

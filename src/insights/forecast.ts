@@ -86,6 +86,42 @@ export function periodToMonthly(amount: number, period: string): number {
 }
 
 /**
+ * Estimate retirement spending from recent transactions plus any provision
+ * for active bills that the transaction history does not already cover.
+ * The vault has no bill-to-transaction ID, so match merchant, category,
+ * original currency and amount instead of assuming every bill was logged.
+ */
+export function estimateRetirementMonthlySpend(expenses: Expense[], recurring: Recurring[], now: number): number {
+  function billKey(merchant: string, category: string, currency: string, amount: number): string {
+    return JSON.stringify([merchant.trim().toLowerCase(), category, currency, amount]);
+  }
+
+  const scheduled = new Map<string, number>();
+  for (const bill of recurring) {
+    if (bill.active === false || bill.category === 'Income' || !(bill.baseAmount > 0)) continue;
+    const key = billKey(bill.merchant, bill.category, bill.currency, bill.amount);
+    scheduled.set(key, (scheduled.get(key) ?? 0) + periodToMonthly(bill.baseAmount, bill.period));
+  }
+
+  const loggedBills = new Map<string, number>();
+  const cutoff = now - 30 * 86_400_000;
+  let spending = 0;
+  for (const expense of expenses) {
+    if (expense.timestamp < cutoff || expense.timestamp > now || expense.category === 'Income' ||
+        !Number.isFinite(expense.baseAmount)) continue;
+    spending += expense.baseAmount;
+    const key = billKey(expense.merchant, expense.category, expense.originalCurrency, expense.originalAmount);
+    if (scheduled.has(key)) loggedBills.set(key, (loggedBills.get(key) ?? 0) + expense.baseAmount);
+  }
+
+  for (const [key, provision] of scheduled) {
+    // An annual bill paid this month still contributes its monthly equivalent.
+    spending += provision - (loggedBills.get(key) ?? 0);
+  }
+  return Math.max(0, spending);
+}
+
+/**
  * Build a forward cash-flow projection.
  * @param startBalance base-currency balance to start from (e.g. net worth or
  *   a chosen "starting cash").
