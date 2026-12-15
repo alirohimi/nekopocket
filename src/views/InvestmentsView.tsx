@@ -21,7 +21,7 @@ import { classReferenceSymbol } from '../services/marketData';
 import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, predictedBrokerValueBase, portfolioPnl } from '../insights';
 import { recordAutoTrackSample, calibrationSanity, autoTrackDrift } from '../insights/autotrack';
 import { isMarketQuote, calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
-import { parseBrokerScreenshot } from '../ai/brokerSync';
+import { parseBrokerScreenshot, type ParsedBrokerAccountRow } from '../ai/brokerSync';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
 import { ThemedSelect } from '../components/ThemedSelect';
@@ -947,7 +947,9 @@ export function InvestmentsView() {
   const [scanMsg, setScanMsg] = useState<string | null>(null);
   // Prefilled projections are not new observations from the broker.
   const editedAccounts = useRef(new Set<string>());
+  const [scanRows, setScanRows] = useState<ParsedBrokerAccountRow[]>([]);
   const openCostBasis = () => {
+    setScanRows([]);
     editedAccounts.current.clear();
     const seeds: Record<string, string> = {};
     const brokerSeeds: Record<string, string> = {};
@@ -984,6 +986,42 @@ export function InvestmentsView() {
     setCostOpen(true);
   };
 
+  const applyBrokerRows = (rows: ParsedBrokerAccountRow[]) => {
+    const matched = rows.filter((r) => r.matchedAccountId);
+    if (!matched.length) return;
+    for (const row of matched) editedAccounts.current.add(row.matchedAccountId!);
+    setBrokerValueDrafts((prev) => {
+      const next = { ...prev };
+      for (const r of matched) next[r.matchedAccountId!] = String(r.currentValueBase);
+      return next;
+    });
+    setPnlDrafts((prev) => {
+      const next = { ...prev };
+      for (const r of matched) if (r.pnlBase != null) next[r.matchedAccountId!] = String(r.pnlBase);
+      return next;
+    });
+    setCostDrafts((prev) => {
+      const next = { ...prev };
+      for (const r of matched) {
+        if (r.pnlBase != null) {
+          const dep = Math.round((r.currentValueBase - r.pnlBase) * 100) / 100;
+          if (dep > 0) next[r.matchedAccountId!] = String(dep);
+        }
+      }
+      return next;
+    });
+    setYieldDrafts((prev) => {
+      const next = { ...prev };
+      for (const r of matched) if (r.annualYieldPct != null) next[r.matchedAccountId!] = String(r.annualYieldPct);
+      return next;
+    });
+    setBrokerCurDrafts((prev) => {
+      const next = { ...prev };
+      for (const r of matched) if (r.currency) next[r.matchedAccountId!] = r.currency;
+      return next;
+    });
+  };
+
   const scanBrokerImageFile = async (file: File) => {
     const cfg = store.llmConfig;
     if (!cfg) {
@@ -1000,43 +1038,11 @@ export function InvestmentsView() {
         fr.readAsDataURL(file);
       });
       const rows = await parseBrokerScreenshot(cfg, dataUrl, vault.accounts, base);
-      const matched = rows.filter((r) => r.matchedAccountId);
-      if (matched.length === 0) {
-        setScanMsg('No matching portfolio cards recognized — check account names or enter manually.');
-        return;
-      }
-      for (const row of matched) editedAccounts.current.add(row.matchedAccountId!);
-      setBrokerValueDrafts((prev) => {
-        const next = { ...prev };
-        for (const r of matched) next[r.matchedAccountId!] = String(r.currentValueBase);
-        return next;
-      });
-      setPnlDrafts((prev) => {
-        const next = { ...prev };
-        for (const r of matched) if (r.pnlBase != null) next[r.matchedAccountId!] = String(r.pnlBase);
-        return next;
-      });
-      setCostDrafts((prev) => {
-        const next = { ...prev };
-        for (const r of matched) {
-          if (r.pnlBase != null) {
-            const dep = Math.round((r.currentValueBase - r.pnlBase) * 100) / 100;
-            if (dep > 0) next[r.matchedAccountId!] = String(dep);
-          }
-        }
-        return next;
-      });
-      setYieldDrafts((prev) => {
-        const next = { ...prev };
-        for (const r of matched) if (r.annualYieldPct != null) next[r.matchedAccountId!] = String(r.annualYieldPct);
-        return next;
-      });
-      setBrokerCurDrafts((prev) => {
-        const next = { ...prev };
-        for (const r of matched) if (r.currency) next[r.matchedAccountId!] = r.currency;
-        return next;
-      });
-      setScanMsg(`AI filled ${matched.length} account${matched.length === 1 ? '' : 's'} — review & click Save to enable daily auto-tracking.`);
+      applyBrokerRows(rows);
+      setScanRows(rows);
+      setScanMsg(rows.length
+        ? 'Check the account beside each imported balance before saving.'
+        : 'No portfolio cards found. Try a screenshot that shows the labels and balances.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setScanMsg(`AI scan failed: ${msg}`);
@@ -2876,6 +2882,36 @@ export function InvestmentsView() {
               />
             </label>
           </div>
+          {scanRows.length > 0 && (
+            <div className="list" aria-label="Screenshot account matches">
+              {scanRows.map((row, index) => (
+                <div key={index} className="subpanel">
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                    <span>{row.extractedName || 'Unreadable account name'}</span>
+                    <strong>{formatMoney(row.currentValueBase, base)}</strong>
+                  </div>
+                  {row.matchedAccountId ? (
+                    <div className="small muted">Matched to {row.matchedAccountName}</div>
+                  ) : (
+                    <ThemedSelect
+                      value=""
+                      placeholder="Choose OmniFlow account"
+                      aria-label={`Choose an account for ${row.extractedName || 'unreadable account'}`}
+                      options={vault.accounts.filter((a) => !scanRows.some((r) => r.matchedAccountId === a.id))
+                        .map((a) => ({ value: a.id, label: a.platformName }))}
+                      onChange={(id) => {
+                        const account = vault.accounts.find((a) => a.id === id);
+                        if (!account || scanRows.some((r) => r.matchedAccountId === id)) return;
+                        const assigned = { ...row, matchedAccountId: id, matchedAccountName: account.platformName };
+                        applyBrokerRows([assigned]);
+                        setScanRows((rows) => rows.map((r, i) => i === index ? assigned : r));
+                      }}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="list" style={{ marginTop: 8 }}>
             {vault.accounts.map((a) => {
               const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
