@@ -1,8 +1,4 @@
-// ============================================================================
-// Dashboard — Monitor surface. One dominant number (net worth), a secondary
-// stat, then advisor + pacing. Density and glanceable hierarchy; no hero-plus-
-// three-cards, no decoration.
-// ============================================================================
+// Home — transaction capture and summaries backed by the user’s data.
 
 import { useMemo, useState, useEffect, useRef } from 'react';
 import { useVaultStore } from '../store/store';
@@ -23,13 +19,17 @@ import {
 import { IPlus, IRefresh, IChevron, ITrend, IWallet } from '../icons';
 import Markdown from '../components/Markdown';
 import { AreaChart } from '../components/AreaChart';
+import { Modal } from '../components/Sheet';
+import { TransactionForm } from '../components/TransactionForm';
 
-type Tab = 'dashboard' | 'expenses' | 'investments' | 'settings';
+type Tab = 'expenses' | 'coach' | 'emergency' | 'goals';
 
-export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
+export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => void; onImport: () => void }) {
   const store = useVaultStore();
   const live = useLiveData();
   const { vault } = store;
+  const [addingExpense, setAddingExpense] = useState(false);
+  const recentHeading = useRef<HTMLHeadingElement>(null);
   if (!vault) return null;
   const base = vault.prefs.baseCurrency;
   const sym = currencyInfo(base).symbol;
@@ -37,8 +37,15 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
 
   const budgets = vault.budgets ?? [];
   const recurring = vault.recurring ?? [];
-  const liabilities = vault.liabilities ?? [];
+  const liabilities = useMemo(() => vault.liabilities ?? [], [vault.liabilities]);
   const salary = vault.salary ?? null;
+  const hasTransactions = vault.expenses.length > 0;
+  const hasExpenses = vault.expenses.some((entry) => entry.category !== 'Income');
+  const hasIncome = salary != null || vault.expenses.some((entry) => entry.category === 'Income');
+  const recent = useMemo(
+    () => [...vault.expenses].sort((a, b) => b.timestamp - a.timestamp).slice(0, 3),
+    [vault.expenses],
+  );
 
   const pnl = useMemo(
     () =>
@@ -73,18 +80,18 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
         assets: assetsSum,
         liabilities: liabilitiesSum,
         net: investments + assetsSum - liabilitiesSum,
-        hasData: vault.holdings.length > 0 || (vault.assets?.length ?? 0) > 0 || liabilities.length > 0,
+        hasData: investments > 0 || vault.holdings.length > 0 || (vault.assets?.length ?? 0) > 0 || liabilities.length > 0,
       };
     },
     [vault, pnl, live.portfolio, base, liabilities],
   );
 
-  // K1 — cash-flow forecast: months-until-broke + 6-month projected balances.
+  // The projection starts from net worth and needs income and spending inputs.
   // A declared salary (vault.salary) is the authoritative income rate and
   // overrides the sparse logged-income rate, so the forecast reflects the
   // user's real earnings rather than "income RM21/mo".
   const forecast = useMemo(() => {
-    if (!vault.expenses.length) return null;
+    if (!nw.hasData || !hasExpenses || !hasIncome) return null;
     return forecastCashFlow(
       nw.net,
       6,
@@ -94,7 +101,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
       now,
       salary,
     );
-  }, [nw, vault.expenses, recurring, base, now, salary]);
+  }, [nw, vault.expenses, recurring, base, now, salary, hasExpenses, hasIncome]);
 
   // K2 — budget report (spend vs cap, per category, this month).
   const budgetLines = useMemo(
@@ -178,6 +185,8 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
     [vault, live.portfolio, live.fx, base],
   );
 
+  const hasOverview = hasTransactions || nw.hasData || emRes.lines.length > 0 || (vault.savingsGoals?.length ?? 0) > 0 ||
+    budgets.length > 0 || recurring.length > 0 || salary != null;
   const [aiSummary, setAiSummary] = useState<DashboardSummary | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
@@ -185,7 +194,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
   // (deduped to one point per day by captureNetWorth; capped at 365 points).
   const histRef = useRef(false);
   useEffect(() => {
-    if (histRef.current) return; // only capture once per mount, not per data tick
+    if (histRef.current || !nw.hasData) return; // only capture once per mount, not per data tick
     histRef.current = true;
     store.captureNetWorth({
       net: nw.net,
@@ -193,8 +202,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
       assets: nw.assets,
       liabilities: nw.liabilities,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [nw, store.captureNetWorth]);
   const netWorthHistory = useMemo(() => vault.netWorthHistory ?? [], [vault.netWorthHistory]);
 
   // Net-worth delta vs the previous capture (the hero "up/down" chip).
@@ -211,6 +219,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
   }, [netWorthHistory]);
 
   useEffect(() => {
+    if (!nw.hasData) return;
     let cancelled = false;
     setAiLoading(true);
     summarizeDashboard(
@@ -222,7 +231,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
         prefs: vault.prefs,
       },
       live.portfolio,
-      store.llmConfig,
+      null, // Keep the financial summary on device.
       undefined,
       nw,
     )
@@ -230,158 +239,148 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
       .catch(() => { if (!cancelled) setAiSummary(null); })
       .finally(() => { if (!cancelled) setAiLoading(false); });
     return () => { cancelled = true; };
-  }, [vault, live.portfolio, live.quotes, store.llmConfig]);
+  }, [vault, live.portfolio, live.quotes, nw]);
+
+  const addExpense = (
+    <button className="btn" onClick={() => setAddingExpense(true)}>
+      <IPlus size={16} /> Add expense
+    </button>
+  );
+  const importStatement = (
+    <button className="btn ghost" onClick={onImport}>Import statement</button>
+  );
+  const transactionSheet = addingExpense && (
+    <Modal title="Add transaction" onClose={() => setAddingExpense(false)}>
+      <TransactionForm onSaved={() => {
+        setAddingExpense(false);
+        requestAnimationFrame(() => recentHeading.current?.focus());
+      }} />
+    </Modal>
+  );
+
+  if (!hasOverview) {
+    return (
+      <>
+        <div className="page-head"><h1 className="page-title">Home</h1></div>
+        <section className="card home-start" aria-labelledby="home-start-heading">
+          <h2 id="home-start-heading">Start tracking your spending</h2>
+          <p>Add your first expense or bring in spending from a PDF statement.</p>
+          <div className="home-start-actions">{addExpense}{importStatement}</div>
+        </section>
+        {transactionSheet}
+      </>
+    );
+  }
 
   return (
     <>
       <div className="page-head">
-        <div>
-          <div className="page-badge">
-            <span className="dot" /> Live Financial Overview
-          </div>
-          <h1 className="page-title">Financial Overview</h1>
-          <p className="page-sub">
-            {metaLine || `Net worth, cashflow pacing, and safety net consolidated in ${base}.`}
-          </p>
-        </div>
-        <div className="page-controls">
-          <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading}>
-            <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
-          </button>
-          <button className="btn sm" onClick={() => onOpenTab('expenses')}>
-            <IPlus size={15} /> Add expense
-          </button>
-          <button className="btn ghost sm" onClick={() => onOpenTab('investments')}>
-            Portfolio <IChevron size={15} />
-          </button>
-        </div>
+        <h1 className="page-title">Home</h1>
+        <div className="page-controls">{addExpense}{importStatement}</div>
       </div>
 
-      <div className="kpi-grid-4">
-        <div className="kpi-card">
-          <div className="kpi-card-top">
-            <span className="kpi-card-lbl">Net Worth</span>
-            {ret != null ? (
-              <span className={`kpi-pct-pill ${ret >= 0 ? 'up' : 'down'}`} title="Portfolio return vs cost">
-                {ret >= 0 ? '+' : ''}{ret.toFixed(1)}%
-              </span>
-            ) : (
-              <span className="kpi-tag">{base}</span>
-            )}
-          </div>
-          <div className="kpi-card-val">{formatMoney(nw.net, base)}</div>
-          <div className="kpi-card-sub">
-            {nw.hasData
-              ? `Invested ${formatMoney(nw.investments, base)} · Assets ${formatMoney(nw.assets, base)}${liabilities.length > 0 ? ` · Debts −${formatMoney(nw.liabilities, base)}` : ''}`
-              : 'Add your first asset in Portfolio'}
-          </div>
+      {(hasTransactions || nw.hasData) && (
+        <div className="home-summary">
+          {hasTransactions && (
+            <section className="kpi-card home-spending">
+              <h2 className="kpi-card-lbl">Spent this month</h2>
+              <div className="kpi-card-val">{formatMoney(spentThisMonth, base)}</div>
+            </section>
+          )}
+          {nw.hasData && (
+            <section className="kpi-card">
+              <div className="kpi-card-top">
+                <h2 className="kpi-card-lbl">Net worth</h2>
+                {ret != null && (
+                  <span className={`kpi-pct-pill ${ret >= 0 ? 'up' : 'down'}`} title="Portfolio return vs cost">
+                    {ret >= 0 ? '+' : ''}{ret.toFixed(1)}%
+                  </span>
+                )}
+              </div>
+              <div className="kpi-card-val">{formatMoney(nw.net, base)}</div>
+              <div className="kpi-card-sub">
+                Invested {formatMoney(nw.investments, base)} · Assets {formatMoney(nw.assets, base)}
+                {liabilities.length > 0 && ` · Debts −${formatMoney(nw.liabilities, base)}`}
+              </div>
+            </section>
+          )}
         </div>
-
-        <div className="kpi-card">
-          <div className="kpi-card-top">
-            <span className="kpi-card-lbl">Spent This Month</span>
-            <span className="kpi-tag">30d pace</span>
-          </div>
-          <div className="kpi-card-val">{formatMoney(spentThisMonth, base)}</div>
-          <div className="kpi-card-sub">
-            ~{sym}{dailyPace.toFixed(0)}/day · Est. {formatMoney(projected, base)}
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-card-top">
-            <span className="kpi-card-lbl">Monthly Runway</span>
-            <span className="kpi-tag">{forecast?.incomeSource === 'salary' ? 'salary' : 'forecast'}</span>
-          </div>
-          <div className="kpi-card-val">
-            {!forecast ? (
-              '—'
-            ) : nw.net < 0 && forecast.netPerMonth < 0 ? (
-              'In the red'
-            ) : forecast.firstNegativeMonth != null ? (
-              `~${forecast.firstNegativeMonth} mo`
-            ) : nw.net < 0 && forecast.netPerMonth >= 0 ? (
-              'Recovering'
-            ) : (
-              `${forecast.points.length}+ mo`
-            )}
-          </div>
-          <div className="kpi-card-sub">
-            {forecast ? (
-              <>
-                {forecast.incomeSource === 'salary'
-                  ? <>salary {sym}{forecast.monthlyIncome.toFixed(0)}/mo</>
-                  : <>income {sym}{forecast.monthlyIncome.toFixed(0)}/mo{!forecast.salarySet && forecast.incomeRowCount === 0 ? ' (none logged)' : ''}</>}
-                {' · '}spend {sym}{forecast.monthlyExpenses.toFixed(0)}/mo
-              </>
-            ) : (
-              'Log expenses to project cashflow'
-            )}
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-card-top">
-            <span className="kpi-card-lbl">Emergency Fund</span>
-            <span className="kpi-tag">
-              {emRes.coverageMonths != null ? `${emRes.coverageMonths.toFixed(1)} mo` : 'Reserve'}
-            </span>
-          </div>
-          <div className="kpi-card-val">{formatMoney(emRes.reserve, base)}</div>
-          <div className="kpi-card-sub">
-            {emRes.lines.length === 0
-              ? 'Add safety net accounts in Portfolio'
-              : emRes.target > 0
-                ? `${Math.min(100, Math.round(emRes.pctOfTarget))}% of ${formatMoney(emRes.target, base)} goal`
-                : `${emRes.lines.length} reserve account${emRes.lines.length === 1 ? '' : 's'}`}
-          </div>
-        </div>
-      </div>
+      )}
 
       <div className="grid-12">
-        {/* Left column (7/12): Net worth trend + Cashflow forecast + Recent highlights */}
+        {/* Recent activity and charts */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          <div className="card">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: 16 }}>Net Worth Trend</h2>
-                <div className="small muted">Daily snapshot history in {base}</div>
-              </div>
-              {nwDelta ? (
-                <span className={`hero-delta ${nwDelta.up ? 'up' : 'down'}`}>
-                  {nwDelta.up ? '▲' : '▼'} {formatMoney(Math.abs(nwDelta.d), base)}
-                  {Math.abs(nwDelta.pct) >= 0.05 ? ` (${nwDelta.up ? '+' : ''}${nwDelta.pct.toFixed(1)}%)` : ''}
-                </span>
-              ) : !nw.hasData ? (
-                <button className="btn ghost sm" onClick={() => onOpenTab('investments')}>
-                  Add first asset
+          {recent.length > 0 && (
+            <section className="card">
+              <div className="home-card-title">
+                <h2 ref={recentHeading} tabIndex={-1}>Recent transactions</h2>
+                <button className="btn ghost sm" onClick={() => onOpenTab('expenses')}>
+                  View history <IChevron size={14} />
                 </button>
-              ) : null}
-            </div>
-
-            {netWorthHistory.length >= 2 ? (
-              <AreaChart
-                points={netWorthHistory.map((p) => ({ at: p.at, value: p.net }))}
-                fmt={(v) => formatMoney(v, base)}
-                fmtDate={(at) =>
-                  new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-                }
-                height={180}
-              />
-            ) : (
-              <div className="subpanel">
-                <div className="small muted">
-                  Trend chart activates after 2 days of visits — snapshots are captured automatically each time you open Overview.
-                </div>
               </div>
-            )}
-          </div>
+              <div className="list">
+                {recent.map((entry) => (
+                  <div className="item" key={entry.id}>
+                    <div className="grow">
+                      <div className="title">{entry.merchant}</div>
+                      <div className="meta">{entry.category}</div>
+                    </div>
+                    <div className="amt">
+                      {entry.category === 'Income' && '+'}{formatMoney(entry.originalAmount, entry.originalCurrency)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {hasExpenses && (
+                <button className="btn ghost sm" type="button" onClick={() => onOpenTab('coach')}>
+                  Ask Coach about spending <IChevron size={14} />
+                </button>
+              )}
+            </section>
+          )}
+
+          {nw.hasData && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>Net Worth Trend</h2>
+                  <div className="small muted">Daily snapshot history in {base}</div>
+                </div>
+                <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading} title={metaLine || undefined}>
+                  <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
+                </button>
+                {nwDelta ? (
+                  <span className={`hero-delta ${nwDelta.up ? 'up' : 'down'}`}>
+                    {nwDelta.up ? '▲' : '▼'} {formatMoney(Math.abs(nwDelta.d), base)}
+                    {Math.abs(nwDelta.pct) >= 0.05 ? ` (${nwDelta.up ? '+' : ''}${nwDelta.pct.toFixed(1)}%)` : ''}
+                  </span>
+                ) : null}
+              </div>
+
+              {netWorthHistory.length >= 2 ? (
+                <AreaChart
+                  points={netWorthHistory.map((p) => ({ at: p.at, value: p.net }))}
+                  fmt={(v) => formatMoney(v, base)}
+                  fmtDate={(at) =>
+                    new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                  }
+                  height={180}
+                />
+              ) : (
+                <div className="subpanel">
+                  <div className="small muted">
+                    Trend chart activates after 2 days of visits — snapshots are captured automatically each time you open Overview.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {forecast && (
             <div className="card">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>6-Month Cashflow Projection</h2>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>6-month net worth projection</h2>
                   <div className="small muted">
                     {forecast.incomeSource === 'salary'
                       ? <>salary {sym}{forecast.monthlyIncome.toFixed(0)}/mo</>
@@ -390,11 +389,11 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
                   </div>
                 </div>
                 <span className="kpi-tag">
-                  {nw.net < 0 && forecast.netPerMonth < 0
-                    ? 'In the red'
+                  {nw.net < 0
+                    ? 'Starts below zero'
                     : forecast.firstNegativeMonth != null
-                      ? `Broke in ~${forecast.firstNegativeMonth} mo`
-                      : `Holds ${forecast.points.length} mo`}
+                      ? `Turns negative in ~${forecast.firstNegativeMonth} mo`
+                      : `Nonnegative through month ${forecast.points.length}`}
                 </span>
               </div>
               <div className="fc-bars">
@@ -420,7 +419,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
             </div>
           )}
 
-          {topExpenses.length > 0 && (
+          {topExpenses.length > 3 && (
             <div className="card">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <h2 style={{ margin: 0, fontSize: 16 }}>Biggest Spending (7d)</h2>
@@ -443,9 +442,9 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           )}
         </div>
 
-        {/* Right column (5/12): AI Summary + Salary + Safety Net + Budgets + Bills + Debts + Tips */}
+        {/* Planning details and insights */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          {aiLoading ? (
+          {nw.hasData && (aiLoading ? (
             <div className="card ai-summary-card">
               <span className="spinner sm" />
               <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>Getting your summary…</span>
@@ -461,37 +460,44 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
                 <Markdown text={aiSummary.text} className="md" />
               </div>
             </div>
-          ) : null}
+          ) : null)}
 
           <SalaryInputCard baseCurrency={base} store={store} />
 
-          <div className="card">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Safety Net</h2>
-              <button className="btn ghost sm" onClick={() => onOpenTab('investments')}>
-                Manage <IChevron size={14} />
-              </button>
-            </div>
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <strong style={{ fontSize: 20, fontFamily: 'var(--font-display)' }}>{formatMoney(emRes.reserve, base)}</strong>
-              <span className="small muted">
-                {emRes.coverageMonths != null ? `${emRes.coverageMonths.toFixed(1)} mo essentials` : 'No data yet'}
-              </span>
-            </div>
-            {emRes.lines.length > 0 && emRes.target > 0 ? (
-              <div style={{ marginTop: 10 }}>
-                <div className="bar"><i style={{ width: `${Math.min(100, Math.round(emRes.pctOfTarget))}%` }} /></div>
-                <div className="small muted" style={{ marginTop: 6 }}>
-                  {Math.min(100, Math.round(emRes.pctOfTarget))}% of {formatMoney(emRes.target, base)} goal
-                  {emRes.gap > 0 ? ` · need ${formatMoney(emRes.gap, base)}` : ' · goal reached!'}
+          {emRes.lines.length > 0 && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <h2 style={{ margin: 0, fontSize: 16 }}>Emergency fund</h2>
+                <button className="btn ghost sm" onClick={() => onOpenTab('emergency')}>
+                  Manage fund <IChevron size={14} />
+                </button>
+              </div>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <strong style={{ fontSize: 20, fontFamily: 'var(--font-display)' }}>{formatMoney(emRes.reserve, base)}</strong>
+                <span className="small muted">
+                  {emRes.coverageMonths != null ? `${emRes.coverageMonths.toFixed(1)} mo essentials` : 'No data yet'}
+                </span>
+              </div>
+              {emRes.lines.length > 0 && emRes.target > 0 ? (
+                <div style={{ marginTop: 10 }}>
+                  <div className="bar"><i style={{ width: `${Math.min(100, Math.round(emRes.pctOfTarget))}%` }} /></div>
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    {Math.min(100, Math.round(emRes.pctOfTarget))}% of {formatMoney(emRes.target, base)} goal
+                    {emRes.gap > 0 ? ` · need ${formatMoney(emRes.gap, base)}` : ' · goal reached!'}
+                  </div>
                 </div>
-              </div>
-            ) : emRes.lines.length === 0 ? (
-              <div className="small muted" style={{ marginTop: 6 }}>
-                Tag cash or emergency accounts in Portfolio to track runway.
-              </div>
-            ) : null}
-          </div>
+              ) : null}
+            </div>
+          )}
+
+          {(vault.savingsGoals?.length ?? 0) > 0 && (
+            <section className="card home-card-title">
+              <h2>Savings goals</h2>
+              <button className="btn ghost sm" onClick={() => onOpenTab('goals')}>
+                View goals <IChevron size={14} />
+              </button>
+            </section>
+          )}
 
           {budgetLines.length > 0 && (
             <div className="card">
@@ -572,6 +578,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           )}
         </div>
       </div>
+      {transactionSheet}
     </>
   );
 }

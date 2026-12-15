@@ -1,11 +1,8 @@
 // ============================================================================
 // Disclosure — mobile-first collapsible section.
 //
-// On coarse-pointer (phone) widths the body is collapsed behind a themed
-// disclosure button, so dense config sections (create account, reserve
-// lines/target, add holding) no longer stack five same-looking form blocks
-// down the page. On fine pointers (desktop) it renders expanded with the
-// toggle hidden — desktop keeps the full one-glance view.
+// The toggle is available wherever the body can be collapsed, including
+// after a viewport or input-device change.
 // The open state is remembered per `id` in sessionStorage so a user who
 // expanded a section gets it expanded again on the next visit.
 //

@@ -24,7 +24,7 @@ describe('ExpensesView spending-breakdown card', () => {
     // The capture/imports block closes before the breakdown, and History follows it.
     const idx = viewSrc.indexOf('<SpendingBreakdown');
     expect(idx).toBeGreaterThan(-1);
-    expect(viewSrc.indexOf('<h2 className="section-title">History</h2>')).toBeGreaterThan(idx);
+    expect(viewSrc.indexOf('<h2 ref={historyRef} tabIndex={-1} className="section-title">History</h2>')).toBeGreaterThan(idx);
   });
 
   it('is a self-contained component: owns the window selector and all aggregation', () => {

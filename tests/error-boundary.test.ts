@@ -75,12 +75,14 @@ describe('ErrorBoundary — behavior contract', () => {
 });
 
 describe('ErrorBoundary — wiring contract (App.tsx)', () => {
-  it('every one of the 5 tabs is wrapped in its own labeled boundary', () => {
-    expect(appSrc).toContain('<ErrorBoundary context="Home"><DashboardView onOpenTab={setTab} /></ErrorBoundary>');
-    expect(appSrc).toContain('<ErrorBoundary context="Expenses"><ExpensesView /></ErrorBoundary>');
+  it('each data view has its own labeled boundary', () => {
+    expect(appSrc).toContain('<ErrorBoundary context="Home"><DashboardView onOpenTab={openFromHome} onImport={openImport} /></ErrorBoundary>');
+    expect(appSrc).toContain('<ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} /></ErrorBoundary>');
     expect(appSrc).toContain('<ErrorBoundary context="Portfolio"><InvestmentsView /></ErrorBoundary>');
-    expect(appSrc).toContain('<ErrorBoundary context="Coach"><CoachView /></ErrorBoundary>');
+    expect(appSrc).toContain('<ErrorBoundary context="Coach"><CoachView initialDraft={coachPrompt} /></ErrorBoundary>');
     expect(appSrc).toContain('<ErrorBoundary context="Settings"><SettingsView /></ErrorBoundary>');
+    expect(appSrc).toContain('<ErrorBoundary context="Emergency fund">');
+    expect(appSrc).toContain('<ErrorBoundary context="Savings goals">');
   });
 
   it('the card shows context label + error message + Retry; errors are console-logged for diagnosis', () => {

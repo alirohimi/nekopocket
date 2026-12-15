@@ -3,8 +3,8 @@
 //
 // Mirrors the iOS modules:
 //   - "manual" = the Apple Pay automation path (merchant + amount + currency).
-//   - "ocr"    = the QR/e-wallet screenshot path (image -> Tesseract -> AI).
-// The AIManager equivalent here is `categorize` (LLM BYOK -> dictionary).
+//   - "ocr"    = the QR/e-wallet screenshot path (image -> Tesseract).
+// Capture uses on-device parsing and dictionary categorization.
 // ============================================================================
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,13 +18,13 @@ import {
   parseStatementText,
   type ParsedStatementLine,
 } from '../services';
-import { categorize } from '../ai';
 import { CURRENCIES, currencyInfo, formatMoney } from '../domain/enums';
 import { IReceipt, IScan, ICheck, ISearch, IFilter } from '../icons';
 import { sortExpenses, type SortKey, type SortDir } from './expensesSort';
 import { SpendingBreakdown } from '../components/SpendingBreakdown';
 import { ThemedSelect } from '../components/ThemedSelect';
-import type { Expense, PendingImport } from '../domain/types';
+import { TransactionForm, type TransactionDraft } from '../components/TransactionForm';
+import type { PendingImport } from '../domain/types';
 
 /** Task 007: direction-toggle chip label, keyed to the active sort key so the
  *  text is never misleading (e.g. "A → Z" on the date key). One concise
@@ -36,9 +36,10 @@ const DIR_LABELS: Record<SortKey, Record<SortDir, string>> = {
   category: { desc: 'Z → A', asc: 'A → Z' },
 };
 
-const PAYMENT_METHODS = ['card', 'qr', 'ewallet', 'cash', 'bank', 'other'] as const;
+type CaptureTab = 'manual' | 'ocr' | 'pdf';
+export type ActivityEntry = CaptureTab | 'history';
 
-export function ExpensesView() {
+export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: ActivityEntry }) {
   const store = useVaultStore();
   const { toast } = useToast();
   const { vault } = store;
@@ -46,23 +47,19 @@ export function ExpensesView() {
   const base = vault.prefs.baseCurrency;
   const sym = currencyInfo(base).symbol;
 
-  // ---- manual / Apple-Pay-style form state
-  const [amount, setAmount] = useState('');
-  const [cur, setCur] = useState(base);
-  const [merchant, setMerchant] = useState('');
-  const [note, setNote] = useState('');
-  const [pm, setPm] = useState<(typeof PAYMENT_METHODS)[number]>('card');
-  const [cat, setCat] = useState('');
-  const [aiMsg, setAiMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [isIncome, setIsIncome] = useState(false);
-  const [captureTab, setCaptureTab] = useState<'manual' | 'ocr' | 'pdf'>('manual');
+  const [captureTab, setCaptureTab] = useState<CaptureTab>(initialCapture === 'history' ? 'manual' : vault.pendingImport ? 'pdf' : initialCapture);
+  const historyRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (initialCapture === 'history') historyRef.current?.focus();
+  }, [initialCapture]);
 
-  // ---- OCR form state
+  // Receipt capture populates the same form used for typed entries.
   const fileRef = useRef<HTMLInputElement>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<number | null>(null);
-  const [ocrResult, setOcrResult] = useState<{ amount: number | null; currency: string; merchant: string } | null>(null);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrResult, setOcrResult] = useState<TransactionDraft | null>(null);
+  const [receiptDraft, setReceiptDraft] = useState<{ version: number; fields: TransactionDraft }>();
 
   // ---- multi-select delete state (History). Two-tap armed delete reuses the
   //      same pattern as single-row DelButton so a mass delete is never
@@ -141,10 +138,7 @@ export function ExpensesView() {
   const [q, setQ] = useState('');
   const [catF, setCatF] = useState<string>('all'); // category name or 'all'
   const [rangeF, setRangeF] = useState<HistRange>('all');
-  // Default to outflows only: this IS the "Expenses" tab, so income rows
-  // (credits, same array) stay out of the list until the user explicitly
-  // picks "Income" or "All" in the type filter.
-  const [typeF, setTypeF] = useState<HistType>('expense');
+  const [typeF, setTypeF] = useState<HistType>('all');
   // Task 007 — History sort control. Session-only (like the filters above):
   // the resting state is date-descending (newest first), which is exactly the
   // pre-Task 007 hardcoded behaviour, so an untouched list looks unchanged.
@@ -195,7 +189,7 @@ export function ExpensesView() {
     [vault.expenses],
   );
 
-  const clearFilters = () => { setQ(''); setCatF('all'); setRangeF('all'); setTypeF('expense'); };
+  const clearFilters = () => { setQ(''); setCatF('all'); setRangeF('all'); setTypeF('all'); };
 
   // ---- History pagination: 15 per page (applied over the filtered/sorted
   //      `visible` set, so paging respects any active filter or sort) ----------
@@ -222,82 +216,31 @@ export function ExpensesView() {
       .reduce((s, e) => s + e.baseAmount, 0);
   }, [vault.expenses]);
 
-  // ---- AI auto-categorize debounce (fired per keystroke; 300 ms debounce
-  //      so rapid typing doesn't spam the BYOK LLM).
-  const catTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const categorizeMerchant = (m: string) => {
-    setMerchant(m);
-    if (!m.trim()) { setCat(''); setAiMsg(null); return; }
-    if (catTimerRef.current) clearTimeout(catTimerRef.current);
-    catTimerRef.current = setTimeout(async () => {
-      setBusy(true);
-      try {
-        const r = await categorize(
-          { merchant: m, currency: cur, amount: parseFloat(amount) || undefined },
-          vault.categories,
-          store.llmConfig ?? undefined,
-        );
-        setCat(r.category);
-        setAiMsg(`AI: ${r.tier} · ${Math.round(r.confidence * 100)}% · "${r.category}"`);
-      } catch {
-        setCat('');
-        setAiMsg('AI categorize failed; pick manually.');
-      } finally {
-        setBusy(false);
-      }
-    }, 300);
-  };
-
-  const saveManual = async () => {
-    const a = parseFloat(amount);
-    if (!isFinite(a) || a <= 0 || !merchant.trim()) return;
-    let rate = 1;
-    if (cur !== base) {
-      try {
-        const r = await fxService.latest(base);
-        rate = fxService.toBase(1, cur, r); // units of base per 1 cur
-      } catch {
-        rate = 1; // offline: keep original amount as a rough base
-      }
-    }
-    const finalCategory = isIncome ? 'Income' : (cat || 'Other');
-    store.addExpense({
-      originalAmount: a,
-      originalCurrency: cur,
-      fxRate: rate,
-      category: finalCategory,
-      aiTier: isIncome ? 'dictionary' : ((aiMsg?.startsWith('AI: llm-byok') ? 'llm-byok' : 'dictionary') as Expense['aiTier']),
-      merchant: merchant.trim(),
-      paymentMethod: isIncome ? 'bank' : pm,
-      source: 'manual',
-      note: note.trim() || undefined,
-    });
-    toast(
-      isIncome
-        ? `Income saved · ${merchant.trim()} · ${formatMoney(a, cur)}`
-        : `Saved ${merchant.trim()} · ${formatMoney(a, cur)}${cur !== base ? ` → ${base}` : ''}`,
-    );
-    setAmount(''); setMerchant(''); setNote(''); setCat(''); setAiMsg(null);
-    setIsIncome(false);
+  const showSavedTransaction = () => {
+    clearFilters();
+    clearSelection();
+    setSortKey('date');
+    setSortDir('desc');
+    setPage(0);
+    historyRef.current?.focus();
   };
 
   const runOcr = async (file: File) => {
-    setOcrBusy(true); setOcrResult(null); setOcrProgress(0);
+    setOcrBusy(true); setOcrResult(null); setOcrProgress(0); setOcrError(null);
     try {
       const parsed = await parseReceipt(
         file,
         base,
         (p) => setOcrProgress(Math.round(p * 100)),
-        store.llmConfig ?? undefined,
       );
-      setOcrResult(parsed);
-      if (parsed.merchant) void categorizeMerchant(parsed.merchant);
-      if (parsed.amount != null) setAmount(String(parsed.amount));
-      if (parsed.currency) setCur(parsed.currency);
-      // Stash the raw OCR text for the record.
-      setNote((n) => (n ? n : `OCR: ${parsed.rawText.slice(0, 200)}`));
+      setOcrResult({
+        amount: parsed.amount,
+        currency: parsed.currency,
+        merchant: parsed.merchant,
+        note: `OCR: ${parsed.rawText.slice(0, 200)}`,
+      });
     } catch (e) {
-      setAiMsg(`OCR failed: ${e instanceof Error ? e.message : e}`);
+      setOcrError(`Receipt scan failed: ${e instanceof Error ? e.message : e}`);
     } finally {
       setOcrBusy(false); setOcrProgress(null);
     }
@@ -354,14 +297,13 @@ export function ExpensesView() {
   // Re-parse persisted raw text (a refresh happened between extract and parse).
   const resumeParsePhase = async (p: PendingImport) => {
     setPdfBusy(true);
-    setPdfPhase('Resuming import…');
+    setPdfPhase('Resuming import');
     setPdfProgress(null);
     setPdfError(null);
     const ac = new AbortController();
     pdfAbort.current = ac;
     try {
       const result = await parseStatementText(p.text ?? '', {
-        llm: store.llmConfig ?? undefined,
         categories: store.vault?.categories,
         signal: ac.signal,
         onProgress: (x, ph) => {
@@ -391,7 +333,7 @@ export function ExpensesView() {
     } catch (e) {
       if (ac.signal.aborted) {
         // Cancelled: keep the checkpoint so a later resume can re-parse.
-        setPdfError('Import cancelled. It can be resumed from Settings → Pending import.');
+        setPdfError('Import paused. Select Resume import to continue.');
       } else {
         setPdfError(e instanceof Error ? e.message : String(e));
       }
@@ -439,7 +381,6 @@ export function ExpensesView() {
       // Phase B: parse + auto-categorize the extracted text.
       setPdfPhase('Parsing');
       const result = await parseStatementText(text, {
-        llm: store.llmConfig ?? undefined,
         categories: vault.categories,
         signal: ac.signal,
         onProgress: (x, phase) => {
@@ -472,9 +413,8 @@ export function ExpensesView() {
       setPdfMeta({ parser: result.parser, fileName: file.name, llmError: result.llmError });
     } catch (e) {
       if (ac.signal.aborted) {
-        // Cancelled mid-parse: keep the checkpoint so Settings → Resume can
-        // re-derive rows from the already-extracted text.
-        setPdfError('Import cancelled. You can resume it from Settings → Pending import.');
+        // Keep the extracted text so parsing can resume.
+        setPdfError('Import paused. Select Resume import to continue.');
       } else {
         setPdfError(e instanceof Error ? e.message : String(e));
       }
@@ -483,17 +423,26 @@ export function ExpensesView() {
     }
   };
 
-  const patchRow = (i: number, patch: Partial<ParsedStatementLine>) => {
-    setPdfRows((rows) => (rows ? rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) : rows));
+  const updateReview = (rows: ParsedStatementLine[], disabled: Set<number>) => {
+    setPdfRows(rows);
+    setPdfDisabled(disabled);
+    const pending = vault.pendingImport;
+    if (pending?.phase === 'review') {
+      store.setPendingImport({ ...pending, lines: rows, disabled: [...disabled] });
+    }
   };
 
-  const toggleRow = (i: number) => {
-    setPdfDisabled((prev) => {
-      const next = new Set(prev);
-      if (next.has(i)) next.delete(i);
-      else next.add(i);
-      return next;
-    });
+  const patchRow = (index: number, patch: Partial<ParsedStatementLine>) => {
+    if (!pdfRows) return;
+    updateReview(pdfRows.map((row, i) => i === index ? { ...row, ...patch } : row), pdfDisabled);
+  };
+
+  const toggleRow = (index: number) => {
+    if (!pdfRows) return;
+    const next = new Set(pdfDisabled);
+    if (next.has(index)) next.delete(index);
+    else next.add(index);
+    updateReview(pdfRows, next);
   };
 
   const discardPdf = () => {
@@ -504,25 +453,19 @@ export function ExpensesView() {
     store.setPendingImport(null); // drop the in-flight checkpoint
   };
 
+  const pendingParse = vault.pendingImport?.phase === 'parse' ? vault.pendingImport : null;
+  const importIdx = (pdfRows ?? []).flatMap((row, i) =>
+    row.direction === 'out' && !pdfDisabled.has(i) ? [i] : [],
+  );
+  const incomingCount = pdfRows?.filter((row) => row.direction === 'in').length ?? 0;
+  const selectedCount = importIdx.length;
+  const importExpenseLabel = `${selectedCount} expense${selectedCount === 1 ? '' : 's'}`;
+  const skippedLabel = `${incomingCount} incoming payment${incomingCount === 1 ? '' : 's'} skipped`;
+  const reviewSummary = `${importExpenseLabel} will be added${incomingCount ? ` · ${skippedLabel}` : ''}`;
+
   const importRows = async () => {
-    if (!pdfRows || !pdfMeta) return;
+    if (!pdfRows || !pdfMeta || !selectedCount || pdfImporting) return;
     setPdfImporting(true);
-    const enabledIdx = pdfRows.map((_, i) => i).filter((i) => !pdfDisabled.has(i));
-    // Incoming money (deposits, salary, refunds) is never an expense — only
-    // outflows are tracked, so 'in' rows are excluded from the import even
-    // if the user ticks them in the review table.
-    const inCount = pdfRows.filter((r) => r.direction === 'in').length;
-    const importIdx = enabledIdx.filter((i) => pdfRows[i].direction !== 'in');
-    if (importIdx.length === 0) {
-      toast(inCount > 0 ? `No outflows to import — ${inCount} incoming line(s) excluded.` : 'Nothing to import.');
-      setPdfImporting(false);
-      if (inCount === 0) {
-        setPdfRows(null);
-        setPdfMeta(null);
-        setPdfDisabled(new Set());
-      }
-      return;
-    }
     // Fetch FX once for any foreign currencies present.
     const foreign = [...new Set(importIdx.map((i) => pdfRows[i].currency).filter((c): c is string => !!c))]
       .filter((c) => c !== base);
@@ -539,12 +482,11 @@ export function ExpensesView() {
       const currency = row.currency || base;
       const rate =
         currency === base || !rates ? 1 : fxService.toBase(1, currency, rates);
-      const isIncome = row.direction === 'in';
       return {
         originalAmount: row.amount,
         originalCurrency: currency,
         fxRate: isFinite(rate) ? rate : 1,
-        category: row.category || (isIncome ? 'Income' : 'Other'),
+        category: row.category && row.category !== 'Income' ? row.category : 'Other',
         aiTier: row.aiTier ?? 'dictionary',
         merchant: row.merchant.trim() || 'Unknown',
         paymentMethod: 'bank' as const,
@@ -556,11 +498,7 @@ export function ExpensesView() {
     });
     store.addExpenses(inputs);
     store.setPendingImport(null); // import finished — clear the checkpoint
-    const excluded = enabledIdx.length - importIdx.length;
-    toast(
-      `Imported ${importIdx.length} outflow${importIdx.length === 1 ? '' : 's'} from ${pdfMeta.fileName}` +
-        (excluded > 0 ? ` · ${excluded} incoming line(s) excluded` : inCount > 0 ? ` · ${inCount} incoming excluded` : ''),
-    );
+    toast(`Imported ${importExpenseLabel}${incomingCount ? ` · ${skippedLabel}` : ''}`);
     setPdfRows(null);
     setPdfMeta(null);
     setPdfDisabled(new Set());
@@ -571,12 +509,9 @@ export function ExpensesView() {
     <>
       <div className="page-head">
         <div>
-          <div className="page-badge">
-            <span className="dot" /> Cashflow &amp; Ledger
-          </div>
-          <h1 className="page-title">Expenses &amp; Cashflow</h1>
+          <h1 className="page-title">Activity</h1>
           <p className="page-sub">
-            Log daily spending or income, scan receipts, import bank statements, and track category budgets in {base}.
+            Track spending and income in {base}.
           </p>
         </div>
       </div>
@@ -607,85 +542,14 @@ export function ExpensesView() {
               className={captureTab === 'pdf' ? 'on' : ''}
               onClick={() => setCaptureTab('pdf')}
             >
-              Import PDF
+              Import statement
             </button>
           </div>
-          {captureTab === 'manual' && (
-            <button
-              className={`btn ghost sm ${isIncome ? '' : 'off'}`}
-              onClick={() => { setIsIncome((v) => !v); if (!isIncome) setCat(''); }}
-              aria-pressed={isIncome}
-              style={{ flex: 'none' }}
-            >
-              {isIncome ? 'Income' : 'Expense'}
-            </button>
-          )}
         </div>
 
-        {captureTab === 'manual' && (
-          <>
-            <label className="field"><span>{isIncome ? 'Income source' : 'Amount'}</span>
-              <input type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-            </label>
-            <div className="cols">
-              <label className="field"><span>Currency</span>
-                <ThemedSelect
-                  value={cur}
-                  onChange={(v: string) => setCur(v)}
-                  options={CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} (${c.name})` }))}
-                  aria-label="Currency"
-                />
-              </label>
-              {!isIncome && (
-                <label className="field"><span>Payment</span>
-                  <ThemedSelect
-                    value={pm}
-                    onChange={(v: string) => setPm(v as typeof pm)}
-                    options={PAYMENT_METHODS.map((m) => ({ value: m, label: m }))}
-                    aria-label="Payment method"
-                  />
-                </label>
-              )}
-            </div>
-            <label className="field"><span>{isIncome ? 'Source (e.g. salary, freelance)' : 'Merchant (auto-categorized by AI)'}</span>
-              <input value={merchant} onChange={(e) => void categorizeMerchant(e.target.value)} placeholder={isIncome ? 'e.g. salary, freelance, rental' : 'e.g. 7-Eleven, Luno, Grab'} />
-            </label>
-            {isIncome ? (
-              <div className="small muted">Income is tracked separately from spend and excluded from all budget / pace calculations.</div>
-            ) : aiMsg ? <div className="small muted">{aiMsg}</div> : null}
-            {!isIncome && (
-              <label className="field"><span>Category</span>
-                <ThemedSelect
-                  value={cat}
-                  onChange={(v: string) => setCat(v)}
-                  options={vault.categories
-                    .filter((c) => c.name !== 'Income')
-                    .map((c) => ({ value: c.name, label: `${c.icon} ${c.name}` }))}
-                  aria-label="Category"
-                />
-              </label>
-            )}
-            <label className="field"><span>Note (optional)</span>
-              <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="receipt text, reference…" />
-            </label>
-            <div className="row" style={{ gap: 8, marginTop: 12 }}>
-              <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={() => void saveManual()}>
-                {busy ? 'Working…' : isIncome
-                  ? 'Save income'
-                  : `Save expense ${cur !== base ? `(${cur}→${base})` : ''}`}
-              </button>
-              {!isIncome && (
-                <button
-                  className="btn ghost sm"
-                  style={{ flex: 'none' }}
-                  onClick={() => { setIsIncome(true); setCat(''); setAiMsg(null); }}
-                >
-                  Add income
-                </button>
-              )}
-            </div>
-          </>
-        )}
+        <div hidden={captureTab !== 'manual'}>
+          <TransactionForm key={receiptDraft?.version} draft={receiptDraft?.fields} onSaved={showSavedTransaction} />
+        </div>
 
         {captureTab === 'ocr' && (
           <div>
@@ -699,12 +563,16 @@ export function ExpensesView() {
               <IScan size={15} />
               {ocrBusy ? `OCR ${ocrProgress != null ? ocrProgress + '%' : '…'}` : 'Choose image'}
             </button>
+            {ocrError && <p className="transaction-error" role="alert">{ocrError}</p>}
             {ocrResult && (
               <div className="small muted" style={{ marginTop: 10 }}>
                 Found: {ocrResult.amount != null ? ocrResult.amount : '?'} {ocrResult.currency} @ {ocrResult.merchant}
                 {' — '}
-                <button type="button" className="link" onClick={() => setCaptureTab('manual')}>
-                  review &amp; save
+                <button type="button" className="link" onClick={() => {
+                  setReceiptDraft((current) => ({ version: (current?.version ?? 0) + 1, fields: ocrResult }));
+                  setCaptureTab('manual');
+                }}>
+                  Review &amp; save
                 </button>
               </div>
             )}
@@ -713,15 +581,10 @@ export function ExpensesView() {
 
         {captureTab === 'pdf' && (
           <div>
-            <h3 style={{ marginTop: 4 }}>Import a bank statement (PDF)</h3>
+            <h3 style={{ marginTop: 4 }}>Import spending from a PDF</h3>
             <p className="small muted" style={{ marginTop: 4 }}>
-              Monthly bank / card / e-wallet statement. The PDF is read on your
-              device (never uploaded). Bank tables (Maybank/M2U, CIMB, RHB, card
-              statements) are parsed with built-in rules — the transaction amount is
-              read from the signed amount column, not the running balance; AI is
-              used only to verify/complete uncertain merchants. Auto-categorizes
-              each merchant. Review and edit before importing.
-              {store.llmConfig ? ' Uses your AI key for verification.' : ' No key needed.'}
+              Choose a bank, card, or e-wallet statement and review the expenses before adding them.
+              Incoming payments such as deposits and refunds are skipped.
             </p>
             <input ref={pdfRef} type="file" accept="application/pdf" style={{ display: 'none' }}
               onChange={(e) => {
@@ -733,6 +596,11 @@ export function ExpensesView() {
               <IReceipt size={15} />
               {pdfBusy ? pdfPhase ?? 'Working…' : 'Choose PDF statement'}
             </button>
+            {!pdfBusy && pendingParse && (
+              <button className="btn sm" type="button" onClick={() => void resumeParsePhase(pendingParse)}>
+                Resume import
+              </button>
+            )}
             {pdfBusy && pdfPhase && (
               <div style={{ marginTop: 8 }}>
                 <div className="row" style={{ gap: 8, alignItems: 'center' }}>
@@ -764,12 +632,7 @@ export function ExpensesView() {
             {pdfRows && pdfMeta && (
               <div style={{ marginTop: 12 }}>
                 <div className="row small" style={{ marginBottom: 8 }}>
-                  <span className="chip sm">{pdfRows.length} found</span>
-                  {pdfRows.filter((r) => r.direction === 'in').length > 0 && (
-                    <span className="chip sm" title="Incoming money (deposits, refunds) is not tracked as an expense">
-                      {pdfRows.filter((r) => r.direction === 'in').length} incoming excluded
-                    </span>
-                  )}
+                  <span role="status">{reviewSummary}</span>
                   <span className={`chip sm ${pdfMeta.parser === 'llm' ? 'ok' : ''}`}>
                     {pdfMeta.parser === 'llm' ? 'AI-extracted' : 'rules-parsed'}
                   </span>
@@ -784,7 +647,7 @@ export function ExpensesView() {
                   return (
                     <div key={i} className="item" style={{ opacity: isRowIncome ? 0.5 : off ? 0.45 : 1 }}>
                       {isRowIncome ? (
-                        <span className="chip sm" style={{ flex: 'none', marginTop: 2 }} title="Incoming money is not tracked as an expense">in</span>
+                        <span className="chip sm" style={{ flex: 'none', marginTop: 2 }} title="Incoming payments are skipped">Skipped</span>
                       ) : (
                         <input
                           type="checkbox"
@@ -805,8 +668,8 @@ export function ExpensesView() {
                           <ThemedSelect
                             compact
                             value={row.direction}
-                            onChange={(v: string) => patchRow(i, { direction: v as 'in' | 'out', category: v === 'in' ? 'Income' : row.category || 'Other' })}
-                            options={[{ value: 'out', label: 'out' }, { value: 'in', label: 'in' }]}
+                            onChange={(v: string) => patchRow(i, { direction: v as 'in' | 'out', category: v === 'in' ? 'Income' : (row.category === 'Income' ? 'Other' : row.category || 'Other') })}
+                            options={[{ value: 'out', label: 'Expense' }, { value: 'in', label: 'Incoming' }]}
                             aria-label="Direction"
                           />
                         </div>
@@ -852,12 +715,12 @@ export function ExpensesView() {
                   <button
                     className="btn sm"
                     style={{ flex: 1 }}
-                    disabled={pdfImporting}
+                    disabled={pdfImporting || !selectedCount}
                     onClick={() => void importRows()}
                   >
                     {pdfImporting
                       ? 'Importing…'
-                      : `Import ${pdfRows.length - pdfDisabled.size} ${pdfRows.length - pdfDisabled.size === 1 ? 'transaction' : 'transactions'}`}
+                      : `Import ${importExpenseLabel}`}
                   </button>
                   <button className="btn ghost sm" onClick={discardPdf}>
                     Discard
@@ -926,7 +789,7 @@ export function ExpensesView() {
       </div>
       )}
 
-      <h2 className="section-title">History</h2>
+      <h2 ref={historyRef} tabIndex={-1} className="section-title">History</h2>
       <div className="row muted small" style={{ marginBottom: 8, justifyContent: 'space-between', alignItems: 'center' }}>
         <span>
           {filtersActive
@@ -1087,7 +950,7 @@ export function ExpensesView() {
         {visible.length === 0 && sorted.length > 0 && (
           <div className="empty">No transactions match your search / filters. <button type="button" className="hist-clear" onClick={clearFilters}>Clear them</button></div>
         )}
-        {sorted.length === 0 && <div className="empty">No expenses yet. Add one above.</div>}
+        {sorted.length === 0 && <div className="empty">No transactions yet.</div>}
       </div>
 
       {/* Pagination controls */}

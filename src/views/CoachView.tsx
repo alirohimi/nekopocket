@@ -360,13 +360,13 @@ function ThreadSidebar({
 // Main CoachView
 // ---------------------------------------------------------------------------
 
-export function CoachView() {
+export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
   const store = useVaultStore();
   const live = useLiveData();
   const { toast } = useToast();
   const { vault, coachMessages, activeCoachThread, coachThreads } = store;
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
   const [attach, setAttach] = useState<string | null>(null);
   const pending = store.coachPendingThreads.includes(activeCoachThread);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
