@@ -16,16 +16,6 @@ import { fxService } from '../services';
 import { fingerprintSecret } from '../security/vault';
 import { probeLlm, type ProbeResult } from '../lib/llmProbe';
 
-/**
- * Client-facing model label. There is exactly ONE AI config: the admin-set
- * platform default. Every user — admin or not — uses it. No per-user BYOK,
- * no per-user lock. Surface a neutral label so the backend provider/vendor
- * is never revealed in the target user's UI.
- */
-function genericModelName(_model?: string): string {
-  return 'AI Assistant';
-}
-
 /** Retired provider id (migration 0008) — stored rows may still carry it. */
 function sanitizeProvider(p: string | undefined): LLMProvider {
   return p === 'freellmapi' || !p ? 'none' : (p as LLMProvider);
@@ -159,7 +149,7 @@ export function SettingsView() {
       const ok = await store.adminSetLlmDefault('none', '', '', '');
       setDefBusy(false);
       if (ok) {
-        setAdminMsg('AI model cleared - everyone now uses the free on-device rule engine.');
+        setAdminMsg('Admin AI model cleared. Coach will use on-device rules.');
         void refreshAdmin();
       } else setAdminMsg('Could not update - you may not be an admin, or the 0003 migration has not been applied yet.');
       return;
@@ -180,7 +170,7 @@ export function SettingsView() {
       if (okReuse) {
         setAdminMsg(
           `AI model saved (${defProvider}) - kept the existing stored key (key …${existingFinger}). ` +
-          'Every user now runs on it.',
+          'The model is available to admins only.',
         );
         setDefKey('');
         setDefKeyMasked(false);
@@ -194,7 +184,7 @@ export function SettingsView() {
     if (ok) {
       setAdminMsg(
         `AI model saved: ${defProvider}${defModel.trim() ? ' (' + defModel.trim() + ')' : ''} (key …${finger}). ` +
-        'It applies to every user automatically - there is no per-user key or model override.',
+        'The model is available to admins only.',
       );
       setDefKey('');
       setDefKeyMasked(false); // the re-sync effect will re-set it to true once store.defaultLlm refreshes
@@ -357,7 +347,7 @@ export function SettingsView() {
                 </div>
               </div>
               {store.tier !== 'pro' ? (
-                <button className="btn sm">Upgrade to Pro</button>
+                <span className="muted small">Paid upgrades are not available during the beta.</span>
               ) : null}
             </div>
           </div>
@@ -409,8 +399,8 @@ export function SettingsView() {
                 </div>
                 <p className="muted small" style={{ margin: 0, marginBottom: 10 }}>
                   {store.isAdminUser
-                    ? 'The admin controls below manage the shared model for Coach.'
-                    : 'Your administrator manages the shared model for Coach.'}
+                    ? 'The admin controls below manage the admin-only model for Coach.'
+                    : 'Coach uses on-device rules for your account.'}
                 </p>
                 <div className="list">
                   {store.isAdminUser ? (
@@ -422,15 +412,14 @@ export function SettingsView() {
                     </>
                   ) : (
                     <>
-                      <div className="row"><span>Provider</span><span className="badge">Managed</span></div>
-                      <div className="row"><span>Model</span><span className="muted small">{genericModelName()}</span></div>
+                      <div className="row"><span>Provider</span><span className="badge">On-device rules</span></div>
                     </>
                   )}
                 </div>
               </div>
             ) : (
               <p className="muted small" style={{ margin: 0 }}>
-                Coach uses on-device rules when a shared model is unavailable.
+                Coach uses on-device rules unless an admin enables their own model.
               </p>
             )}
             {store.error && (
@@ -521,7 +510,7 @@ export function SettingsView() {
                 </div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>AI Model Control</h2>
                 <p className="small muted" style={{ margin: '4px 0 0' }}>
-                  Shared platform AI engine for all users ({auth.user.email}). Clearing it falls back to free on-device rules.
+                  This model is available to admins only. Other users use on-device rules.
                 </p>
               </div>
               <span className={`chip sm${store.defaultLlm && store.defaultLlm.provider !== 'none' ? ' ok' : ''}`}>

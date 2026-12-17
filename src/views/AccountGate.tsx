@@ -165,9 +165,8 @@ export function AccountGate() {
 
         <ReportDemoLink />
         <p className="muted small" style={{ marginTop: 12 }}>
-          <IShield size={13} /> Data is encrypted in your browser before it is
-          saved; the database only ever holds AES-GCM ciphertext. Your
-          password never leaves this device.
+          <IShield size={13} /> Supabase handles sign-in. Your financial vault is
+          encrypted in your browser before it syncs.
         </p>
       </div>
     </div>
