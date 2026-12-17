@@ -73,6 +73,20 @@ export interface AutoTrackSample {
   depositBase: number;           // account net deposit at that moment (deposit changes void drift intervals)
 }
 
+export interface StatementAnchor {
+  asOf: string;
+  verifiedMyr: number;
+  holdings: ReadonlyArray<{ securityId: string; currency: string; units: number }>;
+  cash: ReadonlyArray<{ currency: string; amount: number }>;
+}
+
+/** A reviewed snapshot from an imported StashAway Malaysia PDF. */
+export interface StashAwayStatementRecord {
+  portfolioName: string;
+  statementUsdMyr: number;
+  anchor: StatementAnchor;
+}
+
 /** A platform-agnostic investment account / "wrapper". */
 export interface InvestmentAccount {
   id: string;
@@ -118,6 +132,7 @@ export interface InvestmentAccount {
    *  list for visibility, but its value is excluded from the aggregate.
    *  Optional so old encrypted blobs heal cleanly. */
   isSubView?: boolean;
+  stashAwayStatement?: StashAwayStatementRecord;
 }
 
 /** A holding inside an account. */

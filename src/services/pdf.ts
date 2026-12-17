@@ -9,10 +9,11 @@
 // unit-testable under Node/vitest. This file owns the pdf.js plumbing only.
 // ============================================================================
 
-import * as pdfjs from 'pdfjs-dist';
+// The legacy build supplies newer byte-array APIs on older browsers and Node.
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 // Vite bundles the pdf.js worker correctly via the `?worker` import — no
 // public/ copy needed, no network fetch at runtime.
-import PdfJsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker';
+import PdfJsWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker';
 import type { LLMConfig } from '../ai/categorize';
 import type { Category } from '../domain/types';
 import {
@@ -20,24 +21,6 @@ import {
   type ParsedStatementLine,
   type ParseStatementResult,
 } from './statement';
-
-// Install the worker port lazily — only in environments where `Worker`
-// exists (browser). Under Node/vitest the global `Worker` is undefined, and
-// a module-level `new Worker()` would crash every test that transitively
-// imports this file via `services/index.ts`.
-let workerInstalled = false;
-function ensureWorker() {
-  if (workerInstalled) return;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if (typeof Worker !== 'undefined') {
-      pdfjs.GlobalWorkerOptions.workerPort = new PdfJsWorker();
-      workerInstalled = true;
-    }
-  } catch {
-    // Offline / test env: pdf.js will fall back to the main-thread fake worker.
-  }
-}
 
 export type { ParsedStatementLine, ParseStatementResult } from './statement';
 
@@ -48,19 +31,43 @@ export type { ParsedStatementLine, ParseStatementResult } from './statement';
 export async function extractPdfText(
   file: File,
   onProgress?: (p: number) => void,
+  limits?: { maxPages: number; maxCharacters: number },
 ): Promise<string> {
-  ensureWorker();
   const data = await file.arrayBuffer();
-  const task = pdfjs.getDocument({ data });
-  const doc = await task.promise;
+  // Give each PDF its own port; cancelling/destroying one document cannot
+  // take down a second import. Node uses PDF.js's in-process worker.
+  const port = typeof Worker === 'undefined' ? null : new PdfJsWorker();
+  let worker: InstanceType<typeof pdfjs.PDFWorker> | undefined;
+  let task: ReturnType<typeof pdfjs.getDocument> | undefined;
   let out = '';
-  for (let i = 1; i <= doc.numPages; i++) {
-    onProgress?.(i / doc.numPages);
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    out += buildLines(content.items as TextItem[]).join('\n') + '\n';
+  try {
+    if (port) {
+      // PDF.js 6.4 types infer this destructured option as null-only;
+      // the actual constructor accepts a native Worker port.
+      const WorkerWithPort = pdfjs.PDFWorker as unknown as new (options: { port: Worker }) => pdfjs.PDFWorker;
+      worker = new WorkerWithPort({ port });
+    }
+    task = pdfjs.getDocument({ data, worker });
+    const doc = await task.promise;
+    if (limits && doc.numPages > limits.maxPages) throw new Error('PDF page limit exceeded');
+    for (let i = 1; i <= doc.numPages; i++) {
+      onProgress?.(i / doc.numPages);
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      const pageText = buildLines(content.items as TextItem[]).join('\n') + '\n';
+      if (limits && out.length + pageText.length > limits.maxCharacters) {
+        throw new Error('PDF text limit exceeded');
+      }
+      out += pageText;
+    }
+  } finally {
+    try {
+      await task?.destroy();
+    } finally {
+      worker?.destroy();
+      port?.terminate();
+    }
   }
-  await task.destroy();
   onProgress?.(1);
   return out;
 }
