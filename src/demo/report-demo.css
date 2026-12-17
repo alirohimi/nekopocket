@@ -1,0 +1,51 @@
+.report-demo {
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: 20px clamp(16px, 5vw, 40px) 32px;
+}
+.report-demo-top, .report-demo-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.report-demo-top { justify-content: space-between; }
+.report-demo-brand { font-family: var(--font-display); font-weight: 700; }
+.report-demo-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: white;
+  background: var(--accent-2);
+}
+.report-demo-top a { text-decoration: none; }
+.report-demo-intro { margin: 35px 0 20px; }
+.report-demo-intro h1 {
+  font-size: clamp(28px, 6vw, 43px);
+  line-height: 1.13;
+  margin: 12px 0 8px;
+}
+.report-demo-intro p { margin: 6px 0; }
+.report-demo-pill {
+  display: inline-block;
+  border: 1px solid var(--line-2);
+  border-radius: 30px;
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-weight: 600;
+  padding: 3px 11px;
+}
+.report-demo-card {
+  padding: clamp(14px, 4vw, 24px);
+  border-radius: var(--radius);
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-soft);
+}
+.report-demo-card h5 { font-size: 16px; }
+.report-demo-card dl div { border-bottom: 1px solid var(--line); }
+.report-demo-card dl dd { font-variant-numeric: tabular-nums; }
+.report-demo-card dl div:nth-last-child(-n+2) { font-weight: 700; }
+.report-demo-rows p:last-child { margin-bottom: 0; }
+.report-demo-footer { margin-top: 14px; }
