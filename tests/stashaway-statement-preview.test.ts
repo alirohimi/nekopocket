@@ -112,3 +112,45 @@ describe('StashAway statement preview', () => {
     expect(el.querySelector('[role=alert]')?.textContent).toContain('No supported USD');
   });
 });
+
+describe('explanations for skipped portfolios', () => {
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    extract.mockReset();
+    onConfirm.mockReset();
+    el = document.createElement('div');
+    document.body.appendChild(el);
+    root = createRoot(el);
+    act(() => root.render(createElement(StashAwayStatementPreview, { accounts, onConfirm })));
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    el.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it('explains all detected rows without making an unsupported portfolio selectable or saving it', async () => {
+    const { syntheticMixedStatementText } = await import('./fixtures/stashaway-statement');
+    extract.mockResolvedValueOnce(syntheticMixedStatementText);
+    await selectFile(pdf());
+    const skipped = el.querySelector('[aria-label="Portfolios found in this PDF"]')!;
+    expect(skipped?.textContent).toContain('Team savings');
+    expect(skipped?.textContent).toMatch(/Sample MYR Cash.*reporting currency/);
+    expect(skipped?.textContent).toMatch(/Sample Mismatched.*balances do not match/);
+    expect(skipped?.textContent).toMatch(/Sample Cash Yield.*no matching portfolio summary/);
+    expect(el.querySelectorAll('select')).toHaveLength(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('Portfolio found: Team savings');
+  });
+
+  it('retains reasons when everything is skipped and clears them for the next file', async () => {
+    extract.mockResolvedValueOnce(syntheticStatementText.replace('Reporting Currency: USD', 'Reporting Currency: MYR'));
+    await selectFile(pdf());
+    expect(el.textContent).toContain('This reporting currency is not supported');
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('No supported USD');
+    expect([...el.querySelectorAll('button')].some(b=>b.textContent?.includes('Confirm and save'))).toBe(false);
+    extract.mockResolvedValueOnce(syntheticStatementText);
+    await selectFile(pdf());
+    expect(el.textContent).not.toContain('This reporting currency is not supported');
+  });
+});

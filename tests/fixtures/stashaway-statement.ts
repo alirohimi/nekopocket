@@ -53,3 +53,26 @@ export function makeSyntheticStatementPdf(text = syntheticStatementText): File {
     'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xrefStart + '\n%%EOF\n';
   return new File([content], 'synthetic-statement.pdf', { type: 'application/pdf' });
 }
+
+/** A text-extractable statement with a USD investment, an unsupported MYR
+ * cash portfolio, a details-only cash product, and one mismatched USD total. */
+export const syntheticMixedStatementText = syntheticStatementText
+  .replace('Closing balance is based', `Sample MYR Cash RM 1.00 - - - RM 1.00
+Sample Mismatched RM 350.00 RM 20.00 -RM 0.50 -RM 0.50 RM 370.00
+Closing balance is based`)
+  .replace('TRANSACTIONS / NOV 2025', `Sample MYR Cash
+Reporting Currency: MYR
+Opening Balance Deposits Withdrawals Closing Balance
+Cash RM 1.00 - - RM 1.00
+Sample Cash Yield
+Reporting Currency: USD
+Opening Balance Deposits Withdrawals Closing Balance
+Cash $1.00 - - $1.00
+Sample Mismatched
+Reporting Currency: USD
+Opening Balance Bought Sold Dividends Closing Balance Profit/Loss % Total
+(Incl. Dividend) Entitlements Outstanding Units
+Example Equity ETF $70.00 $10.00 - - $80.00 -0.10% 6.250000 (ABCD)
+Cash USD $10.00 - - - $10.00
+Total $80.00 - - - $90.00
+TRANSACTIONS / NOV 2025`);
