@@ -1,6 +1,6 @@
-import type { StatementAnchor } from './statementValuation';
+import type { StatementAnchor, StashAwayMonthSummary } from '../domain/types';
 type Attempt =
-  | { ok: true; anchor: StatementAnchor; statementUsdMyr: number }
+  | { ok: true; anchor: StatementAnchor; statementUsdMyr: number; monthSummary?: StashAwayMonthSummary }
   | { ok: false; reason: 'unsupported-layout' | 'ambiguous-portfolio' | 'unreconciled' };
 
 const NUM = '(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?';
@@ -17,6 +17,29 @@ const trailingTicker = /\(([A-Z0-9.\-]{1,18})\)$/;
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 const number = (value: string) => Number(value.replace(/RM|[$,\s]/g, ''));
+const monthlyHeader = /^Opening Balance Cashflow Total Returns Fees Closing Balance \(0?1 ([A-Za-z]{3}) (\d{4})\) \(Deposits - Withdrawals\) \(Incl\. Dividends\) \(Previous Month\) \((\d{1,2}) ([A-Za-z]{3}) (\d{4})\)$/i;
+const summaryMoney = new RegExp(`${MYR}|-`, 'g');
+const monthlyCents = (v: string) => {
+  if (v === '-' || /\.\d{3,}$/.test(v)) return null;
+  const cents = Math.round(number(v) * 100);
+  return Number.isSafeInteger(cents) && Math.abs(cents) <= 1_000_000_000_000 ? cents : null;
+};
+
+function readMonthSummary(header: string, row: string, asOf: string): StashAwayMonthSummary | undefined {
+  const match = header.match(monthlyHeader);
+  if (!match) return;
+  const [, startMonth, startYear, endDay, endMonth, endYear] = match;
+  const month = months.indexOf(endMonth.toLowerCase()) + 1;
+  if (!month || startMonth.toLowerCase() !== endMonth.toLowerCase() || startYear !== endYear) return;
+  const monthKey = `${endYear}-${String(month).padStart(2, '0')}`;
+  if (asOf.slice(0, 7) !== monthKey || Number(endDay) !== new Date(Date.UTC(Number(endYear), month, 0)).getUTCDate()) return;
+  const amounts = row.match(summaryMoney);
+  if (amounts?.length !== 5) return;
+  const [openingMyrCents, netCashFlowMyrCents, returnMyrCents, printedFee, closingMyrCents] = amounts.map(monthlyCents);
+  if (openingMyrCents == null || closingMyrCents == null || openingMyrCents < 0 || closingMyrCents < 0) return;
+  return { month: monthKey, openingMyrCents, closingMyrCents, netCashFlowMyrCents, returnMyrCents,
+    feesMyrCents: printedFee != null && printedFee <= 0 ? printedFee : null };
+}
 const normalized = (value: string) => value.replace(/\s+/g, ' ').trim();
 const sameName = (a: string, b: string) => normalized(a).toLowerCase() === normalized(b).toLowerCase();
 const badLayout: Attempt = { ok: false, reason: 'unsupported-layout' };
@@ -73,12 +96,17 @@ export function parseStashAwayMonthlyStatement(text: string, portfolioName: stri
   if (!monthNumber || !Number.isFinite(t.getTime()) || t.toISOString().slice(0, 10) !== asOf ||
       !Number.isFinite(statementUsdMyr) || statementUsdMyr <= 0) return badLayout;
 
-  const summaryRows = summary.flatMap(line => {
+  const summaryRows = summary.flatMap((line, index) => {
     const match = line.match(summaryRow);
-    return match && sameName(match[1], portfolioName) ? [number(match[3])] : [];
+    return match && sameName(match[1], portfolioName) ? [{ index, columns: match[2], closingMyr: number(match[3]) }] : [];
   });
-  if (summaryRows.length !== 1 || !Number.isFinite(summaryRows[0]) || summaryRows[0] < 0) return ambiguous;
+  if (summaryRows.length !== 1 || !Number.isFinite(summaryRows[0].closingMyr) || summaryRows[0].closingMyr < 0) return ambiguous;
 
+  const { index, columns: summaryColumns, closingMyr } = summaryRows[0];
+  const headerIndex = summary.findIndex(line => /^Opening Balance Cashflow\b/i.test(line));
+  // The header also applies to subsequent portfolio rows in the summary table.
+  const monthHeader = headerIndex >= 0 && headerIndex + 1 < index ? summary.slice(headerIndex, headerIndex + 2).join(' ') : '';
+  const monthSummary = readMonthSummary(monthHeader, summaryColumns, asOf);
   const headings = lines.flatMap((line, index) =>
     index > detailsStart && sameName(line, portfolioName) && /^Reporting Currency:\s*USD$/i.test(lines[index + 1] ?? '')
       ? [index] : [],
@@ -125,7 +153,7 @@ export function parseStashAwayMonthlyStatement(text: string, portfolioName: stri
   // The printed FX rate is rounded; tolerate only the rounding implied by the document.
   const myrDisplayTolerance = detailsTotal * 0.5 * 10 ** -printedRatePrecision + 0.005 * statementUsdMyr + 0.005 + 1e-8;
   if (Math.abs(sum - detailsTotal) > rowRoundingUsd ||
-      Math.abs(detailsTotal * statementUsdMyr - summaryRows[0]) > myrDisplayTolerance) return unreconciled;
+      Math.abs(detailsTotal * statementUsdMyr - closingMyr) > myrDisplayTolerance) return unreconciled;
 
-  return { ok: true, anchor: { asOf, verifiedMyr: summaryRows[0], holdings, cash }, statementUsdMyr };
+  return { ok: true, anchor: { asOf, verifiedMyr: closingMyr, holdings, cash }, statementUsdMyr, ...(monthSummary ? { monthSummary } : {}) };
 }

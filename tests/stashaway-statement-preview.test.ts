@@ -44,6 +44,9 @@ describe('StashAway statement preview', () => {
     expect(el.textContent).toContain('ABCD');
     expect(el.textContent).toContain('No balances were changed');
     expect(el.textContent).toContain('Portfolio found: Team savings');
+    expect(el.textContent).toContain('Monthly investment report');
+    expect(el.textContent).toContain('Net cash flow');
+    expect(el.textContent).toContain('Market and FX are not separated');
     expect(el.querySelector('input[type=text]')).toBeNull();
   });
 

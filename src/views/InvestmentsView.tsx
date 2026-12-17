@@ -12,6 +12,7 @@ import { useToast } from '../components/Toast';
 import { DelButton } from '../components/DelButton';
 import { Disclosure } from '../components/Disclosure';
 import { Modal } from '../components/Sheet';
+import { StashAwayMonthlyReports } from '../components/StashAwayMonthlyReports';
 import { StashAwayStatementPreview } from '../components/StashAwayStatementPreview';
 import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { FirePanel } from './FirePanel';
@@ -2240,9 +2241,9 @@ export function InvestmentsView() {
                                     Statement balance: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')}
                                     {' · '}{a.stashAwayStatement.anchor.asOf}
                                   </div>
-
                                 </div>
                               )}
+                              {a.accountType === 'robo' && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={openCostBasis} />}
                               {line && <div className="small muted">{valuationLabel(line.provenance)}</div>}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (

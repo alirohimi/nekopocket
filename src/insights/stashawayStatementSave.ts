@@ -1,4 +1,5 @@
 import type { InvestmentAccount, StashAwayStatementRecord } from '../domain/types';
+import { verifiedMonthForAnchor, validStashAwayMonthSummary } from './stashawayMonthlyReport';
 import { estimateStatementValue } from './statementValuation';
 
 export type StatementSaveResult =
@@ -25,11 +26,27 @@ export function applyStashAwayStatement(
     anchor.holdings.some(h => h.currency !== 'USD' || !/^[A-Z0-9.\-]{1,18}$/.test(h.securityId)) ||
     anchor.cash.some(c => c.currency !== 'USD')) return { ok: false, reason: 'invalid-statement' };
 
-  if (account.stashAwayStatement) {
-    if (!matchesName(account.stashAwayStatement.portfolioName, portfolioName)) {
+  const monthly = input.monthSummary === undefined ? undefined : verifiedMonthForAnchor(input.monthSummary, anchor);
+  if (input.monthSummary !== undefined && !monthly) return { ok: false, reason: 'invalid-statement' };
+  const current = account.stashAwayStatement;
+  const newer = !current || current.anchor.asOf < anchor.asOf;
+  if (current) {
+    if (!matchesName(current.portfolioName, portfolioName)) {
       return { ok: false, reason: 'different-portfolio' };
     }
-    if (account.stashAwayStatement.anchor.asOf >= anchor.asOf) return { ok: false, reason: 'same-or-older' };
+    if (!newer && !monthly) return { ok: false, reason: 'same-or-older' };
+    if (current.anchor.asOf === anchor.asOf &&
+      (current.anchor.verifiedMyr !== anchor.verifiedMyr || current.statementUsdMyr !== statementUsdMyr)) {
+      return { ok: false, reason: 'invalid-statement' };
+    }
+  }
+
+  const existing = Array.isArray(account.stashAwayMonthlyReports)
+    ? account.stashAwayMonthlyReports.filter(validStashAwayMonthSummary) : [];
+  const history = monthly ? [...existing, monthly]
+    .sort((a, b) => b.month.localeCompare(a.month)).slice(0, 24) : undefined;
+  if (monthly && (existing.some(m => m.month === monthly.month) || !history?.includes(monthly))) {
+    return { ok: false, reason: 'same-or-older' };
   }
 
   // Project explicitly into the vault shape, without the file, raw PDF text,
@@ -44,5 +61,8 @@ export function applyStashAwayStatement(
       cash: anchor.cash.map(({ currency, amount }) => ({ currency, amount })),
     },
   };
-  return { ok: true, accounts: accounts.map(a => a.id === accountId ? { ...a, stashAwayStatement: record } : a) };
+  return { ok: true, accounts: accounts.map(a => a.id === accountId ? {
+    ...a, stashAwayStatement: newer ? record : current,
+    ...(history ? { stashAwayMonthlyReports: history } : {}),
+  } : a) };
 }

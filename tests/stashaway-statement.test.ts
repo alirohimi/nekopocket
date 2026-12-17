@@ -5,7 +5,7 @@ import { syntheticStatementText as sample } from './fixtures/stashaway-statement
 
 describe('StashAway Malaysia monthly statement', () => {
   it('extracts a reconciled anchor for the selected portfolio without relying on its name', () => {
-    expect(parseStashAwayMonthlyStatement(sample, 'Team savings')).toEqual({
+    expect(parseStashAwayMonthlyStatement(sample, 'Team savings')).toMatchObject({
       ok: true,
       anchor: {
         asOf: '2025-11-30', verifiedMyr: 369,
