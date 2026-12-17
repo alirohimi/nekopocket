@@ -1,6 +1,5 @@
 import type { StatementAnchor } from '../domain/types';
 import { estimateStatementValue, type ValuationSnapshot } from '../insights/statementValuation';
-import { yahooChartUrl } from './marketData';
 
 type Listing = { id: string; symbol: string; exchange: string; zone: string; aliases: readonly string[] };
 // Fixed, public StashAway Malaysia product listings. Never infer a listing from
@@ -82,11 +81,35 @@ function parseRates(payload: unknown, from: string, to: string): Rate[] {
   return [...byDate.values()].flatMap(rows=>rows.length===1 ? rows : []);
 }
 
+function statementQuoteRelay(): string | undefined {
+  // Keep these as static property reads. An optional/dynamic import.meta.env
+  // lookup can survive a production Vite build instead of resolving config.
+  const explicit = import.meta.env.VITE_YAHOO_RELAY_URL?.trim();
+  if (explicit) {
+    try {
+      const url = new URL(explicit);
+      if (url.protocol === 'https:' && !url.username && !url.password) return url.toString();
+    } catch { /* try the hosted provider instead */ }
+  }
+  const base = import.meta.env.VITE_SUPABASE_URL?.trim();
+  if (!base) return undefined;
+  try {
+    const hosted = new URL(base.replace(/^htps:/i, 'https:'));
+    const match = /^([a-z0-9]+)\.supabase\.co$/.exec(hosted.hostname);
+    if (hosted.protocol === 'https:' && match) {
+      return `https://${match[1]}.functions.supabase.co/yahoo-quote`;
+    }
+  } catch { /* no compatible relay */ }
+  return undefined;
+}
+
 export async function loadStashAwayMarket(
   now: number,
   fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
   testRelay?: string,
 ): Promise<PublicStashAwayMarket> {
+  const relay = testRelay ?? statementQuoteRelay();
+  if (!relay) return { prices: [], rates: [] };
   const to = intoDay(now, 'Asia/Kuala_Lumpur');
   const from = isoDay(Date.parse(to)-MAX_AGE*DAY);
   const fxUrl = new URL('https://api.frankfurter.dev/v2/rates');
@@ -100,7 +123,7 @@ export async function loadStashAwayMarket(
   const [rates, series] = await Promise.all([
     get(fxUrl).then(x=>parseRates(x,from,to)),
     Promise.all(STASHAWAY_LISTINGS.map(async listing=>{
-      const url = new URL(testRelay ?? yahooChartUrl(listing.symbol));
+      const url = new URL(relay);
       url.searchParams.set('symbol',listing.symbol);
       url.searchParams.set('range','5d');
       const weekly = await get(url);
@@ -112,7 +135,6 @@ export async function loadStashAwayMarket(
       // scratch; never substitute its regularMarketPrice or a proxy quote.
       if (rawCloses.length && !positive(rawCloses[rawCloses.length-1])) {
         url.searchParams.delete('range');
-        if (url.pathname.includes('/v8/finance/chart/')) url.searchParams.set('range','1d');
         const recent = parseDailyCloses(await get(url),listing,now);
         return [...history,...recent.filter(close=>!history.some(h=>h.asOf===close.asOf))];
       }
