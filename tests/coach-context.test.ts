@@ -764,3 +764,20 @@ describe('brief detail (Task 1)', () => {
     expect(brief.goalsBrief![0].name).toBe('Emergency trip');
   });
 });
+
+
+// An approved display snapshot must carry through to the software's Coach facts;
+// holdings remain illustrative and are not silently repriced by an account estimate.
+it('uses the shared investment total and account rows in Coach', () => {
+  const source = ctxWithBrokerCalibratedAccount();
+  const account = source.accounts[0];
+  const brief = buildBrief({ ...source, valuation: {
+    totalValueBase: 8740,
+    accounts: [{ account, valueBase: 8740, capitalBase: 9000, costBase: 12000,
+      pnlBase: -260, returnPct: -2.8889, costPnlBase: -3260, costReturnPct: -27.1667,
+      provenance: { source: 'market-estimate', asOf: '2026-12-16', stale: false } }],
+  } });
+  expect(brief.netWorthBase).toBe(8740);
+  expect(brief.accountsDetail?.[0]).toMatchObject({ valueBase: 8740, pnlBase: -260 });
+  expect(brief.holdingsDetail?.[0].valueBase).toBe(8000);
+});

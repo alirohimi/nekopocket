@@ -18,6 +18,7 @@ import type { AdvisorInput, Advisory } from './advisor';
 import { buildBrief } from './coach';
 import type { CoachBrief, CoachContext } from './coach';
 import type { PortfolioSummary } from './portfolio';
+import type { InvestmentValuation } from '../insights/portfolioStatementValue';
 
 export interface DashboardSummary {
   text: string;
@@ -33,6 +34,7 @@ export async function summarizeDashboard(
   llm: LLMConfig | null,
   transport: (cfg: LLMConfig, sys: string, user: string) => Promise<string> = callLLM,
   fullNetWorth?: { investments: number; assets: number; liabilities: number; net: number },
+  valuation?: InvestmentValuation | null,
 ): Promise<DashboardSummary> {
   const ctx: CoachContext = {
     expenses: input.expenses,
@@ -41,6 +43,7 @@ export async function summarizeDashboard(
     quotes: input.quotes,
     prefs: input.prefs,
     portfolio,
+    valuation,
     // The dashboard narrator never proposes actions (no [ACTION:] markers,
     // no parseAction), so it validates no category names — an empty list is
     // correct here. The Coach tab threads the user's real list instead.

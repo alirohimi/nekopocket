@@ -4,27 +4,36 @@
 // quotes for all holdings, then exposes a computed portfolio summary.
 // ============================================================================
 
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { createContext, createElement, useContext, useEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
 import type { QuoteSnapshot } from '../domain/types';
 import { fxService, marketDataService, type RatesForBase } from '../services';
 import { isMarketQuote, seedAllocationQuote, buildPortfolio, planQuoteWritebacks, type PortfolioSummary } from '../ai/portfolio';
 import { useVaultStore } from '../store/store';
+import { portfolioPnl, type PortfolioPnl } from '../insights/autoinvest';
+import { selectInvestmentValuation, type InvestmentValuation } from '../insights/portfolioStatementValue';
+import { useStashAwayMarket } from './useStashAwayMarket';
 
 export interface LiveData {
   fx: RatesForBase | null;
   fxSource: RatesForBase['source'] | null;
   quotes: Record<string, QuoteSnapshot>;
   portfolio: PortfolioSummary | null;
+  baselinePnl: PortfolioPnl | null;
+  valuation: InvestmentValuation | null;
   loading: boolean;
   error: string | null;
   refresh: () => void;
 }
 
-export function useLiveData(): LiveData {
+function useLiveDataState(): LiveData {
   const store = useVaultStore();
   const base = store.vault?.prefs.baseCurrency;
   const holdings = store.vault?.holdings ?? [];
   const accounts = store.vault?.accounts ?? [];
+  const contributions = store.vault?.contributions;
+  const statementNeeded = (base === 'MYR' || base === 'USD') &&
+    accounts.some(account => account.accountType === 'robo' && !!account.stashAwayStatement && !account.isSubView);
+  const statementMarket = useStashAwayMarket(statementNeeded);
 
   const [fx, setFx] = useState<RatesForBase | null>(null);
   const [quotes, setQuotes] = useState<Record<string, QuoteSnapshot>>({});
@@ -79,7 +88,7 @@ export function useLiveData(): LiveData {
   }, [base, holdingsHash, tick]);
 
   const portfolio = useMemo<PortfolioSummary | null>(() => {
-    if (!store.vault || !fx || !base) return null;
+    if (!store.vault || !fx || !base || fx.base !== base) return null;
     const rateToBase = (code: string): number =>
       code === base ? 1 : fxService.toBase(1, code, fx);
     return buildPortfolio(accounts, holdings, quotes, base, rateToBase);
@@ -113,13 +122,38 @@ export function useLiveData(): LiveData {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quotes, fx, base]);
 
+  const baselinePnl = useMemo(() =>
+    portfolio && fx && base ? portfolioPnl(portfolio, accounts, contributions ?? [], {
+      rateToBase: code => fxService.toBase(1, code, fx),
+    }) : null, [portfolio, fx, base, accounts, contributions]);
+  const valuation = useMemo(() =>
+    baselinePnl && base ? selectInvestmentValuation(baselinePnl.accounts, portfolio, base,
+      contributions ?? [], statementNeeded ? statementMarket.market : null, Date.now()) : null,
+    [baselinePnl, portfolio, base, contributions, statementNeeded, statementMarket.market, statementMarket.checkedAt]);
+
   return {
     fx,
     fxSource: fx?.source ?? null,
     quotes,
     portfolio,
+    baselinePnl,
+    valuation,
     loading,
     error,
     refresh,
   };
+}
+
+
+// Keep prices, FX and selected balances together when navigating between screens.
+const LiveDataContext = createContext<LiveData | null>(null);
+
+export function LiveDataProvider({ children }: { children: ReactNode }) {
+  return createElement(LiveDataContext.Provider, { value: useLiveDataState() }, children);
+}
+
+export function useLiveData(): LiveData {
+  const live = useContext(LiveDataContext);
+  if (!live) throw new Error('useLiveData must be used within LiveDataProvider');
+  return live;
 }

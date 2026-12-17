@@ -29,6 +29,7 @@ import {
 } from '../icons';
 import Markdown from '../components/Markdown';
 import { useToast } from '../components/Toast';
+import { ValuationDetails } from '../components/ValuationDetails';
 import { compressImageToDataUrl } from '../lib/image';
 
 /** Reply split: when thinking mode is ON the model leads with a "Thinking:"
@@ -393,6 +394,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
       quotes: live.quotes,
       prefs: vault.prefs,
       portfolio: live.portfolio,
+      valuation: live.valuation,
       categories: store.categories,
       emergency: vault.emergency,
       fx: live.fx,
@@ -402,7 +404,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
       liabilities: vault.liabilities,
       goals: vault.savingsGoals,
     };
-  }, [vault, live.quotes, live.portfolio, live.fx, store.categories]);
+  }, [vault, live.quotes, live.portfolio, live.valuation, live.fx, store.categories]);
 
   // Scroll feed to bottom on new messages / thread switch / pending state.
   useEffect(() => {
@@ -639,6 +641,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
                   How can I help with your portfolio, spending, or runway today?
                 </p>
 
+                {vault && <ValuationDetails valuation={live.valuation} currency={vault.prefs.baseCurrency} />}
                 <div className="gem-suggestions">
                   {SUGGESTIONS.map((s) => (
                     <button
