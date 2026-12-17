@@ -31,6 +31,8 @@ import {
 import type { User } from '@supabase/supabase-js';
 import { getSupabase, isCloudEnabled } from '../services/supabase';
 
+export const SIGNUP_PENDING_NOTICE = 'If a new account can be created for this email, check your inbox for a confirmation link. If you already have an account, sign in or reset your password.';
+
 export interface AuthStore {
   /** Cloud (Supabase) is configured and reachable as a client. */
   cloudAvailable: boolean;
@@ -59,7 +61,7 @@ export interface AuthStore {
 
   signUp: (email: string, password: string, displayName: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: (scope?: 'local' | 'global') => Promise<void>;
   /** Change the Supabase auth password (used by the vault-key migration). */
   updateAccountPassword: (current: string, next: string) => Promise<void>;
   /**
@@ -161,6 +163,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // emits PASSWORD_RECOVERY. Arm the recovery gate so App shows the
       // set-new-password screen instead of the lock screen. The
       // sessionStorage mirror re-arms it across a refresh mid-flow.
+      if (event === 'SIGNED_OUT') {
+        // Auth can discard the local session even if its remote logout failed.
+        // Never carry the in-memory password or recovery flag to the next login.
+        setAccountPasswordState(null);
+        clearRecovery();
+      }
       if (event === 'PASSWORD_RECOVERY') {
         setPendingRecovery(true);
         try { sessionStorage.setItem('of:pendingRecovery', '1'); } catch { /* ignore */ }
@@ -171,7 +179,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(watchdog);
       sub.subscription.unsubscribe();
     };
-  }, [cloudAvailable]);
+  }, [cloudAvailable, clearRecovery]);
 
   const signUp = useCallback(
     async (email: string, password: string, displayName: string) => {
@@ -193,19 +201,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         },
       });
       if (error) {
+        // Keep the same notice for a duplicate that this project reports
+        // explicitly, rather than leaking account existence in the UI.
+        if (error.code === 'user_already_exists' || error.code === 'email_exists') {
+          setLastError(SIGNUP_PENDING_NOTICE);
+          return;
+        }
         setLastError(error.message);
         throw error;
       }
-      // Email confirmation may be on: if no session yet, the user must confirm
-      // before signing in. Surface that to the UI.
+      // With confirmation enabled GoTrue may return a decoy user for an
+      // existing account. No session means no claim of a new account.
       if (!data.session) {
-        setLastError(
-          'Account created. Please confirm your email, then sign in.',
-        );
+        setLastError(SIGNUP_PENDING_NOTICE);
+        return;
       }
-      // Keep the password as the in-memory vault key even while a session is
-      // returned, so first-run vault creation is auto-unlocked on the next
-      // screen without re-prompting.
       setAccountPasswordState(password);
     },
     [],
@@ -225,17 +235,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccountPasswordState(password);
   }, []);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (scope: 'local' | 'global' = 'global') => {
     const sb = getSupabase();
     // Revoke any per-user device unlock handle BEFORE the session goes away,
     // so a sign-out never leaves a stored key that a different account could
-    // later reuse. The handle is keyed by Supabase user id.
-    if (sb) {
+    // later reuse. The handle is keyed by Supabase user id. Cancelling
+    // recovery should leave an existing device's per-user unlock handle intact.
+    if (sb && scope === 'global') {
       const session = await sb.auth.getSession().catch(() => ({ data: { session: null } }));
       const u = session.data.session?.user?.id;
       if (u) { try { localStorage.removeItem(`ofv:pass:${u}`); } catch { /* ignore */ } }
     }
-    if (sb) await sb.auth.signOut();
+    if (sb) {
+      const { error } = await sb.auth.signOut({ scope });
+      if (scope === 'local' && error) throw error;
+    }
     setUser(null);
     setLastError(null);
     // Wipe the in-memory vault key on sign-out — zero-trust: nothing
@@ -245,8 +259,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null);
     // A new sign-in must start clean: a stale armed recovery gate from the
     // previous session must not leak into the next one.
-    setPendingRecovery(false);
-  }, []);
+    clearRecovery();
+  }, [clearRecovery]);
 
   const updateAccountPassword = useCallback(
     async (current: string, next: string) => {

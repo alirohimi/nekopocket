@@ -24,7 +24,7 @@
 // from truly-forgotten-data is to erase it — irreversible by design.
 // ============================================================================
 
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useAuthStore } from '../auth/AuthProvider';
 import { useVaultStore } from '../store/store';
 import { ILock, IShield } from '../icons';
@@ -43,14 +43,14 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [eraseArmed, setEraseArmed] = useState(false);
+  const [acceptedVaultRisk, setAcceptedVaultRisk] = useState(false);
+  const warningId = useId();
 
   const finish = () => {
     onDone();
   };
 
-  // Run one reconcile attempt against the vault store and branch on the
-  // resulting status. The store's own auto-flow mirrors this (it also reacts
-  // to the in-memory key), so these calls are safe to re-run.
+  // Password recovery owns reconciliation; ordinary automatic unlock is paused.
   const attemptReconcile = async () => {
     const st = await store.unlock(pw);
     if (st === 'unlocked') {
@@ -75,9 +75,35 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
     setResult('escape');
   };
 
+  const reconcileAfterReset = async () => {
+    try {
+      await attemptReconcile();
+    } catch (ex) {
+      setStage('reconcile');
+      setResult('unavailable');
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    }
+  };
+
+  const retryReconcile = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await reconcileAfterReset();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
+    if (busy) return;
+    if (!acceptedVaultRisk) {
+      setErr('Confirm that you understand the effect on your old vault.');
+      return;
+    }
     if (pw.length < 6) {
       setErr('Password must be at least 6 characters.');
       return;
@@ -91,7 +117,23 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
       // Step 1: set the new auth password (and the in-memory vault key).
       await auth.resetAccountPassword(pw);
       // Step 2: reconcile the vault under the new key.
-      await attemptReconcile();
+      await reconcileAfterReset();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leaveRecovery = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    setEraseArmed(false);
+    try {
+      // End only the recovery session. Another device may still have
+      // the original vault unlocked; do not sign that device out.
+      await auth.signOut('local');
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : String(ex));
     } finally {
@@ -103,6 +145,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
   // fresh vault under the current password (same pattern as the Settings
   // danger zone).
   const startFresh = async () => {
+    if (busy) return;
     if (!eraseArmed) {
       setEraseArmed(true);
       return;
@@ -130,9 +173,11 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
         <div className="panel">
           <div className="emblem"><IShield size={40} /></div>
           <h1>Set a new password</h1>
-          <p>
-            You requested a password reset. Pick a new password — it doubles
-            as your vault key, so your data stays encrypted on-device.
+          <p id={warningId}>
+            <strong>A new password usually cannot unlock your old vault.</strong>{' '}
+            Resetting your password changes how you sign in. It does not erase
+            your data or change the key that encrypted it. If you can still
+            open your vault on another device, back it up there before continuing.
           </p>
           <form onSubmit={submit} noValidate>
             <label className="field">
@@ -156,13 +201,23 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
                 autoComplete="new-password"
               />
             </label>
-            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} type="submit">
+            <label className="recovery-ack">
+              <input
+                type="checkbox"
+                checked={acceptedVaultRisk}
+                onChange={(e) => { setAcceptedVaultRisk(e.target.checked); setErr(null); }}
+                aria-describedby={warningId}
+                disabled={busy}
+              />
+              <span>I understand that resetting my password may leave my old vault locked.</span>
+            </label>
+            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy || !acceptedVaultRisk} type="submit">
               {busy ? 'Saving…' : 'Set password'}
             </button>
           </form>
-          <div className="err">{err ?? ''}</div>
-          <button className="link" style={{ display: 'block', margin: '12px auto 0' }} onClick={() => void auth.signOut()}>
-            Not you? Sign out
+          <div className="err" role="status">{err ?? ''}</div>
+          <button type="button" className="link" style={{ display: 'block', margin: '12px auto 0' }} disabled={busy} onClick={() => void leaveRecovery()}>
+            Cancel reset and sign out
           </button>
         </div>
       </div>
@@ -185,8 +240,11 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
               vault — the data store is unreachable. Retry when you're back
               online.
             </p>
-            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => void attemptReconcile()}>
+            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => void retryReconcile()}>
               {busy ? 'Checking…' : 'Try again'}
+            </button>
+            <button type="button" className="link" style={{ display: 'block', margin: '12px auto 0' }} disabled={busy} onClick={() => void leaveRecovery()}>
+              Keep my data and sign out
             </button>
           </>
         ) : (
@@ -195,9 +253,12 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
             <p>
               Your previous data was encrypted with your old password and
               cannot be recovered with the new one — by design, no copy of the
-              key exists on our servers. You can erase it and start with a
-              fresh, empty vault. This is permanent.
+              key exists on our servers. You can sign out and keep the
+              old vault intact while you check for a backup or unlocked device.
             </p>
+            <button type="button" className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => void leaveRecovery()}>
+              Keep my data and sign out
+            </button>
             <button
               className={`btn danger sm${eraseArmed ? ' active' : ''}`}
               style={{ width: '100%', marginTop: 8 }}
@@ -213,7 +274,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
           </>
         )}
 
-        <div className="err">{err ?? ''}</div>
+        <div className="err" role="status">{err ?? ''}</div>
 
         <p className="muted small" style={{ marginTop: 14 }}>
           <IShield size={13} /> Erasing is permanent: your old ciphertext was

@@ -704,6 +704,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
             setVault(v);
             setStatus('unlocked');
             setError(null);
+            if (cloudOn && scope !== 'local') {
+              try { localStorage.setItem(`ofv:pass:${scope}`, password); } catch { /* ignore */ }
+            }
             return;
           } catch {
             setError('Wrong password. Your data stays encrypted until you type it right.');
@@ -805,24 +808,17 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try { return localStorage.getItem(`ofv:pass:${scope}`); } catch { return null; }
   })();
   useEffect(() => {
-    if (!probeSettledRef.current || !auth.user) return;
-    // In-memory password from sign-in (pp) wins — it's always the current
-    // key. A stored handle is only a fallback for the refresh path.
+    if (!probeSettledRef.current || !auth.user || auth.pendingRecovery) return;
+    // Let recovery own reconciliation. Ordinary sign-in can still use the
+    // password, but only a successful unlock/create may persist a device key.
     const key = pp || (status === 'locked' ? deviceHandle : null);
     if (!key) return;
     if (status === 'locked') {
       void unlock(key);
-      // Persist the in-memory key for next refresh.
-      if (pp && cloudOn) {
-        try { localStorage.setItem(`ofv:pass:${scope}`, pp); } catch { /* ignore */ }
-      }
     } else if (status === 'creating') {
       void createVault(key);
-      if (pp && cloudOn) {
-        try { localStorage.setItem(`ofv:pass:${scope}`, pp); } catch { /* ignore */ }
-      }
     }
-  }, [probeSettled, pp, deviceHandle, auth.user, status, unlock, createVault, scope, cloudOn]);
+  }, [probeSettled, pp, deviceHandle, auth.user, auth.pendingRecovery, status, unlock, createVault]);
 
   /**
    * Change the account password. It doubles as the vault key, so the vault
