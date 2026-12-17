@@ -2956,7 +2956,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                 AI Auto-Fill from Screenshot
               </div>
               <div className="small muted" style={{ fontSize: 11.5 }}>
-                {scanMsg ?? 'Upload a StashAway / HATA screenshot and AI fills Value, P&L & APY automatically.'}
+                {scanMsg ?? 'Scanning sends the selected screenshot to your configured AI provider. Use a monthly PDF above for on-device import.'}
               </div>
             </div>
             <label className="btn sm" style={{ cursor: aiScanning ? 'wait' : 'pointer', opacity: aiScanning ? 0.7 : 1 }}>

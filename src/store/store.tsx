@@ -404,7 +404,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [probeSettled, setProbeSettled] = useState(false);
   // ---- admin / LLM-policy state (populated only for a signed-in cloud user;
   // ---- every read/write is RLS-gated server-side, see services/admin.ts) ----
-  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [verifiedAdminScope, setVerifiedAdminScope] = useState<string | null>(null);
+  const isAdminUser = cloudOn && verifiedAdminScope === scope;
   const [llmPolicy, setLlmPolicy] = useState<LlmPolicyRow | undefined>(undefined);
   const [defaultLlm, setDefaultLlm] = useState<DefaultLlmRow | undefined>(undefined);
   const passRef = useRef<string>(''); // holds passphrase in-memory only
@@ -437,19 +438,18 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let alive = true;
     if (!adminUserKey) {
-      setIsAdminUser(false);
+      setVerifiedAdminScope(null);
       setLlmPolicy(undefined);
       setDefaultLlm(undefined);
       return;
     }
     (async () => {
-      const [admin, policy, def] = await Promise.all([
-        isAdmin(adminUserKey),
-        getMyLlmPolicy(adminUserKey),
-        getDefaultLlm(adminUserKey),
-      ]);
-      if (!alive) return;
-      setIsAdminUser(admin);
+      const admin = await isAdmin(adminUserKey);
+      const [policy, def] = admin ? await Promise.all([
+        getMyLlmPolicy(adminUserKey), getDefaultLlm(adminUserKey),
+      ]) : [undefined, undefined];
+      if (!alive || scopeRef.current !== adminUserKey || !cloudOnRef.current) return;
+      setVerifiedAdminScope(admin ? adminUserKey : null);
       setLlmPolicy(policy);
       setDefaultLlm(def);
     })();
@@ -1704,12 +1704,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const adminRefresh = useCallback(async () => {
     if (!adminUserKey) return;
-    const [admin, policy, def] = await Promise.all([
-      isAdmin(adminUserKey),
-      getMyLlmPolicy(adminUserKey),
-      getDefaultLlm(adminUserKey),
-    ]);
-    setIsAdminUser(admin);
+    const admin = await isAdmin(adminUserKey);
+    const [policy, def] = admin ? await Promise.all([
+      getMyLlmPolicy(adminUserKey), getDefaultLlm(adminUserKey),
+    ]) : [undefined, undefined];
+    if (scopeRef.current !== adminUserKey || !cloudOnRef.current) return;
+    setVerifiedAdminScope(admin ? adminUserKey : null);
     setLlmPolicy(policy);
     setDefaultLlm(def);
   }, [adminUserKey]);
@@ -2049,11 +2049,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const coachLog = coachMessages;
 
   const llmConfig = useMemo<LLMConfig | null>(() => {
-    // Four-tier resolution: admin lock > user BYOK > platform default >
-    // free on-device rules. See src/ai/resolveLlm.ts. No per-call fetch;
-    // all three sources are already state (loaded on mount / admin change).
-    return resolveLlmConfig({ vault, llmPolicy, defaultLlm });
-  }, [vault, llmPolicy, defaultLlm]);
+    return resolveLlmConfig({ vault, llmPolicy, defaultLlm, isAdmin: isAdminUser });
+  }, [vault, llmPolicy, defaultLlm, isAdminUser]);
 
   // Billing tier: sourced from prefs.tier when set (admin / DB migration),
   // otherwise defaults to 'free'. Entitlements are derived from it — the
