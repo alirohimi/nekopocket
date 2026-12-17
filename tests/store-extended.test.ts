@@ -126,8 +126,9 @@ vi.mock('../src/services/admin', () => ({
 
 // Under-test imports (after mocks).
 import { VaultProvider, useVaultStore, type VaultStore } from '../src/store/store';
-import { decryptVault, type VaultCipher } from '../src/security/vault';
+import { decryptVault, encryptVault, type VaultCipher } from '../src/security/vault';
 import type { VaultBlob } from '../src/domain/types';
+import { emptyVault } from '../src/domain/seed';
 
 const PASSWORD = 'extpass99';
 
@@ -851,4 +852,34 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
     // Clean up so the shared mock state for later tests starts fresh.
     localStorage.removeItem(key);
   });
+
+  it('never overwrites the only saved old vault key after an incorrect automatic unlock', async () => {
+    const user = 'synthetic-recovery-device';
+    const key = `ofv:pass:${user}`;
+    const encrypted = await encryptVault(emptyVault(), PASSWORD);
+    const saved = vi.fn(async (id: string) => id === user ? encrypted : undefined);
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    cloudRef.saves = [];
+    cloudRef.strict = saved;
+    localStorage.setItem(key, PASSWORD);
+    authRef.set({ user: { id: user }, accountPassword: 'different-auth-password', accessToken: 'fake-jwt', restoring: false });
+    const storeRef = React.createRef<VaultStore | null>();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(React.createElement(VaultProvider, null, React.createElement(Probe, { storeRef })));
+      });
+      await waitFor(() => storeRef.current?.error?.includes('Wrong password') ?? false, 6000, 'incorrect automatic unlock');
+      expect(storeRef.current?.status).toBe('locked');
+      expect(localStorage.getItem(key)).toBe(PASSWORD);
+      expect(cloudRef.saves.filter((row) => row.userId === user)).toHaveLength(0);
+    } finally {
+      await act(async () => { root.unmount(); });
+      localStorage.removeItem(key);
+      container.remove();
+    }
+  });
+
 });

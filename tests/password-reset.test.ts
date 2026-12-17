@@ -56,7 +56,9 @@ describe('Password reset: AuthProvider (GoTrue recovery)', () => {
     expect(authSrc).toMatch(/event === 'PASSWORD_RECOVERY'/);
     expect(authSrc).toMatch(/setPendingRecovery\(true\)/);
     const signOut = authSrc.slice(authSrc.indexOf('const signOut'));
-    expect(signOut).toContain('setPendingRecovery(false)');
+    expect(signOut).toContain('clearRecovery()');
+    expect(signOut).toContain('sb.auth.signOut({ scope })');
+    expect(authSrc).toContain("sessionStorage.removeItem('of:pendingRecovery')");
   });
 
   it('exposes pendingRecovery + clearRecovery on the store hook', () => {

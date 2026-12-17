@@ -12,11 +12,12 @@
 // ============================================================================
 
 import { ReportDemoLink } from '../components/ReportDemoLink';
-import { useState, type FormEvent } from 'react';
-import { useAuthStore } from '../auth/AuthProvider';
+import { useId, useState, type FormEvent } from 'react';
+import { SIGNUP_PENDING_NOTICE, useAuthStore } from '../auth/AuthProvider';
 import { IShield, IUser } from '../icons';
 
 type Mode = 'signin' | 'signup';
+const validEmail = (email: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
 
 export function AccountGate() {
   const auth = useAuthStore();
@@ -28,17 +29,34 @@ export function AccountGate() {
   const [resetBusy, setResetBusy] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<'email' | 'password' | null>(null);
+  const errorId = useId();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    if (busy || resetBusy) return;
+    const address = email.trim();
     setErr(null);
+    setInvalidField(null);
+    setResetSent(false);
+    auth.clearError?.();
+    if (!validEmail(address)) {
+      setInvalidField('email');
+      setErr('Enter a valid email address.');
+      return;
+    }
+    if (!password || (mode === 'signup' && password.length < 6)) {
+      setInvalidField('password');
+      setErr(mode === 'signup' ? 'Use at least 6 characters for your password.' : 'Enter your password.');
+      return;
+    }
+    setBusy(true);
     try {
       if (mode === 'signup') {
-        await auth.signUp(email, password, name || email.split('@')[0]);
+        await auth.signUp(address, password, name.trim() || address.split('@')[0]);
         // If a session was returned we land on the vault gate automatically.
       } else {
-        await auth.signIn(email, password);
+        await auth.signIn(address, password);
       }
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : String(ex));
@@ -52,10 +70,13 @@ export function AccountGate() {
   // the same confirmation; a real Supabase error (misconfigured, blocked)
   // surfaces in the err slot.
   const forgotPassword = async () => {
+    if (busy || resetBusy) return;
     setErr(null);
+    setInvalidField(null);
     setResetSent(false);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
-      setErr('Enter your email first, then tap Forgot password?');
+    if (!validEmail(email.trim())) {
+      setInvalidField('email');
+      setErr('Enter a valid email address.');
       return;
     }
     setResetBusy(true);
@@ -70,7 +91,7 @@ export function AccountGate() {
   };
 
   // Surface "email confirmation pending" from the sign-up path.
-  const notice = mode === 'signup' && auth.lastError?.startsWith('Account created') ? auth.lastError : null;
+  const notice = mode === 'signup' && auth.lastError === SIGNUP_PENDING_NOTICE ? auth.lastError : null;
 
   return (
     <div className="gate">
@@ -84,7 +105,7 @@ export function AccountGate() {
         </p>
 
         {notice && (
-          <div className="notice">{notice}</div>
+          <div className="notice" role="status">{notice}</div>
         )}
 
         <form onSubmit={submit} noValidate>
@@ -93,7 +114,12 @@ export function AccountGate() {
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (invalidField === 'email') { setInvalidField(null); setErr(null); }
+              }}
+              aria-invalid={invalidField === 'email' || undefined}
+              aria-describedby={invalidField === 'email' ? errorId : undefined}
               placeholder="you@email.com"
               required
               autoComplete="email"
@@ -117,15 +143,20 @@ export function AccountGate() {
             <input
               type="password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (invalidField === 'password') { setInvalidField(null); setErr(null); }
+              }}
+              aria-invalid={invalidField === 'password' || undefined}
+              aria-describedby={invalidField === 'password' ? errorId : undefined}
               placeholder="••••••••"
               required
-              minLength={6}
+              minLength={mode === 'signup' ? 6 : undefined}
               autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
             />
           </label>
 
-          <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} type="submit">
+          <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy || resetBusy} type="submit">
             {busy ? 'Working…' : mode === 'signin' ? 'Sign in' : 'Create account'}
           </button>
         </form>
@@ -134,7 +165,7 @@ export function AccountGate() {
           <button
             className="link"
             style={{ display: 'block', margin: '10px auto 0' }}
-            disabled={resetBusy}
+            disabled={busy || resetBusy}
             onClick={() => void forgotPassword()}
           >
             {resetBusy ? 'Sending…' : 'Forgot password?'}
@@ -149,13 +180,17 @@ export function AccountGate() {
           </div>
         )}
 
-        <div className="err">{err ?? ''}</div>
+        <div className="err" id={errorId} role="status">{err ?? ''}</div>
 
         <button
           className="btn ghost sm"
           style={{ width: '100%', marginTop: 8 }}
+          disabled={busy || resetBusy}
           onClick={() => {
+            auth.clearError?.();
+            setPassword('');
             setErr(null);
+            setInvalidField(null);
             setResetSent(false);
             setMode((m) => (m === 'signin' ? 'signup' : 'signin'));
           }}
