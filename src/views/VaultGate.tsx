@@ -11,6 +11,7 @@
 //   - DB unreachable: shows a retry screen.
 // ============================================================================
 
+import { ReportDemoLink } from '../components/ReportDemoLink';
 import { useState } from 'react';
 import { useVaultStore } from '../store/store';
 import { useAuthStore } from '../auth/AuthProvider';
@@ -65,6 +66,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
           <button className="btn" type="button" disabled={busy} onClick={() => void startSession()}>
             {busy ? 'Starting…' : 'Start session'}
           </button>
+          <ReportDemoLink />
           {(localErr || error) && <div className="err" role="alert">{localErr ?? error}</div>}
         </div>
       </div>

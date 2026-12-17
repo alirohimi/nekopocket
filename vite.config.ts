@@ -75,6 +75,12 @@ export default defineConfig({
     hookTimeout: 30_000,
   },
   build: {
+    rollupOptions: {
+      input: {
+        app: resolve(process.cwd(), 'index.html'),
+        reportDemo: resolve(process.cwd(), 'report-demo/index.html'),
+      },
+    },
     sourcemap: false,
     target: 'es2020',
   },

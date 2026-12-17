@@ -11,6 +11,7 @@
 // lands back on this app and RecoveryGate handles the rest.
 // ============================================================================
 
+import { ReportDemoLink } from '../components/ReportDemoLink';
 import { useState, type FormEvent } from 'react';
 import { useAuthStore } from '../auth/AuthProvider';
 import { IShield, IUser } from '../icons';
@@ -162,6 +163,7 @@ export function AccountGate() {
           {mode === 'signin' ? 'New here? Create an account' : 'Already have one? Sign in'}
         </button>
 
+        <ReportDemoLink />
         <p className="muted small" style={{ marginTop: 12 }}>
           <IShield size={13} /> Data is encrypted in your browser before it is
           saved; the database only ever holds AES-GCM ciphertext. Your
