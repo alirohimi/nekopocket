@@ -50,24 +50,77 @@ const statementLines = (text: string) => text.split(/\r?\n/).map(normalized)
 
 export type DiscoveredStatement = Extract<Attempt, { ok: true }> & { portfolioName: string };
 
-/** Only offer portfolios that reconcile both PDF tables. No fuzzy name guesses. */
-export function discoverStashAwayStatementPreviews(text: string): DiscoveredStatement[] {
-  if (text.length > 500_000) return [];
+export type StatementSkipReason = Extract<Attempt, { ok: false }>['reason'] |
+  'unsupported-currency' | 'missing-summary' | 'missing-details';
+
+export type SkippedStatement = { portfolioName: string; reason: StatementSkipReason };
+export type StatementInspection = { ready: DiscoveredStatement[]; skipped: SkippedStatement[] };
+
+/** The import gate is unchanged. Additional named detail rows are diagnostic only. */
+export function inspectStashAwayStatement(text: string): StatementInspection {
+  const result: StatementInspection = { ready: [], skipped: [] };
+  if (text.length > 500_000) return result;
   const lines = statementLines(text);
   const first = lines.findIndex(line => /^PORTFOLIO SUMMARY\s*\//i.test(line));
   const details = lines.findIndex(line => /^PORTFOLIO DETAILS\s*\//i.test(line));
-  if (first < 0 || details <= first) return [];
+  if (first < 0 || details <= first) return result;
   const names = lines.slice(first, details).flatMap(line => {
     const row = line.match(summaryRow);
     return row && row[1].length <= 160 ? [row[1]] : [];
   });
-  if (names.length > 40) return [];
-  return [...new Set(names)].flatMap(portfolioName => {
+  if (names.length > 40) return result;
+  const end = lines.findIndex((line, index) => index > details && /^TRANSACTIONS\s*\//i.test(line));
+  const detailLines = lines.slice(details + 1, end === -1 ? undefined : end);
+  const currencies = new Map<string, string[]>();
+  const extraNames = new Map<string, string>();
+  for (let i = 0; i + 1 < detailLines.length; i++) {
+    const name = detailLines[i];
+    const currency = detailLines[i + 1].match(/^Reporting Currency:\s*([A-Z]{3})$/i)?.[1]?.toUpperCase();
+    if (!currency || name.length > 160 || !/[\p{L}]/u.test(name) || /^(?:PORTFOLIO (?:DETAILS|SUMMARY)\b|TRANSACTIONS\b|Reporting Currency:)/i.test(name)) continue;
+    const key = name.toLowerCase();
+    const found = currencies.get(key) ?? [];
+    if (found.length < 2) currencies.set(key, [...found, currency]);
+    // Only show detail-only names if a balance table follows the heading.
+    const following = detailLines.slice(i + 2, i + 8);
+    const nextSection = following.findIndex(line => /^(?:PORTFOLIO (?:DETAILS|SUMMARY)\b|Reporting Currency:)/i.test(line));
+    const tableHeading = following.slice(0, nextSection === -1 ? undefined : nextSection);
+    if (tableHeading.some(line => /^Opening Balance\b.*Closing Balance/i.test(line))) {
+      if (!extraNames.has(key)) extraNames.set(key, name);
+    }
+  }
+  const seen = new Set<string>();
+  for (const portfolioName of names) {
+    const key = portfolioName.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     const data = parseStashAwayMonthlyStatement(text, portfolioName);
-    return data.ok ? [{ ...data, portfolioName }] : [];
-  });
+    if (data.ok) {
+      result.ready.push({ ...data, portfolioName });
+    } else {
+      const detailCurrencies = currencies.get(key);
+      const reason = data.reason === 'ambiguous-portfolio' && names.filter(n => sameName(n, portfolioName)).length === 1
+        ? detailCurrencies?.length === 1 && detailCurrencies[0] !== 'USD' ? 'unsupported-currency'
+          : !detailCurrencies?.length ? 'missing-details' : data.reason
+        : data.reason;
+      result.skipped.push({ portfolioName, reason });
+    }
+  }
+  // A noisy or unrecognized details section cannot displace the verified summaries.
+  if (extraNames.size <= 40) {
+    for (const [key, portfolioName] of extraNames) {
+      if (seen.has(key)) continue;
+      const detailCurrencies = currencies.get(key);
+      const reason = detailCurrencies?.length === 1 && detailCurrencies[0] !== 'USD' ? 'unsupported-currency' : 'missing-summary';
+      result.skipped.push({ portfolioName, reason });
+    }
+  }
+  return result;
 }
 
+/** Only offer portfolios that reconcile both PDF tables. No fuzzy name guesses. */
+export function discoverStashAwayStatementPreviews(text: string): DiscoveredStatement[] {
+  return inspectStashAwayStatement(text).ready;
+}
 
 /** Local parser for reviewed USD investment portfolios in the MY monthly layout.
  * A result is only a preview: callers must request confirmation before save.

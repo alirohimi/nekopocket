@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { discoverStashAwayStatementPreviews, type DiscoveredStatement } from '../insights/stashawayStatement';
+import { inspectStashAwayStatement, type DiscoveredStatement, type SkippedStatement, type StatementSkipReason } from '../insights/stashawayStatement';
 import { formatMoney } from '../domain/enums';
 import type { InvestmentAccount, StashAwayStatementRecord } from '../domain/types';
 import { applyStashAwayStatement } from '../insights/stashawayStatementSave';
@@ -16,11 +16,21 @@ const saveError = {
   'invalid-statement': 'This statement cannot be saved.',
 } as const;
 
+const skippedReason: Record<StatementSkipReason, string> = {
+  'unsupported-currency': 'This reporting currency is not supported. Only USD investment details are supported today.',
+  'unsupported-layout': 'The statement format or required investment fields are not supported.',
+  'ambiguous-portfolio': 'The portfolio could not be matched unambiguously between the statement tables.',
+  'missing-summary': 'There is no matching portfolio summary with the required MYR balance columns.',
+  'missing-details': 'There is no matching portfolio details section that OmniFlow can read.',
+  'unreconciled': 'The summary and detail balances do not match after allowing for statement rounding.',
+};
+
 export function StashAwayStatementPreview({ accounts, onConfirm }: {
   accounts: readonly InvestmentAccount[];
   onConfirm: (id: string, statement: StashAwayStatementRecord) => void;
 }) {
   const [results, setResults] = useState<DiscoveredStatement[]>([]);
+  const [skipped, setSkipped] = useState<SkippedStatement[]>([]);
   const [portfolio, setPortfolio] = useState('');
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
@@ -35,6 +45,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
     setReading(false);
     setError('');
     setResults([]);
+    setSkipped([]);
     setAccountId('');
     setPortfolio('');
   }
@@ -49,12 +60,13 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
     }
     setReading(true);
     try {
-      // The document stays in memory on the user's device. Only reconciled,
-      // structured candidates are retained for review, never raw PDF text.
+      // Keep only structured previews and skip reasons in this dialog.
+      // Raw PDF text is never persisted or sent to a service.
       const { extractPdfText } = await import('../services/pdf');
       const text = await extractPdfText(file, undefined, { maxPages, maxCharacters: 500_000 });
       if (current !== revision.current) return;
-      const matches = discoverStashAwayStatementPreviews(text);
+      const { ready: matches, skipped: skippedRows } = inspectStashAwayStatement(text);
+      setSkipped(skippedRows);
       if (!matches.length) {
         setError('No supported USD investment portfolio could be reconciled in this statement. Check that this is a StashAway Malaysia monthly statement.');
         return;
@@ -95,6 +107,16 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
       </label>
       {reading && <p className="small" role="status">Reading PDF…</p>}
       {error && <p className="small" role="alert">{error}</p>}
+      {!!skipped.length && <section aria-label="Portfolios found in this PDF" className="small" style={{ margin: '12px 0' }}>
+        <h5 style={{ margin: '0 0 4px' }}>Portfolios found in this PDF</h5>
+        <ul style={{ margin: 0, paddingInlineStart: 20, overflowWrap: 'anywhere' }}>
+          {results.map(row => <li key={row.portfolioName}><strong>{row.portfolioName}</strong>: Ready to review.</li>)}
+          {skipped.map(row => <li key={row.portfolioName}>
+            <strong>{row.portfolioName}</strong>: Skipped. {skippedReason[row.reason]}
+          </li>)}
+        </ul>
+        <p className="muted" style={{ margin: '6px 0 0' }}>Skipped portfolios are not saved or changed.</p>
+      </section>}
       {!review && !results.length && candidates.some(a => a.stashAwayStatement) && (
         <ul className="small" aria-label="Saved statement balances">
           {candidates.flatMap(a => a.stashAwayStatement ? [

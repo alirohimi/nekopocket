@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { discoverStashAwayStatementPreviews, parseStashAwayMonthlyStatement } from '../src/insights/stashawayStatement';
+import { discoverStashAwayStatementPreviews, inspectStashAwayStatement, parseStashAwayMonthlyStatement } from '../src/insights/stashawayStatement';
 
-import { syntheticStatementText as sample } from './fixtures/stashaway-statement';
+import { syntheticMixedStatementText, syntheticStatementText as sample } from './fixtures/stashaway-statement';
 
 describe('StashAway Malaysia monthly statement', () => {
   it('extracts a reconciled anchor for the selected portfolio without relying on its name', () => {
@@ -52,5 +52,26 @@ describe('automatic portfolio discovery', () => {
         '\nTRANSACTIONS / NOV 2025');
     expect(discoverStashAwayStatementPreviews(multi).map(x=>x.portfolioName)).toEqual(['Team savings','Holiday investment']);
     expect(discoverStashAwayStatementPreviews(multi.replace(/Reporting Currency: USD/g,'Reporting Currency: MYR'))).toEqual([]);
+  });
+});
+
+describe('statement preview diagnostics preserve import eligibility', () => {
+  it('returns exact skip reasons and never interprets transaction rows as portfolios', () => {
+    const text = syntheticMixedStatementText + `\nTransaction heading\nReporting Currency: USD
+Opening Balance Cash In Cash Out Closing Balance`;
+    const inspected = inspectStashAwayStatement(text);
+    expect(inspected.ready.map(item => item.portfolioName)).toEqual(['Team savings']);
+    expect(inspected.skipped).toEqual([
+      { portfolioName: 'Sample MYR Cash', reason: 'unsupported-currency' },
+      { portfolioName: 'Sample Mismatched', reason: 'unreconciled' },
+      { portfolioName: 'Sample Cash Yield', reason: 'missing-summary' },
+    ]);
+  });
+  it('does not mark a portfolio with duplicate summary names ready', () => {
+    const row = sample.split('\n').find(line => line.startsWith('Team savings RM'))!;
+    const text = sample.replace(row, row + '\n' + row.toLowerCase().replace(/rm/g, 'RM'));
+    expect(inspectStashAwayStatement(text)).toEqual({ready:[], skipped:[
+      {portfolioName:'Team savings',reason:'ambiguous-portfolio'},
+    ]});
   });
 });
