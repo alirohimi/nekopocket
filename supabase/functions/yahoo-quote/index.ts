@@ -15,6 +15,8 @@ const CORS = {
 } as const;
 
 const SYMBOL_RE = /^[A-Za-z0-9.^=-]{1,24}$/;
+// A fixed, reviewed basket only. Existing quote traffic keeps its old range.
+const STATEMENT_SYMBOLS = new Set(["CSPX.L", "GLDM", "GLD", "BB3M.L"]);
 
 function jsonError(status: number, message: string): Response {
   return new Response(JSON.stringify({ error: { message } }), {
@@ -37,7 +39,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonError(400, "Invalid or missing ?symbol=");
   }
 
-  const upstream = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
+  const statementRange = url.searchParams.get("range") === "5d";
+  if (statementRange && !STATEMENT_SYMBOLS.has(symbol)) {
+    return jsonError(400, "Historical statement data is not available for this symbol");
+  }
+  const range = statementRange ? "5d" : "1d";
+  const upstream = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${range}`;
   let up: Response;
   try {
     up = await fetch(upstream, {
@@ -60,7 +67,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     headers: {
       ...CORS,
       "content-type": up.headers.get("content-type") ?? "application/json",
-      "cache-control": up.ok ? "public, max-age=60" : "no-store",
+      "cache-control": up.ok ? (statementRange ? "public, max-age=300" : "public, max-age=60") : "no-store",
     },
   });
 });

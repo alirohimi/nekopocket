@@ -22,6 +22,29 @@ const sameName = (a: string, b: string) => normalized(a).toLowerCase() === norma
 const badLayout: Attempt = { ok: false, reason: 'unsupported-layout' };
 const ambiguous: Attempt = { ok: false, reason: 'ambiguous-portfolio' };
 const unreconciled: Attempt = { ok: false, reason: 'unreconciled' };
+const statementLines = (text: string) => text.split(/\r?\n/).map(normalized)
+  .filter(line => !!line && !/^<PARSED TEXT FOR PAGE:/i.test(line));
+
+export type DiscoveredStatement = Extract<Attempt, { ok: true }> & { portfolioName: string };
+
+/** Only offer portfolios that reconcile both PDF tables. No fuzzy name guesses. */
+export function discoverStashAwayStatementPreviews(text: string): DiscoveredStatement[] {
+  if (text.length > 500_000) return [];
+  const lines = statementLines(text);
+  const first = lines.findIndex(line => /^PORTFOLIO SUMMARY\s*\//i.test(line));
+  const details = lines.findIndex(line => /^PORTFOLIO DETAILS\s*\//i.test(line));
+  if (first < 0 || details <= first) return [];
+  const names = lines.slice(first, details).flatMap(line => {
+    const row = line.match(summaryRow);
+    return row && row[1].length <= 160 ? [row[1]] : [];
+  });
+  if (names.length > 40) return [];
+  return [...new Set(names)].flatMap(portfolioName => {
+    const data = parseStashAwayMonthlyStatement(text, portfolioName);
+    return data.ok ? [{ ...data, portfolioName }] : [];
+  });
+}
+
 
 /** Local parser for reviewed USD investment portfolios in the MY monthly layout.
  * A result is only a preview: callers must request confirmation before save.
@@ -30,8 +53,7 @@ const unreconciled: Attempt = { ok: false, reason: 'unreconciled' };
  */
 export function parseStashAwayMonthlyStatement(text: string, portfolioName: string): Attempt {
   if (!normalized(portfolioName) || text.length > 500_000) return badLayout;
-  const lines = text.split(/\r?\n/).map(normalized)
-    .filter(line => !!line && !/^<PARSED TEXT FOR PAGE:/i.test(line));
+  const lines = statementLines(text);
   const summaryStart = lines.findIndex(line => /^PORTFOLIO SUMMARY\s*\//i.test(line));
   const detailsStart = lines.findIndex(line => /^PORTFOLIO DETAILS\s*\//i.test(line));
   if (summaryStart < 0 || detailsStart <= summaryStart) return badLayout;

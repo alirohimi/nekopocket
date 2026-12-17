@@ -12,20 +12,11 @@ const accounts = [{ id: 'qa-test', platformName: 'Test Account', accountType: 'r
   baseCurrencyValue: 100, lastUpdated: 100 }];
 let root: Root;
 let el: HTMLDivElement;
-function selectFile(file: File) {
+async function selectFile(file: File) {
   const input = el.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [file] });
-  act(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
 }
-function typeName(name: string) {
-  const input = el.querySelector<HTMLInputElement>('input[type=text]')!;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-  act(() => {
-    setter.call(input, name);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-const preview = () => act(async () => el.querySelector<HTMLButtonElement>('button')!.click());
 const pdf = () => new File(['%PDF-1.7'], 'synthetic.pdf', { type: 'application/pdf' });
 
 describe('StashAway statement preview', () => {
@@ -46,23 +37,19 @@ describe('StashAway statement preview', () => {
 
   it('previews a selected portfolio without presenting it as a saved or live balance', async () => {
     extract.mockResolvedValueOnce(syntheticStatementText);
-    selectFile(pdf());
-    typeName('Team savings');
-    await preview();
+    await selectFile(pdf());
     expect(extract).toHaveBeenCalledTimes(1);
     expect(el.textContent).toMatch(/MYR\s*369\.00/);
     expect(el.textContent).toContain('2025-11-30');
     expect(el.textContent).toContain('ABCD');
     expect(el.textContent).toContain('No balances were changed');
-    typeName('Another portfolio');
-    expect(el.textContent).not.toContain('369.00');
+    expect(el.textContent).toContain('Portfolio found: Team savings');
+    expect(el.querySelector('input[type=text]')).toBeNull();
   });
 
   it('only confirms after selecting a destination and explicitly saving', async () => {
     extract.mockResolvedValueOnce(syntheticStatementText);
-    selectFile(pdf());
-    typeName('Team savings');
-    await preview();
+    await selectFile(pdf());
     const confirm = [...el.querySelectorAll('button')].find(b => b.textContent?.includes('Confirm and save'))!;
     expect(onConfirm).not.toHaveBeenCalled();
     expect(confirm.disabled).toBe(true);
@@ -78,19 +65,35 @@ describe('StashAway statement preview', () => {
     }));
   });
 
+  it('asks the user to pick from multiple detected portfolios without re-reading the PDF', async () => {
+    const sample = syntheticStatementText;
+    extract.mockResolvedValueOnce(sample
+      .replace('Closing balance is based', 'Second investment RM 350.00 RM 20.00 -RM 0.50 -RM 0.50 RM 369.00\nClosing balance is based')
+      .replace('TRANSACTIONS / NOV 2025', 'Second investment\n' +
+        sample.slice(sample.indexOf('Reporting Currency: USD'), sample.indexOf('\n4\nTRANSACTIONS')) +
+        '\nTRANSACTIONS / NOV 2025'));
+    await selectFile(pdf());
+    expect(el.textContent).not.toContain('369.00');
+    const select = el.querySelector('select')!;
+    expect([...select.options].map(o=>o.value)).toEqual(['','Team savings','Second investment']);
+    act(() => {
+      select.value = 'Second investment';
+      select.dispatchEvent(new Event('change', { bubbles:true }));
+    });
+    expect(el.textContent).toContain('Portfolio found: Second investment');
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it('rejects large files before extraction', async () => {
-    selectFile(new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'too-large.pdf'));
-    typeName('Team savings');
-    await preview();
+    await selectFile(new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'too-large.pdf'));
     expect(extract).not.toHaveBeenCalled();
     expect(el.querySelector('[role=alert]')?.textContent).toContain('10 MB');
   });
 
   it('shows a safe error for unreadable documents without leaking error text', async () => {
     extract.mockRejectedValueOnce(new Error('private ledger fragment'));
-    selectFile(pdf());
-    typeName('Team savings');
-    await preview();
+    await selectFile(pdf());
     expect(el.querySelector('[role=alert]')?.textContent).toContain('could not read');
     expect(el.textContent).not.toContain('private ledger fragment');
   });
@@ -98,12 +101,11 @@ describe('StashAway statement preview', () => {
   it('never displays a previous PDF result after a file change during extraction', async () => {
     let resolve!: (text: string) => void;
     extract.mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }));
-    selectFile(pdf());
-    typeName('Team savings');
-    await preview();
-    selectFile(new File(['%PDF-1.5'], 'other.pdf'));
+    await selectFile(pdf());
+    extract.mockResolvedValueOnce('nothing');
+    await selectFile(new File(['%PDF-1.5'], 'other.pdf'));
     await act(async () => resolve(syntheticStatementText));
     expect(el.textContent).not.toContain('369.00');
-    expect(el.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false);
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('No supported USD');
   });
 });
