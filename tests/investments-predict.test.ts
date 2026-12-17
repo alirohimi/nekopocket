@@ -29,7 +29,7 @@ describe('InvestmentsView — auto-prediction sync wiring (Task 018)', () => {
     // Two recordAutoTrackSample calls already exist (sleeve-calib + navFactor
     // paths). The fallback branch — where uncalibratable accounts land —
     // must record a third one, early in the branch.
-    expect(invSrc).toMatch(/if \(!didCalibrate\) \{[\s\S]{0,400}recordAutoTrackSample\(/);
+    expect(invSrc).toMatch(/if \(syncBroker && !didCalibrate\) \{[\s\S]{0,400}recordAutoTrackSample\(/);
     expect((invSrc.match(/recordAutoTrackSample\(/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
 
