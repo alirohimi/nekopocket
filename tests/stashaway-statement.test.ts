@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStashAwayMonthlyStatement } from '../src/insights/stashawayStatement';
+import { discoverStashAwayStatementPreviews, parseStashAwayMonthlyStatement } from '../src/insights/stashawayStatement';
 
 import { syntheticStatementText as sample } from './fixtures/stashaway-statement';
 
@@ -36,5 +36,21 @@ describe('StashAway Malaysia monthly statement', () => {
   it('handles ticker on the same line as the name', () => {
     const inlineTicker = sample.replace('Example Equity ETF ', 'Example Equity ETF (ABCD) ').replace('\n(ABCD)', '');
     expect(parseStashAwayMonthlyStatement(inlineTicker, 'Team savings')).toMatchObject({ ok: true });
+  });
+});
+
+describe('automatic portfolio discovery', () => {
+  it('finds the exact portfolio label without asking the user to type it', () => {
+    expect(discoverStashAwayStatementPreviews(sample).map(x=>x.portfolioName)).toEqual(['Team savings']);
+  });
+
+  it('offers both reconciled portfolios and excludes similarly named unsupported rows', () => {
+    const multi = sample
+      .replace('Closing balance is based', 'Holiday investment RM 350.00 RM 20.00 -RM 0.50 -RM 0.50 RM 369.00\nClosing balance is based')
+      .replace('TRANSACTIONS / NOV 2025', 'Holiday investment\n' +
+        sample.slice(sample.indexOf('Reporting Currency: USD'), sample.indexOf('\n4\nTRANSACTIONS')) +
+        '\nTRANSACTIONS / NOV 2025');
+    expect(discoverStashAwayStatementPreviews(multi).map(x=>x.portfolioName)).toEqual(['Team savings','Holiday investment']);
+    expect(discoverStashAwayStatementPreviews(multi.replace(/Reporting Currency: USD/g,'Reporting Currency: MYR'))).toEqual([]);
   });
 });

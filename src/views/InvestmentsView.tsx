@@ -12,6 +12,7 @@ import { DelButton } from '../components/DelButton';
 import { Disclosure } from '../components/Disclosure';
 import { Modal } from '../components/Sheet';
 import { StashAwayStatementPreview } from '../components/StashAwayStatementPreview';
+import { StashAwayDailyEstimate } from '../components/StashAwayDailyEstimate';
 import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
@@ -2226,10 +2227,13 @@ export function InvestmentsView() {
                                 />
                               </div>
                               {a.stashAwayStatement && (
-                                <p className="small muted">
-                                  Statement balance: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')}
-                                  {' · '}{a.stashAwayStatement.anchor.asOf}
-                                </p>
+                                <div style={{ margin: '6px 0' }}>
+                                  <div className="small muted">
+                                    Statement balance: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')}
+                                    {' · '}{a.stashAwayStatement.anchor.asOf}
+                                  </div>
+                                  <StashAwayDailyEstimate anchor={a.stashAwayStatement.anchor} />
+                                </div>
                               )}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (

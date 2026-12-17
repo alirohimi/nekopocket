@@ -1,18 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { parseStashAwayMonthlyStatement } from '../insights/stashawayStatement';
+import { useEffect, useRef, useState } from 'react';
+import { discoverStashAwayStatementPreviews, type DiscoveredStatement } from '../insights/stashawayStatement';
 import { formatMoney } from '../domain/enums';
 import type { InvestmentAccount, StashAwayStatementRecord } from '../domain/types';
 import { applyStashAwayStatement } from '../insights/stashawayStatementSave';
+import { StashAwayDailyEstimate } from './StashAwayDailyEstimate';
 
 const maxBytes = 10 * 1024 * 1024;
 const maxPages = 40;
-type Review = Extract<ReturnType<typeof parseStashAwayMonthlyStatement>, { ok: true }>;
-
-const parseError = {
-  'unsupported-layout': 'This layout is not supported. Use a text-based StashAway Malaysia monthly statement for a USD investment portfolio.',
-  'ambiguous-portfolio': 'The portfolio name did not uniquely match a supported USD portfolio. Check the exact name in the statement.',
-  unreconciled: 'The holdings, cash and statement totals do not agree. Nothing was changed.',
-} as const;
 
 const saveError = {
   'invalid-account': 'Choose an investment account first.',
@@ -25,9 +19,8 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
   accounts: readonly InvestmentAccount[];
   onConfirm: (id: string, statement: StashAwayStatementRecord) => void;
 }) {
-  const [file, setFile] = useState<File | null>(null);
+  const [results, setResults] = useState<DiscoveredStatement[]>([]);
   const [portfolio, setPortfolio] = useState('');
-  const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const [accountId, setAccountId] = useState('');
@@ -40,14 +33,14 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
     revision.current++;
     setReading(false);
     setError('');
-    setReview(null);
+    setResults([]);
     setAccountId('');
+    setPortfolio('');
   }
 
-  async function preview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!file || !portfolio.trim() || reading) return;
+  async function readStatement(file: File | null) {
     resetPreview();
+    if (!file) return;
     const current = revision.current;
     if (file.size > maxBytes || file.size === 0 || !/\.pdf$/i.test(file.name)) {
       setError('Choose a PDF statement no larger than 10 MB.');
@@ -55,13 +48,18 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
     }
     setReading(true);
     try {
-      // This path intentionally calls extraction only, never importStatement's AI path.
+      // The document stays in memory on the user's device. Only reconciled,
+      // structured candidates are retained for review, never raw PDF text.
       const { extractPdfText } = await import('../services/pdf');
       const text = await extractPdfText(file, undefined, { maxPages, maxCharacters: 500_000 });
       if (current !== revision.current) return;
-      const result = parseStashAwayMonthlyStatement(text, portfolio);
-      if (result.ok) setReview(result);
-      else setError(parseError[result.reason]);
+      const matches = discoverStashAwayStatementPreviews(text);
+      if (!matches.length) {
+        setError('No supported USD investment portfolio could be reconciled in this statement. Check that this is a StashAway Malaysia monthly statement.');
+        return;
+      }
+      setResults(matches);
+      if (matches.length===1) setPortfolio(matches[0].portfolioName);
     } catch {
       if (current === revision.current) {
         setError('OmniFlow could not read this PDF. Use an unlocked, text-based monthly statement, up to 40 pages.');
@@ -71,11 +69,12 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
     }
   }
 
+  const review = results.find(row => row.portfolioName === portfolio);
   const candidates = accounts.filter(a => a.accountType === 'robo');
   const selected = candidates.find(a => a.id === accountId);
-  const record: StashAwayStatementRecord | null = review && {
-    portfolioName: portfolio, anchor: review.anchor, statementUsdMyr: review.statementUsdMyr,
-  };
+  const record: StashAwayStatementRecord | null = review ? {
+    portfolioName: review.portfolioName, anchor: review.anchor, statementUsdMyr: review.statementUsdMyr,
+  } : null;
   const confirmation = selected && record ? applyStashAwayStatement(accounts, selected.id, record) : null;
   const alreadySaved = selected?.stashAwayStatement;
 
@@ -83,38 +82,40 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
     <section className="subpanel" aria-label="StashAway statement preview" style={{ marginBottom: 12 }}>
       <h4 style={{ margin: '0 0 6px' }}>Preview a StashAway statement</h4>
       <p className="muted small" style={{ marginTop: 0 }}>
-        For StashAway Malaysia USD investment portfolios. The PDF stays on this device.
-        A confirmed statement is stored separately from your live estimate; it does not replace account balances.
+        Select your StashAway Malaysia monthly PDF. OmniFlow finds supported USD investment portfolios on this device.
+        A confirmed statement does not overwrite your existing account balance.
       </p>
-      <form onSubmit={preview}>
-        <label className="field">
-          <span>Monthly statement PDF</span>
-          <input ref={fileInput} type="file" accept=".pdf,application/pdf" onChange={e => {
-            setFile(e.currentTarget.files?.[0] ?? null);
-            resetPreview();
-          }} />
-        </label>
-        <label className="field">
-          <span>Portfolio name exactly as shown on the statement</span>
-          <input type="text" value={portfolio} maxLength={160} onChange={e => {
-            setPortfolio(e.currentTarget.value);
-            resetPreview();
-          }} />
-        </label>
-        <button className="btn sm" type="submit" disabled={!file || !portfolio.trim() || reading}>
-          {reading ? 'Reading PDF…' : 'Preview statement'}
-        </button>
-      </form>
+      <label className="field">
+        <span>Monthly statement PDF</span>
+        <input ref={fileInput} type="file" accept=".pdf,application/pdf" onChange={e => {
+          void readStatement(e.currentTarget.files?.[0] ?? null);
+        }} />
+      </label>
+      {reading && <p className="small" role="status">Reading PDF…</p>}
       {error && <p className="small" role="alert">{error}</p>}
-      {!review && candidates.some(a => a.stashAwayStatement) && (
+      {!review && !results.length && candidates.some(a => a.stashAwayStatement) && (
         <ul className="small" aria-label="Saved statement balances">
           {candidates.flatMap(a => a.stashAwayStatement ? [
-            <li key={a.id}>{a.platformName}: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')} as of {a.stashAwayStatement.anchor.asOf}</li>,
+            <li key={a.id}>
+              {a.platformName}: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')} as of {a.stashAwayStatement.anchor.asOf}
+              <StashAwayDailyEstimate anchor={a.stashAwayStatement.anchor} />
+            </li>,
           ] : [])}
         </ul>
       )}
+      {results.length > 1 && <label className="field">
+        <span>Portfolio found in this PDF</span>
+        <select value={portfolio} onChange={e => {
+          setPortfolio(e.currentTarget.value);
+          setAccountId('');
+        }}>
+          <option value="">Choose a portfolio from the statement</option>
+          {results.map(r => <option key={r.portfolioName} value={r.portfolioName}>{r.portfolioName}</option>)}
+        </select>
+      </label>}
       {review && (
         <div aria-live="polite" className="small" style={{ marginTop: 12 }}>
+          <p>Portfolio found: <strong>{review.portfolioName}</strong></p>
           <strong>Statement balance: {formatMoney(review.anchor.verifiedMyr, 'MYR')}</strong>
           <p>As of {review.anchor.asOf} · 1 USD = {review.statementUsdMyr} MYR</p>
           {!!review.anchor.holdings.length && <ul aria-label="Statement holdings">
@@ -139,8 +140,6 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
             if (confirmation?.ok && selected && record) {
               onConfirm(selected.id, record);
               resetPreview();
-              setFile(null);
-              setPortfolio('');
               if (fileInput.current) fileInput.current.value = '';
             }
           }}>Confirm and save statement</button>
