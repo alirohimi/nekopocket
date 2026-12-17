@@ -1,35 +1,13 @@
-import { useEffect, useState } from 'react';
 import type { StatementAnchor } from '../domain/types';
 import { formatMoney } from '../domain/enums';
-import { dailyStashAwayEstimate, getStashAwayMarket, type PublicStashAwayMarket } from '../services/stashawayMarket';
+import { dailyStashAwayEstimate, type PublicStashAwayMarket } from '../services/stashawayMarket';
+import { useStashAwayMarket } from '../hooks/useStashAwayMarket';
 
 const EMPTY: PublicStashAwayMarket = {prices:[],rates:[]};
 
 export function StashAwayDailyEstimate({anchor}: {anchor: StatementAnchor}) {
-  const [market,setMarket] = useState<PublicStashAwayMarket | null>(null);
-  const [checkedAt,setCheckedAt] = useState(() => Date.now());
-  const needed = dailyStashAwayEstimate(anchor,EMPTY,checkedAt).reason==='unavailable';
-  useEffect(() => {
-    if (!needed) return;
-    let active = true;
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return;
-      const now=Date.now();
-      void getStashAwayMarket(now).then(value=>{
-        if (active) { setCheckedAt(now);setMarket(value); }
-      }).catch(()=>{if(active){setCheckedAt(now);setMarket(EMPTY);}});
-    };
-    refresh();
-    const id = window.setInterval(refresh,15*60_000);
-    window.addEventListener('focus',refresh);
-    document.addEventListener('visibilitychange',refresh);
-    return () => {
-      active=false;
-      window.clearInterval(id);
-      window.removeEventListener('focus',refresh);
-      document.removeEventListener('visibilitychange',refresh);
-    };
-  },[needed]);
+  const needed = dailyStashAwayEstimate(anchor,EMPTY,Date.now()).reason==='unavailable';
+  const {market,checkedAt} = useStashAwayMarket(needed);
   const result = dailyStashAwayEstimate(anchor,market??EMPTY,checkedAt);
   return <div className="small muted" role="status">
     {result.estimate ? (
