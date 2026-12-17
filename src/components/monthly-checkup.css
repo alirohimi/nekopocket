@@ -1,0 +1,30 @@
+.monthly-checkup { margin-top: 10px; }
+.checkup-header, .checkup-account-head {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.checkup-header h2, .checkup-account-head h3 { margin: 0; }
+.checkup-header p { margin: 5px 0 0; }
+.checkup-summary, .checkup-accounts { list-style: none; padding: 0; margin: 14px 0 0; }
+.checkup-summary { display: flex; flex-wrap: wrap; gap: 8px; }
+.checkup-accounts { display: grid; gap: 8px; }
+.checkup-tag {
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.checkup-tag-review { color: var(--warn); background: var(--warn-soft); }
+.checkup-tag-statement { color: var(--good); background: var(--good-soft); }
+.checkup-tag-estimate { color: var(--text); background: var(--accent-soft); }
+.checkup-account { padding: 12px; overflow-wrap: anywhere; }
+.checkup-account h3 { font-size: 14px; }
+.checkup-account-review { border-inline-start: 2px solid var(--warn); }
+.checkup-account-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 1px 10px; margin-top: 6px; }
+.checkup-account-value strong { font-variant-numeric: tabular-nums; font-size: 17px; }
+.checkup-account p { margin: 4px 0 0; }
+.checkup-footer { margin: 12px 0 0; }

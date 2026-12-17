@@ -7,6 +7,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
+import { MonthlyCheckup } from '../components/MonthlyCheckup';
+import { monthlyCheckup } from '../insights/monthlyCheckup';
 import { isPortfolioSection, type PageSection } from '../navigation/portfolioTabs';
 import { brokerSyncChanges, type BrokerSyncDraft } from '../insights/brokerSyncChanges';
 import { valuationLabel } from '../insights/portfolioStatementValue';
@@ -1398,6 +1400,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const hasAccounts = vault.accounts.length > 0;
   const overview = section === 'overview' && hasAccounts;
   const toolOptions: { value: PageSection; label: string }[] = [
+    { value: 'checkup', label: 'Monthly Checkup' },
     { value: 'breakdown', label: 'Portfolio breakdown' },
     { value: 'strategy', label: 'Target allocation' },
     { value: 'rebalancer', label: 'Rebalance new money' },
@@ -1478,6 +1481,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             <span className="fx-chip">1 {base} = <strong className="pos">{baseToIdr.toFixed(2)}</strong> IDR</span>
           )}
           <span className="fx-chip">Live quotes: <strong>{live.portfolio?.liveQuoteCount ?? 0}</strong></span>
+          <button type="button" className="btn ghost sm" onClick={() => showSection('checkup')}>Monthly Checkup</button>
           {vault.accounts.length > 0 && (
             <button type="button" className="btn ghost sm" onClick={() => openCostBasis()}>
               Match Broker Value
@@ -1603,6 +1607,10 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       </>
       )}
 
+        {section === 'checkup' && (
+          <MonthlyCheckup rows={monthlyCheckup(vault.accounts, displayPnl ?? [])} base={base}
+            onReviewAccounts={() => showSection('accounts')} />
+        )}
         {section === 'rebalancer' && investRows.length === 0 && (
           <p className="empty">Add an investment holding to see how new money would change your allocation.</p>
         )}
