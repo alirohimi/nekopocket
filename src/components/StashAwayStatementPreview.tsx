@@ -3,6 +3,7 @@ import { discoverStashAwayStatementPreviews, type DiscoveredStatement } from '..
 import { formatMoney } from '../domain/enums';
 import type { InvestmentAccount, StashAwayStatementRecord } from '../domain/types';
 import { applyStashAwayStatement } from '../insights/stashawayStatementSave';
+import { StashAwayMonthBreakdown } from './StashAwayMonthlyReports';
 import { StashAwayDailyEstimate } from './StashAwayDailyEstimate';
 
 const maxBytes = 10 * 1024 * 1024;
@@ -10,7 +11,7 @@ const maxPages = 40;
 
 const saveError = {
   'invalid-account': 'Choose an investment account first.',
-  'same-or-older': 'This account already has a statement with this date or a newer date.',
+  'same-or-older': 'This statement or month is already saved, or is outside the retained report history.',
   'different-portfolio': 'This account is linked to a different statement portfolio.',
   'invalid-statement': 'This statement cannot be saved.',
 } as const;
@@ -74,6 +75,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
   const selected = candidates.find(a => a.id === accountId);
   const record: StashAwayStatementRecord | null = review ? {
     portfolioName: review.portfolioName, anchor: review.anchor, statementUsdMyr: review.statementUsdMyr,
+    monthSummary: review.monthSummary,
   } : null;
   const confirmation = selected && record ? applyStashAwayStatement(accounts, selected.id, record) : null;
   const alreadySaved = selected?.stashAwayStatement;
@@ -83,7 +85,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
       <h4 style={{ margin: '0 0 6px' }}>Preview a StashAway statement</h4>
       <p className="muted small" style={{ marginTop: 0 }}>
         Select your StashAway Malaysia monthly PDF. OmniFlow finds supported USD investment portfolios on this device.
-        A confirmed statement does not overwrite your existing account balance.
+        A confirmed statement does not overwrite your existing account balance. Supported statements also add a monthly report to Portfolio.
       </p>
       <label className="field">
         <span>Monthly statement PDF</span>
@@ -122,6 +124,8 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
             {review.anchor.holdings.map(h => <li key={h.securityId}>{h.securityId}: {h.units} units</li>)}
           </ul>}
           {review.anchor.cash.map(c => <p key={c.currency}>Cash: {formatMoney(c.amount, c.currency)}</p>)}
+          {review.monthSummary ? <StashAwayMonthBreakdown report={review.monthSummary} /> :
+            <p className="muted">This layout supports a statement balance, but does not provide a verified monthly breakdown.</p>}
           <p className="muted">No balances were changed. This is not a daily estimate.</p>
           {candidates.length ? (
             <label className="field">

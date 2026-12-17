@@ -21,9 +21,9 @@ Team savings
 Date Transaction Units Value Per Unit Total Value`;
 
 // Make a tiny real text-layer PDF, with headings/details on separate pages.
-export function makeSyntheticStatementPdf(): File {
-  const split = syntheticStatementText.indexOf('PORTFOLIO DETAILS');
-  const pages = [syntheticStatementText.slice(0, split).trim(), syntheticStatementText.slice(split)];
+export function makeSyntheticStatementPdf(text = syntheticStatementText): File {
+  const split = text.indexOf('PORTFOLIO DETAILS');
+  const pages = [text.slice(0, split).trim(), text.slice(split)];
   const escaped = (s: string) => s.replace(/[\\()]/g, '\\$&');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',

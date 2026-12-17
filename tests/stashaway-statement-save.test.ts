@@ -42,3 +42,55 @@ describe('date-checked, per-account StashAway statement save', () => {
     } })).toEqual({ ok: false, reason: 'invalid-statement' });
   });
 });
+
+describe('monthly reports do not replace tracked balances', () => {
+  const report = { month: '2025-11', openingMyrCents: 35000, closingMyrCents: 36900,
+    netCashFlowMyrCents: 2000, returnMyrCents: -50, feesMyrCents: -50 };
+  const input = { ...statement, monthSummary: report };
+  it('stores monthly fields only in the selected account and allows a one-time legacy backfill', () => {
+    const existing = { ...account, stashAwayStatement: statement };
+    const saved = applyStashAwayStatement([existing, sibling], account.id, {
+      ...input, monthSummary: { ...report, rawText: 'must never be retained' } as typeof report,
+    });
+    expect(saved).toMatchObject({ok: true, accounts: [{ ...existing, stashAwayMonthlyReports: [report] }, sibling] });
+    if (!saved.ok) return;
+    expect(saved.accounts[0].stashAwayStatement).toBe(statement);
+    expect(saved.accounts[0].stashAwayMonthlyReports).toEqual([report]);
+    expect(applyStashAwayStatement(saved.accounts, account.id, input)).toEqual({ok: false, reason: 'same-or-older'});
+  });
+  it('keeps later statements active while adding an earlier report, sorting newest first', () => {
+    const next = { ...input, anchor: { ...statement.anchor, asOf: '2025-12-31' },
+      monthSummary: { ...report, month: '2025-12' } };
+    const newer = applyStashAwayStatement([account], account.id, next);
+    expect(newer.ok).toBe(true);
+    if (!newer.ok) return;
+    const result = applyStashAwayStatement(newer.accounts, account.id, input);
+    expect(result).toMatchObject({ok: true, accounts: [{
+      stashAwayStatement: {anchor: {asOf: '2025-12-31'}}, stashAwayMonthlyReports: [next.monthSummary, report],
+    }]});
+  });
+  it('rejects incorrect report month, mismatched closing balance, invalid fee, and conflicting legacy balance', () => {
+    for (const bad of [{ month: '2025-10' }, { closingMyrCents: 36999 }, { feesMyrCents: 100 }]) {
+      expect(applyStashAwayStatement([account], account.id, { ...input, monthSummary: { ...report, ...bad } }))
+        .toEqual({ok: false, reason: 'invalid-statement'});
+    }
+    expect(applyStashAwayStatement([{ ...account, stashAwayStatement: {
+      ...statement, anchor: { ...statement.anchor, verifiedMyr: 400 },
+    }}], account.id, input)).toEqual({ok:false, reason:'invalid-statement'});
+  });
+});
+
+it('keeps only the latest 24 summaries and does not report success for a discarded month', () => {
+  const report = (month: string) => ({ month, openingMyrCents: 35000, closingMyrCents: 36900,
+    netCashFlowMyrCents: 1900, returnMyrCents: 0, feesMyrCents: 0 });
+  const months = Array.from({ length: 24 }, (_, i) => `${2024 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2,'0')}`);
+  const existing = { ...account, stashAwayStatement: { ...statement, anchor: { ...statement.anchor, asOf: '2025-12-31' } },
+    stashAwayMonthlyReports: months.reverse().map(report) };
+  expect(applyStashAwayStatement([existing], account.id, { ...statement, anchor: { ...statement.anchor, asOf: '2023-12-31' },
+    monthSummary: report('2023-12') })).toEqual({ ok: false, reason: 'same-or-older' });
+  const next = applyStashAwayStatement([existing], account.id, { ...statement, anchor: { ...statement.anchor, asOf: '2026-01-31' },
+    monthSummary: report('2026-01') });
+  expect(next.ok && next.accounts[0].stashAwayMonthlyReports?.length).toBe(24);
+  expect(next.ok && next.accounts[0].stashAwayMonthlyReports?.map(r => r.month))
+    .toEqual(['2026-01', ...months.slice(0, 23)]);
+});

@@ -80,11 +80,22 @@ export interface StatementAnchor {
   cash: ReadonlyArray<{ currency: string; amount: number }>;
 }
 
+/** Broker-reported month movements in MYR cents. Null means not verifiable. */
+export interface StashAwayMonthSummary {
+  month: string;
+  openingMyrCents: number;
+  closingMyrCents: number;
+  netCashFlowMyrCents: number | null;
+  returnMyrCents: number | null;
+  feesMyrCents: number | null;
+}
+
 /** A reviewed snapshot from an imported StashAway Malaysia PDF. */
 export interface StashAwayStatementRecord {
   portfolioName: string;
   statementUsdMyr: number;
   anchor: StatementAnchor;
+  monthSummary?: StashAwayMonthSummary;
 }
 
 /** A platform-agnostic investment account / "wrapper". */
@@ -133,6 +144,7 @@ export interface InvestmentAccount {
    *  Optional so old encrypted blobs heal cleanly. */
   isSubView?: boolean;
   stashAwayStatement?: StashAwayStatementRecord;
+  stashAwayMonthlyReports?: StashAwayMonthSummary[];
 }
 
 /** A holding inside an account. */
