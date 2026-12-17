@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
+import { isPortfolioSection, type PageSection } from '../navigation/portfolioTabs';
 import { brokerSyncChanges, type BrokerSyncDraft } from '../insights/brokerSyncChanges';
 import { valuationLabel } from '../insights/portfolioStatementValue';
 import { useToast } from '../components/Toast';
@@ -70,7 +71,6 @@ const SECTION_META: Record<PortfolioSection, { title: string; subtitle: string }
 
 /** Which single section the page shows below the dashboard — one dropdown
  *  replaces the old always-on stack of sections (design 2026-12-13). */
-type PageSection = 'overview' | 'accounts' | 'add' | 'holding' | 'strategy' | 'rebalancer' | 'breakdown' | 'tools' | 'fire';
 
 const BUCKET_PALETTE = ['#4f46e5', '#f59e0b', '#10b981', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b'];
 
@@ -86,7 +86,7 @@ function DailyChangePill({ delta, base }: { delta: number | null; base: string }
   );
 }
 
-export function InvestmentsView() {
+export function InvestmentsView({ onSectionChange }: { onSectionChange: (section: PageSection) => void }) {
   const store = useVaultStore();
   const live = useLiveData();
   const { toast } = useToast();
@@ -126,15 +126,15 @@ export function InvestmentsView() {
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
   const readSection = (): PageSection => {
     const value = new URLSearchParams(window.location.search).get('section');
-    const sections: PageSection[] = ['overview', 'accounts', 'add', 'holding', 'strategy', 'rebalancer', 'breakdown', 'tools', 'fire'];
-    return sections.includes(value as PageSection) ? value as PageSection : vault.accounts.length ? 'overview' : 'accounts';
+    return isPortfolioSection(value) ? value : vault.accounts.length ? 'overview' : 'accounts';
   };
   const [section, setSection] = useState<PageSection>(readSection);
   useEffect(() => {
     const restore = () => setSection(readSection());
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
-  }, []);
+  }, [vault.accounts.length]);
+  useEffect(() => { onSectionChange(section); }, [section, onSectionChange]);
 
   // Rebalancer simulator (aligned with active Target Strategy & assets)
   const [deployEnabled, setDeployEnabled] = useState(false);

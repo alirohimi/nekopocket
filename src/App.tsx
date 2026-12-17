@@ -2,7 +2,7 @@
 // App shell — crisp top navigation + responsive shell, light/dark theme, tabs.
 // ============================================================================
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { VaultProvider, useVaultStore } from './store/store';
 import { AuthProvider, useAuthStore } from './auth/AuthProvider';
 import { ToastProvider } from './components/Toast';
@@ -14,6 +14,7 @@ import { SavingsGoalsPanel } from './views/SavingsGoalsPanel';
 import { RecoveryGate } from './views/RecoveryGate';
 import { DashboardView } from './views/DashboardView';
 import { ExpensesView, type ActivityEntry } from './views/ExpensesView';
+import { appTabUrl, isRememberablePortfolioSection, type PageSection } from './navigation/portfolioTabs';
 import { InvestmentsView } from './views/InvestmentsView';
 import { SettingsView } from './views/SettingsView';
 import { CoachView } from './views/CoachView';
@@ -73,6 +74,10 @@ function Shell() {
     return [...TABS, ...MORE_ITEMS].some((item) => item.id === value) ? value as Tab : 'dashboard';
   };
   const [tab, setTab] = useState<Tab>(readTab);
+  const lastPortfolio = useRef<{ scope: string; section: PageSection }>();
+  const rememberPortfolioSection = useCallback((section: PageSection) => {
+    if (isRememberablePortfolioSection(section)) lastPortfolio.current = { scope: store.scope, section };
+  }, [store.scope]);
   useEffect(() => {
     const restore = () => setTab(readTab());
     window.addEventListener('popstate', restore);
@@ -84,9 +89,8 @@ function Shell() {
   const openTab = (next: Tab) => {
     setInitialCapture('manual');
     setCoachPrompt('');
-    const url = new URL(window.location.href);
-    url.searchParams.set('page', next);
-    url.searchParams.delete('section');
+    const previous = lastPortfolio.current;
+    const url = appTabUrl(new URL(window.location.href), next, previous?.scope === store.scope ? previous.section : undefined);
     if (url.href !== window.location.href) window.history.pushState({}, '', url);
     setTab(next);
   };
@@ -248,7 +252,7 @@ function Shell() {
           <ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} /></ErrorBoundary>
         )}
         {tab === 'investments' && (
-          <ErrorBoundary context="Portfolio"><InvestmentsView /></ErrorBoundary>
+          <ErrorBoundary context="Portfolio"><InvestmentsView key={store.scope} onSectionChange={rememberPortfolioSection} /></ErrorBoundary>
         )}
         {tab === 'more' && (
           <>

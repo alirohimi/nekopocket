@@ -78,7 +78,7 @@ describe('ErrorBoundary — wiring contract (App.tsx)', () => {
   it('each data view has its own labeled boundary', () => {
     expect(appSrc).toContain('<ErrorBoundary context="Home"><DashboardView onOpenTab={openFromHome} onImport={openImport} /></ErrorBoundary>');
     expect(appSrc).toContain('<ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} /></ErrorBoundary>');
-    expect(appSrc).toContain('<ErrorBoundary context="Portfolio"><InvestmentsView /></ErrorBoundary>');
+    expect(appSrc).toContain('<ErrorBoundary context="Portfolio"><InvestmentsView key={store.scope} onSectionChange={rememberPortfolioSection} /></ErrorBoundary>');
     expect(appSrc).toContain('<ErrorBoundary context="Coach"><CoachView initialDraft={coachPrompt} /></ErrorBoundary>');
     expect(appSrc).toContain('<ErrorBoundary context="Settings"><SettingsView /></ErrorBoundary>');
     expect(appSrc).toContain('<ErrorBoundary context="Emergency fund">');
