@@ -18,6 +18,7 @@
 // persona + context pipeline end to end without a real key).
 // ============================================================================
 
+import type { InvestmentValuation } from '../insights/portfolioStatementValue';
 import type {
   Expense,
   Category,
@@ -65,6 +66,7 @@ export interface CoachContext {
   quotes: Record<string, QuoteSnapshot>;
   prefs: UserPreferences;
   portfolio: PortfolioSummary | null;
+  valuation?: InvestmentValuation | null;
   /** The user's category list — the only names `add_expense` / `edit_expense`
    *  may use in a proposed action. Threaded into `buildBrief` (so the LLM is
    *  told the exact valid set) and into `parseAction` (so proposals are
@@ -855,18 +857,18 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   let holdingsDetail: CoachBrief['holdingsDetail'] = [];
   let effectiveNetWorth: number | null = null;
   if (portfolio) {
-    const pnl = portfolioPnl(portfolio, accounts, ctx.contributions ?? [], {
+    const effectiveRows = ctx.valuation?.accounts ?? portfolioPnl(portfolio, accounts, ctx.contributions ?? [], {
       now: nowMs,
       rateToBase: fx ? rateToBase : undefined,
-    });
+    }).accounts;
     // Dashboard-identical invested total: sum of non-subView account lines
     // (broker-predicted where calibrated). NOT pnl.totalValueBase, which
     // sums only capital-recorded accounts and collapses to 0 for a vault
     // whose holdings have quote value but no recorded deposits (review C2).
-    effectiveNetWorth = pnl.accounts
+    effectiveNetWorth = ctx.valuation?.totalValueBase ?? effectiveRows
       .filter((l) => !l.account.isSubView)
       .reduce((s, l) => s + (Number.isFinite(l.valueBase) ? l.valueBase : 0), 0);
-    accountsDetail = pnl.accounts.map((l) => ({
+    accountsDetail = effectiveRows.map((l) => ({
       id: l.account.id,
       platformName: l.account.platformName,
       accountType: l.account.accountType,

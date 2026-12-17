@@ -4,7 +4,6 @@ import { useMemo, useState, useEffect, useRef } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { currencyInfo, formatMoney, EMERGENCY_DEFAULT } from '../domain/enums';
-import { fxService } from '../services';
 import type { SalaryPeriod } from '../domain/types';
 import { runRules, spendOverLastDays, summarizeDashboard, type DashboardSummary } from '../ai';
 import {
@@ -14,13 +13,13 @@ import {
   budgetReport,
   upcomingBills,
   bestStrategy,
-  portfolioPnl,
 } from '../insights';
 import { IPlus, IRefresh, IChevron, ITrend, IWallet } from '../icons';
 import Markdown from '../components/Markdown';
 import { AreaChart } from '../components/AreaChart';
 import { Modal } from '../components/Sheet';
 import { TransactionForm } from '../components/TransactionForm';
+import { ValuationDetails } from '../components/ValuationDetails';
 
 type Tab = 'expenses' | 'coach' | 'emergency' | 'goals';
 
@@ -47,26 +46,13 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
     [vault.expenses],
   );
 
-  const pnl = useMemo(
-    () =>
-      live.portfolio
-        ? portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? [], {
-            rateToBase: (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0),
-          })
-        : null,
-    [live.portfolio, live.fx, base, vault.accounts, vault.contributions],
-  );
-
-  // Net-worth hero: full assets − liabilities.
-  //
-  // The investments term uses the de-duplicated portfolioPnl() sum (excludes
-  // isSubView sleeve accounts + respects brokerValueBase) — the EXACT same
-  // total the Portfolio page displays, so Home and Portfolio always match 1:1.
+  const pnl = live.baselinePnl;
+  // The invested part of net worth uses exactly the same display valuation
+  // as Portfolio, excluding duplicate sleeves. Other assets and debts
+  // remain separate components of net worth.
   const nw = useMemo(
     () => {
-      const investments = pnl
-        ? pnl.accounts.filter((l) => !l.account.isSubView).reduce((s, l) => s + l.valueBase, 0)
-        : (live.portfolio?.totalValueBase ?? 0);
+      const investments = live.valuation?.totalValueBase ?? 0;
       const assetsSum = (vault.assets ?? []).reduce(
         (s, a) => s + (Number.isFinite(a.value) ? a.value : 0),
         0,
@@ -83,7 +69,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
         hasData: investments > 0 || vault.holdings.length > 0 || (vault.assets?.length ?? 0) > 0 || liabilities.length > 0,
       };
     },
-    [vault, pnl, live.portfolio, base, liabilities],
+    [vault, live.valuation, liabilities],
   );
 
   // The projection starts from net worth and needs income and spending inputs.
@@ -195,14 +181,17 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
   const histRef = useRef(false);
   useEffect(() => {
     if (histRef.current || !nw.hasData) return; // only capture once per mount, not per data tick
+    // Keep existing history on its original basis; statement overlays are display-only.
+    if (!pnl && vault.holdings.length > 0) return;
     histRef.current = true;
+    const investments = pnl?.accounts.reduce((sum, row) => sum + (row.account.isSubView ? 0 : row.valueBase), 0) ?? 0;
     store.captureNetWorth({
-      net: nw.net,
-      investments: nw.investments,
+      net: investments + nw.assets - nw.liabilities,
+      investments,
       assets: nw.assets,
       liabilities: nw.liabilities,
     });
-  }, [nw, store.captureNetWorth]);
+  }, [nw, pnl, store.captureNetWorth, vault.holdings.length]);
   const netWorthHistory = useMemo(() => vault.netWorthHistory ?? [], [vault.netWorthHistory]);
 
   // Net-worth delta vs the previous capture (the hero "up/down" chip).
@@ -234,12 +223,13 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
       null, // Keep the financial summary on device.
       undefined,
       nw,
+      live.valuation,
     )
       .then((s) => { if (!cancelled) setAiSummary(s); })
       .catch(() => { if (!cancelled) setAiSummary(null); })
       .finally(() => { if (!cancelled) setAiLoading(false); });
     return () => { cancelled = true; };
-  }, [vault, live.portfolio, live.quotes, nw]);
+  }, [vault, live.portfolio, live.quotes, live.valuation, nw]);
 
   const addExpense = (
     <button className="btn" onClick={() => setAddingExpense(true)}>
@@ -307,6 +297,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                 Invested {formatMoney(nw.investments, base)} · Assets {formatMoney(nw.assets, base)}
                 {liabilities.length > 0 && ` · Debts −${formatMoney(nw.liabilities, base)}`}
               </div>
+              <ValuationDetails valuation={live.valuation} currency={base} />
             </section>
           )}
         </div>

@@ -7,8 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
-import { useStashAwayMarket } from '../hooks/useStashAwayMarket';
-import { withStatementAccountValues } from '../insights/portfolioStatementValue';
+import { valuationLabel } from '../insights/portfolioStatementValue';
 import { useToast } from '../components/Toast';
 import { DelButton } from '../components/DelButton';
 import { Disclosure } from '../components/Disclosure';
@@ -19,7 +18,7 @@ import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
-import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, predictedBrokerValueBase, portfolioPnl } from '../insights';
+import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, predictedBrokerValueBase } from '../insights';
 import { recordAutoTrackSample, calibrationSanity, autoTrackDrift } from '../insights/autotrack';
 import { isMarketQuote, calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
 import { parseBrokerScreenshot, type ParsedBrokerAccountRow } from '../ai/brokerSync';
@@ -90,10 +89,6 @@ export function InvestmentsView() {
   const live = useLiveData();
   const { toast } = useToast();
   const { vault } = store;
-  const canShowStatementValues = vault?.prefs.baseCurrency === 'MYR' || vault?.prefs.baseCurrency === 'USD';
-  const {market: statementMarket, checkedAt: statementCheckedAt} = useStashAwayMarket(
-    canShowStatementValues && !!vault?.accounts.some(a => a.stashAwayStatement && !a.isSubView),
-  );
   if (!vault) return null;
   const base = vault.prefs.baseCurrency;
 
@@ -241,12 +236,7 @@ export function InvestmentsView() {
     return m;
   }, [vault.accountHistory]);
 
-  const pnl = useMemo(() => {
-    if (!live.portfolio) return null;
-    return portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? [], {
-      rateToBase: (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0),
-    });
-  }, [live.portfolio, live.fx, base, vault.accounts, vault.contributions]);
+  const pnl = live.baselinePnl;
 
   const lastCaptured = useRef<string>('');
   useEffect(() => {
@@ -281,13 +271,10 @@ export function InvestmentsView() {
     [vault, live.portfolio, live.fx, base],
   );
 
-  const displayPnl = useMemo(
-    () => withStatementAccountValues(pnl?.accounts ?? [], base, vault.contributions ?? [], statementMarket, statementCheckedAt),
-    [pnl, base, vault.contributions, statementMarket, statementCheckedAt],
-  );
+  const displayPnl = live.valuation?.accounts;
   // Use the same account value in the detail card, account chart, and totals.
   const accountRows = useMemo(() => {
-    const lines = displayPnl;
+    const lines = displayPnl ?? [];
     return lines
       .filter((l) => !l.account.isSubView)
       .map((l, idx) => {
@@ -299,8 +286,9 @@ export function InvestmentsView() {
         return {
           account: l.account,
           isEmergency,
-          brokerLocked: !l.statementValuationDate && Number.isFinite(l.account.brokerValueBase) && (l.account.brokerValueBase ?? 0) > 0,
+          brokerLocked: !l.statementValuationDate && l.provenance.source !== 'broker-statement' && Number.isFinite(l.account.brokerValueBase) && (l.account.brokerValueBase ?? 0) > 0,
           statementValuationDate: l.statementValuationDate,
+          provenance: l.provenance,
           depositBase: deposit,
           valueBase: val,
           pnlBase: profit,
@@ -309,12 +297,13 @@ export function InvestmentsView() {
         };
       });
   }, [displayPnl, reservedIds]);
-  const includesStatementEstimates = accountRows.some(r => r.statementValuationDate);
+  const includesStatementEstimates = accountRows.some(r => r.provenance.source === 'market-estimate');
+  const includesStatementValues = accountRows.some(r => r.statementValuationDate || r.provenance.source === 'broker-statement');
 
   const brokerLockedAccounts = useMemo(
     () =>
       vault.accounts.filter((a) => {
-        if (a.isSubView || displayPnl.some(row => row.account.id === a.id && row.statementValuationDate)) return false;
+        if (a.isSubView || displayPnl?.some(row => row.account.id === a.id && (row.statementValuationDate || row.provenance.source === 'broker-statement'))) return false;
         if (!Number.isFinite(a.brokerValueBase) || (a.brokerValueBase ?? 0) <= 0) return false;
         const liveLine = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
         // Only warn on accounts holding live-quoted assets (equity/etf/gold/crypto);
@@ -387,7 +376,7 @@ export function InvestmentsView() {
       const rawSum = rawPerHolding.reduce((s, v) => s + v, 0);
       // A statement value is an account total, not a price for the old
       // allocation sleeves. Leave the holding-based simulator unchanged.
-      const legacyValue = r.statementValuationDate ? (pnl?.accounts.find(x => x.account.id === r.account.id)?.valueBase ?? 0) : r.valueBase;
+      const legacyValue = (r.statementValuationDate || r.provenance.source === 'broker-statement') ? (pnl?.accounts.find(x => x.account.id === r.account.id)?.valueBase ?? 0) : r.valueBase;
       const scale = rawSum > 0 && legacyValue > 0 ? legacyValue / rawSum : 1;
       accHoldings.forEach((h, i) => {
         inputs.push({
@@ -418,8 +407,8 @@ export function InvestmentsView() {
       ? Object.values(rebalancerPlan.addByAccount).reduce((s, v) => s + v, 0)
       : 0;
   const totalCurrentBase = useMemo(
-    () => accountRows.reduce((s, r) => s + r.valueBase, 0) + simAddTotal,
-    [accountRows, simAddTotal],
+    () => (live.valuation?.totalValueBase ?? 0) + simAddTotal,
+    [live.valuation, simAddTotal],
   );
   const totalDepositBase = useMemo(
     () => accountRows.reduce((s, r) => s + r.depositBase, 0) + simAddTotal,
@@ -560,7 +549,7 @@ export function InvestmentsView() {
         pnlBase: scopePnl,
         retPct: scopeRet,
         statementValuationDate: undefined,
-        priorTracking: false,
+        provenance: undefined,
       };
     }
     const accRow = activePie === 'account' ? visibleAccountRows.find((r) => r.account.id === slice.key) : null;
@@ -578,7 +567,7 @@ export function InvestmentsView() {
       pnlBase: profit,
       retPct: ret,
       statementValuationDate: accRow?.statementValuationDate,
-      priorTracking: !!accRow?.account.stashAwayStatement && !accRow.statementValuationDate,
+      provenance: accRow?.provenance,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSlice, pieSlices, activePie, excludeReserve, visibleAccountRows, investRows, investTotalBase, totalPieValue, totalCurrentBase, totalDepositBase, totalPnlBase, totalPnlPct, vault.holdings.length, vault.accounts.length]);
@@ -1519,7 +1508,7 @@ export function InvestmentsView() {
         <div className="kpi-card">
           <div className="kpi-card-top">
             <p className="kpi-card-lbl">Total Portfolio Value</p>
-            <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Projected' : includesStatementEstimates ? 'Includes estimates' : 'Current'}</span>
+            <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Projected' : includesStatementEstimates ? 'Includes estimates' : includesStatementValues ? 'Includes statements' : 'Tracked'}</span>
           </div>
           <p className="kpi-card-val">{fmtDisplay(totalCurrentBase)}</p>
           <p className="kpi-card-sub">{otherCurrenciesLine(totalCurrentBase)}</p>
@@ -1869,7 +1858,7 @@ export function InvestmentsView() {
                                   <div style={{ fontWeight: 650 }}>{r.account.platformName}</div>
                                   <div className="small muted">
                                     {r.account.accountType}
-                                    {r.statementValuationDate && <span> · estimate {r.statementValuationDate}</span>}
+                                    <span> · {valuationLabel(r.provenance)}</span>
                                     {r.brokerLocked && (
                                       <span style={{ marginLeft: 6, color: 'var(--warn)', fontWeight: 600 }}>· broker lock</span>
                                     )}
@@ -2190,7 +2179,7 @@ export function InvestmentsView() {
                         {sectionAccounts.map((a) => {
                           const holdings = vault.holdings.filter((h) => h.accountId === a.id).length;
                           const lastMatch = a.calibHistory?.[a.calibHistory.length - 1];
-                          const line = displayPnl.find((row) => row.account.id === a.id);
+                          const line = displayPnl?.find((row) => row.account.id === a.id);
                           const hasDeposit = typeof a.initialDepositBase === 'number' && a.initialDepositBase > 0;
                           const reserved = reservedIds.has(a.id);
                           const effCost = line ? (line.capitalBase || (line.costBase > 0 ? line.costBase : null)) : null;
@@ -2251,16 +2240,15 @@ export function InvestmentsView() {
                                     Statement balance: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')}
                                     {' · '}{a.stashAwayStatement.anchor.asOf}
                                   </div>
-                                  {line?.statementValuationDate
-                                    ? <div className="small muted">Account value uses the estimate for {line.statementValuationDate}.</div>
-                                    : <div className="small muted">Account value uses the existing tracker or a newer manual value.</div>}
+
                                 </div>
                               )}
+                              {line && <div className="small muted">{valuationLabel(line.provenance)}</div>}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (
                                   <span className="val">
                                     {formatMoney(line.valueBase, base)}
-                                    {(!line.statementValuationDate && Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0) && (
+                                    {(!line.statementValuationDate && line.provenance.source !== 'broker-statement' && Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0) && (
                                       <>
                                         <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--warn)' }}>broker</span>
                                         <button
@@ -2691,14 +2679,14 @@ export function InvestmentsView() {
               </div>
             </div>
 
-            {inspector.statementValuationDate && (
-              <p className="small muted">Statement-based estimate · {inspector.statementValuationDate}. Not a live broker balance.</p>
+            {inspector.provenance && (
+              <p className="small muted">
+                {valuationLabel(inspector.provenance)}
+                {inspector.provenance.source === 'market-estimate' && ' · Not a live broker balance'}
+              </p>
             )}
-            {inspector.priorTracking && (
-              <p className="small muted">Showing the existing account value. The statement estimate is not being used.</p>
-            )}
-            {includesStatementEstimates && activePie !== 'account' && (
-              <p className="small muted">This breakdown uses tracked holdings, not statement estimates.</p>
+            {includesStatementValues && activePie !== 'account' && (
+              <p className="small muted">This breakdown uses tracked holdings, not statement account values.</p>
             )}
             <dl className="detail-dl">
               <div className="detail-dl-row">

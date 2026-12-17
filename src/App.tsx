@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { VaultProvider, useVaultStore } from './store/store';
 import { AuthProvider, useAuthStore } from './auth/AuthProvider';
 import { ToastProvider } from './components/Toast';
+import { LiveDataProvider } from './hooks/useLiveData';
 import { VaultGate } from './views/VaultGate';
 import { AccountGate } from './views/AccountGate';
 import { EmergencyPanel } from './views/EmergencyPanel';
@@ -310,7 +311,7 @@ export default function App() {
     <AuthProvider>
       <VaultProvider>
         <ToastProvider>
-          <Shell />
+          <LiveDataProvider><Shell /></LiveDataProvider>
         </ToastProvider>
       </VaultProvider>
     </AuthProvider>

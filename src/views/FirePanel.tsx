@@ -71,7 +71,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
 
   const contribution = contributionOverride ?? contributionFallback;
   const annualSpend = annualSpendOverride ?? annualSpendFallback;
-  const totalValue = portfolio?.totalValueBase ?? 0;
+  const totalValue = live.valuation?.totalValueBase ?? portfolio?.totalValueBase ?? 0;
   const scenarios = useMemo(
     () => fireScenarios(totalValue, contribution, expectedReturn, years, now, inflation),
     // The origin is shared by the three curves and only changes with the plan.
@@ -196,11 +196,12 @@ function AiAdvisorCard({
       quotes: live.quotes,
       prefs: vault.prefs,
       portfolio: live.portfolio,
+      valuation: live.valuation,
       categories: store.categories,
       emergency: vault.emergency,
       fx: live.fx,
     }),
-    [vault, live.quotes, live.portfolio, live.fx, store.categories],
+    [vault, live.quotes, live.portfolio, live.valuation, live.fx, store.categories],
   );
 
   const analyze = async () => {
