@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
+import { brokerSyncChanges, type BrokerSyncDraft } from '../insights/brokerSyncChanges';
 import { valuationLabel } from '../insights/portfolioStatementValue';
 import { useToast } from '../components/Toast';
 import { DelButton } from '../components/DelButton';
@@ -965,12 +966,13 @@ export function InvestmentsView() {
   const [brokerCurDrafts, setBrokerCurDrafts] = useState<Record<string, string>>({});
   const [aiScanning, setAiScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
-  // Prefilled projections are not new observations from the broker.
-  const editedAccounts = useRef(new Set<string>());
+  // Prefilled projections are not observations. Compare to this stable opening snapshot,
+  // not to quotes that may refresh while the form is open.
+  const initialBrokerDrafts = useRef<Record<string, BrokerSyncDraft>>({});
+  const [costSaving, setCostSaving] = useState(false);
   const [scanRows, setScanRows] = useState<ParsedBrokerAccountRow[]>([]);
   const openCostBasis = () => {
     setScanRows([]);
-    editedAccounts.current.clear();
     const seeds: Record<string, string> = {};
     const brokerSeeds: Record<string, string> = {};
     const pnlSeeds: Record<string, string> = {};
@@ -997,6 +999,12 @@ export function InvestmentsView() {
       ySeeds[a.id] = typeof a.annualYieldPct === 'number' && a.annualYieldPct > 0 ? String(a.annualYieldPct) : '';
       cSeeds[a.id] = a.brokerCurrency || (a.platformName.toLowerCase().includes('usd') ? 'USD' : base);
     }
+    initialBrokerDrafts.current = Object.fromEntries(vault.accounts.map(a => [a.id, {
+      brokerValue: brokerSeeds[a.id],
+      invested: seeds[a.id],
+      annualYield: ySeeds[a.id],
+      currency: cSeeds[a.id],
+    }]));
     setCostDrafts(seeds);
     setBrokerValueDrafts(brokerSeeds);
     setPnlDrafts(pnlSeeds);
@@ -1009,7 +1017,6 @@ export function InvestmentsView() {
   const applyBrokerRows = (rows: ParsedBrokerAccountRow[]) => {
     const matched = rows.filter((r) => r.matchedAccountId);
     if (!matched.length) return;
-    for (const row of matched) editedAccounts.current.add(row.matchedAccountId!);
     setBrokerValueDrafts((prev) => {
       const next = { ...prev };
       for (const r of matched) next[r.matchedAccountId!] = String(r.currentValueBase);
@@ -1071,14 +1078,42 @@ export function InvestmentsView() {
     }
   };
 
+  const pendingBrokerChanges = new Map<string, ReturnType<typeof brokerSyncChanges>>();
+  if (costOpen) {
+    for (const account of vault.accounts) {
+      const id = account.id;
+      const original = initialBrokerDrafts.current[id];
+      if (!original) continue;
+      const changes = brokerSyncChanges(original, {
+        brokerValue: brokerValueDrafts[id] ?? '',
+        invested: costDrafts[id] ?? '',
+        annualYield: yieldDrafts[id] ?? '',
+        currency: brokerCurDrafts[id] ?? base,
+      }, account.brokerValueBase != null);
+      if (changes.brokerValue || changes.brokerSettings || changes.invested) pendingBrokerChanges.set(id, changes);
+    }
+  }
+
   const saveCostBasis = async () => {
+    if (aiScanning || costSaving || !pendingBrokerChanges.size) return;
+    setCostSaving(true);
+    try {
+      await applyCostBasisChanges();
+    } finally {
+      setCostSaving(false);
+    }
+  };
+
+  const applyCostBasisChanges = async () => {
     let touched = 0;
     let brokerSet = 0;
     let calibrated = 0;
     const now = Date.now();
     const rates = live.fx ?? (await fxService.latest(base).catch(() => null));
     for (const a of vault.accounts) {
-      if (!editedAccounts.current.has(a.id)) continue;
+      const changes = pendingBrokerChanges.get(a.id);
+      if (!changes) continue;
+      const syncBroker = changes.brokerValue || changes.brokerSettings;
       const raw = (costDrafts[a.id] ?? '').trim();
       const totalInvested = parseFloat(raw);
       const braw = (brokerValueDrafts[a.id] ?? '').trim();
@@ -1094,7 +1129,7 @@ export function InvestmentsView() {
       const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
       let didCalibrate = false;
 
-      if (braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && acctAllocSleeves.length > 0) {
+      if (syncBroker && braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && acctAllocSleeves.length > 0) {
         const depositForCalib = depositValid ? totalInvested : (a.initialDepositBase ?? 0);
         if (depositForCalib > 0) {
           const healedRefs = await healUnseededSleeves(acctAllocSleeves, live.quotes);
@@ -1143,7 +1178,7 @@ export function InvestmentsView() {
         }
       }
 
-      if (!didCalibrate && !acctAllocSleeves.length && a.accountType === 'robo' && braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && line) {
+      if (syncBroker && !didCalibrate && !acctAllocSleeves.length && a.accountType === 'robo' && braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && line) {
         const factor = calibrateAccountNavFactor(line.lines, a.navFactor, brokerVal);
         if (factor != null) {
           patch.navFactor = factor;
@@ -1160,7 +1195,7 @@ export function InvestmentsView() {
         }
       }
 
-      if (!didCalibrate) {
+      if (syncBroker && !didCalibrate) {
         if (braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0) {
           patch.brokerValueBase = brokerVal;
           patch.brokerValueAt = now;
@@ -1171,7 +1206,9 @@ export function InvestmentsView() {
             predictedValueBase: line?.valueBase ?? 0,
             depositBase: depositValid ? totalInvested : (a.initialDepositBase ?? 0),
           });
-          patch.annualYieldPct = Number.isFinite(yieldVal) && yieldVal > 0 ? yieldVal : undefined;
+          if (yraw === '' || (Number.isFinite(yieldVal) && yieldVal >= 0)) {
+            patch.annualYieldPct = yieldVal > 0 ? yieldVal : undefined;
+          }
           if (curCode !== base) {
             const fxNow = rates ? fxService.toBase(1, curCode, rates) : 0;
             patch.brokerCurrency = curCode;
@@ -1185,7 +1222,7 @@ export function InvestmentsView() {
         }
       }
 
-      if (depositValid) {
+      if (changes.invested && depositValid) {
         const acctValue = braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0
           ? brokerVal
           : (line?.valueBase ?? 0);
@@ -1218,7 +1255,7 @@ export function InvestmentsView() {
     if (calibrated > 0) bits.push(`calibrated ${calibrated} StashAway portfolio${calibrated === 1 ? '' : 's'} (auto-tracks live)`);
     if (brokerSet > 0) bits.push(`${brokerSet} broker account${brokerSet === 1 ? '' : 's'} synced`);
     if (touched > 0) bits.push(`${touched} holding${touched === 1 ? '' : 's'}`);
-    toast(bits.length > 0 ? `Saved · ${bits.join(', ')}` : 'Cost basis saved');
+    toast(bits.length > 0 ? `Saved · ${bits.join(', ')}` : 'Broker changes saved');
   };
 
   useEffect(() => {
@@ -2970,7 +3007,7 @@ export function InvestmentsView() {
               })();
               const hasParOnly = line ? line.lines.every((l) => isParClass(l.holding.assetClass)) : a.accountType === 'cash';
               return (
-                <div key={a.id} onChangeCapture={() => editedAccounts.current.add(a.id)} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div key={a.id} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="row" style={{ gap: 8 }}>
                     <div style={{ fontWeight: 700 }}>
                       {a.platformName} <span className="small muted">· OmniFlow {formatMoney(liveValue, base)}</span>
@@ -3009,7 +3046,6 @@ export function InvestmentsView() {
                             type="button"
                             className="btn ghost sm"
                             onClick={() => {
-                              editedAccounts.current.add(a.id);
                               setBrokerValueDrafts((d) => ({ ...d, [a.id]: '' }));
                               const cNum = parseFloat((costDrafts[a.id] ?? '').trim());
                               if (Number.isFinite(cNum) && cNum > 0 && liveValue > 0) {
@@ -3078,7 +3114,6 @@ export function InvestmentsView() {
                           <ThemedSelect
                             value={brokerCurDrafts[a.id] ?? base}
                             onChange={(v: string) => {
-                              editedAccounts.current.add(a.id);
                               setBrokerCurDrafts((d) => ({ ...d, [a.id]: v }));
                             }}
                             options={CURRENCIES.map((c) => ({ value: c.code, label: c.code }))}
@@ -3093,7 +3128,7 @@ export function InvestmentsView() {
             })}
           </div>
           <div className="row" style={{ marginTop: 14, gap: 8 }}>
-            <button className="btn sm" style={{ flex: 1 }} disabled={aiScanning} onClick={() => void saveCostBasis()}>Save</button>
+            <button className="btn sm" style={{ flex: 1 }} disabled={aiScanning || costSaving || !pendingBrokerChanges.size} onClick={() => void saveCostBasis()}>{costSaving ? 'Saving…' : 'Save'}</button>
             <button className="btn ghost sm" onClick={() => setCostOpen(false)}>Cancel</button>
           </div>
         </Modal>
