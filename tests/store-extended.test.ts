@@ -549,6 +549,45 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
     await unmount();
   });
 
+  it('persists the reviewed statement only in the matching account and encrypted user row', async () => {
+    const user = 'user-statement-synthetic';
+    const { storeRef, unmount } = await unlockFreshVault(user);
+    try {
+      const store = storeRef.current!;
+      let matching = '';
+      let separate = '';
+      await act(async () => {
+        matching = store.addAccount({ platformName: 'Example brokerage', accountType: 'robo', initialDepositBase: 250 });
+        separate = store.addAccount({ platformName: 'Separate brokerage', accountType: 'robo' });
+      });
+      await act(async () => {
+        store.confirmStashAwayStatement(matching, {
+          portfolioName: 'Example review', statementUsdMyr: 4.1,
+          anchor: { asOf: '2025-11-30', verifiedMyr: 369,
+            holdings: [{ securityId: 'TEST', currency: 'USD', units: 2 }],
+            cash: [{ currency: 'USD', amount: 10 }] },
+        });
+      });
+      await waitFor(async () => {
+        const owned = cloudRef.saves.filter(s => s.userId === user);
+        const latest = owned[owned.length - 1];
+        if (!latest) return false;
+        const decrypted = await decryptVault<VaultBlob>(latest.cipher, PASSWORD);
+        return decrypted.accounts.find(a => a.id === matching)?.stashAwayStatement?.anchor.verifiedMyr === 369;
+      }, 25_000, 'encrypted statement saved to the owner’s vault');
+      const latest = cloudRef.saves[cloudRef.saves.length - 1];
+      expect(latest.userId).toBe(user);
+      expect(JSON.stringify(latest.cipher)).not.toContain('Example review');
+      const decrypted = await decryptVault<VaultBlob>(latest.cipher, PASSWORD);
+      expect(decrypted.accounts.find(a => a.id === matching)).toMatchObject({
+        initialDepositBase: 250, baseCurrencyValue: 0, stashAwayStatement: { portfolioName: 'Example review' },
+      });
+      expect(decrypted.accounts.find(a => a.id === separate)?.stashAwayStatement).toBeUndefined();
+    } finally {
+      await unmount();
+    }
+  });
+
   it('extended entities survive the encrypted cloud persist round-trip', async () => {
     const USER = 'user-ext-rt';
     const { storeRef, unmount } = await unlockFreshVault(USER);

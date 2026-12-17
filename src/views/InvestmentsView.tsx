@@ -11,6 +11,7 @@ import { useToast } from '../components/Toast';
 import { DelButton } from '../components/DelButton';
 import { Disclosure } from '../components/Disclosure';
 import { Modal } from '../components/Sheet';
+import { StashAwayStatementPreview } from '../components/StashAwayStatementPreview';
 import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
@@ -2224,6 +2225,12 @@ export function InvestmentsView() {
                                   ]}
                                 />
                               </div>
+                              {a.stashAwayStatement && (
+                                <p className="small muted">
+                                  Statement balance: {formatMoney(a.stashAwayStatement.anchor.verifiedMyr, 'MYR')}
+                                  {' · '}{a.stashAwayStatement.anchor.asOf}
+                                </p>
+                              )}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (
                                   <span className="val">
@@ -2862,6 +2869,7 @@ export function InvestmentsView() {
           <p className="small muted" style={{ marginTop: 0 }}>
             Save the value shown by your broker. OmniFlow estimates later changes from market prices and exchange rates. Cash and money market funds use the annual yield you enter.
           </p>
+          <StashAwayStatementPreview key={store.scope} accounts={vault.accounts} onConfirm={store.confirmStashAwayStatement} />
           <div
             className="subpanel"
             style={{
@@ -2942,13 +2950,13 @@ export function InvestmentsView() {
                 <div key={a.id} onChangeCapture={() => editedAccounts.current.add(a.id)} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="row" style={{ gap: 8 }}>
                     <div style={{ fontWeight: 700 }}>
-                      {a.platformName} <span className="small muted">· live {formatMoney(liveValue, base)}</span>
+                      {a.platformName} <span className="small muted">· OmniFlow {formatMoney(liveValue, base)}</span>
                     </div>
                     {a.navFactor && a.navFactor > 0 && (
-                      <span className="chip sm ok">Auto-tracks live</span>
+                      <span className="chip sm ok">Market estimate</span>
                     )}
                     {a.annualYieldPct && a.annualYieldPct > 0 && (
-                      <span className="chip sm ok">+{a.annualYieldPct}% p.a. auto</span>
+                      <span className="chip sm ok">Yield estimate · {a.annualYieldPct}% p.a.</span>
                     )}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
@@ -2970,7 +2978,7 @@ export function InvestmentsView() {
                               setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
                             }
                           }}
-                          placeholder={liveValue > 0 ? `Live: ${Math.round(liveValue * 100) / 100}` : 'e.g. 47171.40'}
+                          placeholder={liveValue > 0 ? `OmniFlow: ${Math.round(liveValue * 100) / 100}` : 'e.g. 47171.40'}
                           style={{ flex: 1, minWidth: 0 }}
                         />
                         {valStr.trim() !== '' && (
@@ -2986,9 +2994,9 @@ export function InvestmentsView() {
                                 setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
                               }
                             }}
-                            title="Clear manual broker value override and track live quotes"
+                            title="Clear manual broker value and use an OmniFlow estimate"
                           >
-                            Live
+                            Estimate
                           </button>
                         )}
                       </div>

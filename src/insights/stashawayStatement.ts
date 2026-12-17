@@ -1,0 +1,109 @@
+import type { StatementAnchor } from './statementValuation';
+type Attempt =
+  | { ok: true; anchor: StatementAnchor; statementUsdMyr: number }
+  | { ok: false; reason: 'unsupported-layout' | 'ambiguous-portfolio' | 'unreconciled' };
+
+const NUM = '(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?';
+const USD = `-?\\$\\s*${NUM}`;
+const MYR = `-?RM\\s*${NUM}`;
+const columns = (money: string) => `((?:${money}|-)(?:\\s+(?:${money}|-)){3}\\s+(${money}))`;
+const summaryRow = new RegExp(`^(.+?)\\s+${columns(MYR)}$`);
+const cashOrTotalRow = new RegExp(`^(Cash USD|Total)\\s+${columns(USD)}$`);
+const holdingRow = new RegExp(
+  `^(.+?)\\s+${columns(USD)}\\s*[+-]?${NUM}%\\s+(${NUM})(?:\\s+(\\([A-Z0-9.\\-]{1,18}\\)))?$`,
+);
+const standaloneTicker = /^\(([A-Z0-9.\-]{1,18})\)$/;
+const trailingTicker = /\(([A-Z0-9.\-]{1,18})\)$/;
+const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+const number = (value: string) => Number(value.replace(/RM|[$,\s]/g, ''));
+const normalized = (value: string) => value.replace(/\s+/g, ' ').trim();
+const sameName = (a: string, b: string) => normalized(a).toLowerCase() === normalized(b).toLowerCase();
+const badLayout: Attempt = { ok: false, reason: 'unsupported-layout' };
+const ambiguous: Attempt = { ok: false, reason: 'ambiguous-portfolio' };
+const unreconciled: Attempt = { ok: false, reason: 'unreconciled' };
+
+/** Local parser for reviewed USD investment portfolios in the MY monthly layout.
+ * A result is only a preview: callers must request confirmation before save.
+ * No personal statement text, identifiers, or assumptions about account names
+ * are embedded in the implementation. Other layouts fail closed.
+ */
+export function parseStashAwayMonthlyStatement(text: string, portfolioName: string): Attempt {
+  if (!normalized(portfolioName) || text.length > 500_000) return badLayout;
+  const lines = text.split(/\r?\n/).map(normalized)
+    .filter(line => !!line && !/^<PARSED TEXT FOR PAGE:/i.test(line));
+  const summaryStart = lines.findIndex(line => /^PORTFOLIO SUMMARY\s*\//i.test(line));
+  const detailsStart = lines.findIndex(line => /^PORTFOLIO DETAILS\s*\//i.test(line));
+  if (summaryStart < 0 || detailsStart <= summaryStart) return badLayout;
+
+  const summary = lines.slice(summaryStart, detailsStart);
+  if (!summary.some(line => /^Reporting Currency:\s*MYR$/i.test(line))) return badLayout;
+  const fxLines = summary.flatMap(line => {
+    const match = line.match(/^Closing balance is based on closing rates of security prices and exchange rates as of (\d{1,2}) ([A-Za-z]{3}) (\d{4})\s*\(1 USD = ([0-9]+(?:\.[0-9]{1,8})?) MYR\)\.?$/i);
+    return match ? [match] : [];
+  });
+  if (fxLines.length !== 1) return badLayout;
+  const [, day, month, year, rateText] = fxLines[0];
+  const monthNumber = months.indexOf(month.toLowerCase()) + 1;
+  const asOf = `${year}-${String(monthNumber).padStart(2, '0')}-${day.padStart(2, '0')}`;
+  const t = new Date(`${asOf}T00:00:00Z`);
+  const statementUsdMyr = number(rateText);
+  if (!monthNumber || !Number.isFinite(t.getTime()) || t.toISOString().slice(0, 10) !== asOf ||
+      !Number.isFinite(statementUsdMyr) || statementUsdMyr <= 0) return badLayout;
+
+  const summaryRows = summary.flatMap(line => {
+    const match = line.match(summaryRow);
+    return match && sameName(match[1], portfolioName) ? [number(match[3])] : [];
+  });
+  if (summaryRows.length !== 1 || !Number.isFinite(summaryRows[0]) || summaryRows[0] < 0) return ambiguous;
+
+  const headings = lines.flatMap((line, index) =>
+    index > detailsStart && sameName(line, portfolioName) && /^Reporting Currency:\s*USD$/i.test(lines[index + 1] ?? '')
+      ? [index] : [],
+  );
+  if (headings.length !== 1) return ambiguous;
+  const start = headings[0];
+  const header = lines.findIndex((line, index) => index > start &&
+    index <= start + 9 && /Opening Balance.*Bought.*Sold.*Closing Balance/i.test(line));
+  if (header < 0 || !/units/i.test(lines.slice(header, header + 5).join(' '))) return badLayout;
+
+  const holdings: Array<{ securityId: string; currency: 'USD'; units: number }> = [];
+  const cash: Array<{ currency: 'USD'; amount: number }> = [];
+  let detailsTotal: number | undefined;
+  let sum = 0;
+  for (let i = header + 1; i < lines.length && i < header + 100; i++) {
+    const line = lines[i];
+    if (/^(PORTFOLIO|TRANSACTIONS|Reporting Currency:)/i.test(line)) return badLayout;
+    if (!line.includes('$')) continue;
+    const cashOrTotal = line.match(cashOrTotalRow);
+    if (cashOrTotal) {
+      const value = number(cashOrTotal[3]);
+      if (!Number.isFinite(value) || value < 0) return badLayout;
+      if (cashOrTotal[1] === 'Total') { detailsTotal = value; break; }
+      if (cash.length) return badLayout;
+      cash.push({ currency: 'USD', amount: value });
+      sum += value;
+      continue;
+    }
+    const holding = line.match(holdingRow);
+    if (!holding) return badLayout;
+    const tickerOnNextLine = lines[i + 1]?.match(standaloneTicker);
+    const ticker = (holding[5]?.match(standaloneTicker) ?? holding[1].match(trailingTicker) ?? tickerOnNextLine)?.[1];
+    const units = number(holding[4]);
+    const value = number(holding[3]);
+    if (!ticker || !Number.isFinite(units) || units <= 0 || !Number.isFinite(value) || value < 0 ||
+      holdings.some(h => h.securityId === ticker)) return badLayout;
+    holdings.push({ securityId: ticker, currency: 'USD', units });
+    sum += value;
+  }
+
+  if (detailsTotal == null || (!holdings.length && !cash.length)) return badLayout;
+  const rowRoundingUsd = 0.005 * (holdings.length + cash.length + 1) + 1e-8;
+  const printedRatePrecision = rateText.split('.')[1]?.length ?? 0;
+  // The printed FX rate is rounded; tolerate only the rounding implied by the document.
+  const myrDisplayTolerance = detailsTotal * 0.5 * 10 ** -printedRatePrecision + 0.005 * statementUsdMyr + 0.005 + 1e-8;
+  if (Math.abs(sum - detailsTotal) > rowRoundingUsd ||
+      Math.abs(detailsTotal * statementUsdMyr - summaryRows[0]) > myrDisplayTolerance) return unreconciled;
+
+  return { ok: true, anchor: { asOf, verifiedMyr: summaryRows[0], holdings, cash }, statementUsdMyr };
+}
