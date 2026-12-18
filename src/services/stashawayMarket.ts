@@ -145,6 +145,7 @@ export async function loadStashAwayMarket(
 }
 
 export function dailyStashAwayEstimate(anchor: StatementAnchor, market: PublicStashAwayMarket, now: number): DailyMarketResult {
+  if (anchor.statementOnly || anchor.noDailyEstimate) return { estimate:null, reason:'unsupported' };
   const holdings = anchor.holdings.flatMap(holding => {
     const listing = STASHAWAY_LISTINGS.find(x=>x.aliases.includes(holding.securityId));
     return listing && holding.currency==='USD' ? [{...holding,securityId:listing.id}] : [];

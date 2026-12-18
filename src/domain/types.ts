@@ -76,6 +76,8 @@ export interface AutoTrackSample {
 export interface StatementAnchor {
   asOf: string;
   verifiedMyr: number;
+  statementOnly?: true; // Dated summary report; not an account valuation.
+  noDailyEstimate?: true; // Balance known; no instrument NAV or daily interest data.
   holdings: ReadonlyArray<{ securityId: string; currency: string; units: number }>;
   cash: ReadonlyArray<{ currency: string; amount: number }>;
 }
@@ -93,7 +95,7 @@ export interface StashAwayMonthSummary {
 /** A reviewed snapshot from an imported StashAway Malaysia PDF. */
 export interface StashAwayStatementRecord {
   portfolioName: string;
-  statementUsdMyr: number;
+  statementUsdMyr: number | null;
   anchor: StatementAnchor;
   monthSummary?: StashAwayMonthSummary;
 }
@@ -145,6 +147,7 @@ export interface InvestmentAccount {
   isSubView?: boolean;
   stashAwayStatement?: StashAwayStatementRecord;
   stashAwayMonthlyReports?: StashAwayMonthSummary[];
+  stashAwayReportPortfolioName?: string;
 }
 
 /** A holding inside an account. */

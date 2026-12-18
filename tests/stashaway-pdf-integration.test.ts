@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { extractPdfText } from '../src/services/pdf';
-import { parseStashAwayMonthlyStatement } from '../src/insights/stashawayStatement';
-import { makeSyntheticStatementPdf } from './fixtures/stashaway-statement';
+import { inspectStashAwayStatement, parseStashAwayMonthlyStatement } from '../src/insights/stashawayStatement';
+import { makeSyntheticStatementPdf, syntheticMixedStatementText } from './fixtures/stashaway-statement';
 
 // Node's PDF.js uses its actual parsing worker in-process without Vite's browser wrapper.
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker', () => ({ default: class {} }));
@@ -12,6 +12,13 @@ describe('StashAway real text-layer PDF extraction', () => {
     expect(parseStashAwayMonthlyStatement(text, 'Team savings')).toMatchObject({
       ok: true, anchor: { asOf: '2025-11-30', verifiedMyr: 369, cash: [{ amount: 10, currency: 'USD' }] },
     });
+  });
+
+  it('reads both USD and MYR records from one text-layer PDF', async () => {
+    const text = await extractPdfText(makeSyntheticStatementPdf(syntheticMixedStatementText), undefined, { maxPages: 2, maxCharacters: 10_000 });
+    expect(inspectStashAwayStatement(text).ready.map(p => [p.portfolioName, p.anchor.verifiedMyr])).toEqual([
+      ['Team savings', 369], ['Sample MYR Cash', 1],
+    ]);
   });
 
   it('enforces the page budget and allows a fresh import afterward', async () => {

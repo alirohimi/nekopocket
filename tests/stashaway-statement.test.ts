@@ -60,9 +60,8 @@ describe('statement preview diagnostics preserve import eligibility', () => {
     const text = syntheticMixedStatementText + `\nTransaction heading\nReporting Currency: USD
 Opening Balance Cash In Cash Out Closing Balance`;
     const inspected = inspectStashAwayStatement(text);
-    expect(inspected.ready.map(item => item.portfolioName)).toEqual(['Team savings']);
+    expect(inspected.ready.map(item => item.portfolioName)).toEqual(['Team savings', 'Sample MYR Cash']);
     expect(inspected.skipped).toEqual([
-      { portfolioName: 'Sample MYR Cash', reason: 'unsupported-currency' },
       { portfolioName: 'Sample Mismatched', reason: 'unreconciled' },
       { portfolioName: 'Sample Cash Yield', reason: 'missing-summary' },
     ]);
