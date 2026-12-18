@@ -94,3 +94,13 @@ it('keeps only the latest 24 summaries and does not report success for a discard
   expect(next.ok && next.accounts[0].stashAwayMonthlyReports?.map(r => r.month))
     .toEqual(['2026-01', ...months.slice(0, 23)]);
 });
+
+it('explicitly flags a corrected breakdown that has the same closing balance, preserving the prior report', () => {
+  const report = { month:'2025-11',openingMyrCents:35000,closingMyrCents:36900,
+    netCashFlowMyrCents:2000,returnMyrCents:-50,feesMyrCents:-50 };
+  const saved={...account,stashAwayStatement:statement,stashAwayMonthlyReports:[report]};
+  const revised={...report,netCashFlowMyrCents:1950,returnMyrCents:0};
+  expect(applyStashAwayStatement([saved],saved.id,{...statement,monthSummary:revised}))
+    .toEqual({ok:false,reason:'conflicting-report'});
+  expect(saved.stashAwayMonthlyReports).toEqual([report]);
+});

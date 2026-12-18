@@ -41,3 +41,13 @@ describe('StashAway month-end closing agent',()=>{
     expect(saveMonthClose([], [account('b')],buildMonthClose([account('b')],'2026-11'),true,now)).toBeNull();
   });
 });
+
+it('distinguishes a saved month-end balance from an absent statement', () => {
+  const saved=account('cash',[],{stashAwayStatement:{portfolioName:'Cash',statementUsdMyr:null,anchor:{
+    asOf:'2026-11-30',verifiedMyr:123.45,holdings:[],cash:[{currency:'MYR',amount:123.45}],
+  }}});
+  expect(buildMonthClose([saved,account('missing')],'2026-11').rows.map(x=>x.issues))
+    .toEqual([['balance-only'],['missing-statement']]);
+  const eligible = buildMonthClose([saved,account('full',[row()])],'2026-11');
+  expect(saveMonthClose([], [saved,account('full',[row()])],eligible,true,now)?.[0].rows[0].statement).toBeNull();
+});

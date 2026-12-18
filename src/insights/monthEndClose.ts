@@ -14,7 +14,7 @@ const reports = (a: InvestmentAccount) => Array.isArray(a.stashAwayMonthlyReport
 
 export function monthCloseOptions(accounts: readonly InvestmentAccount[], now=Date.now(), saved: readonly SavedMonthClose[] = []): string[] {
   const latest=closedMonth(now);
-  return [...new Set([latest, ...accounts.filter(eligible).flatMap(a=>reports(a).map(r=>r.month)), ...saved.map(r=>r.month)])]
+  return [...new Set([latest, ...accounts.filter(eligible).flatMap(a=>[...reports(a).map(r=>r.month), a.stashAwayStatement?.anchor.asOf.slice(0,7) ?? '']), ...saved.map(r=>r.month)])]
     .filter(m=>monthKey.test(m)&&m<=latest).sort().reverse().slice(0,24);
 }
 
@@ -37,7 +37,10 @@ export function buildMonthClose(accounts: readonly InvestmentAccount[], month: s
       if (unexplainedMyrCents===null) issues.push('missing-breakdown');
       else if (Math.abs(unexplainedMyrCents)>2) issues.push('unexplained-difference');
     } else {
-      issues.push(sameMonth.length ? 'conflicting-statements' : 'missing-statement');
+      const savedAnchor = a.stashAwayStatement?.anchor;
+      if (sameMonth.length) issues.push('conflicting-statements');
+      else if (savedAnchor?.asOf.slice(0,7) === month) issues.push('balance-only');
+      else issues.push('missing-statement');
     }
     return {accountId:a.id,name,statement,changeMyrCents,unexplainedMyrCents,issues};
   }) };

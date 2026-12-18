@@ -4,6 +4,7 @@ import type { InvestmentAccount, MonthCloseDraft, MonthCloseIssue, SavedMonthClo
 import { buildMonthClose, monthCloseOptions } from '../insights/monthEndClose';
 
 const guidance: Record<MonthCloseIssue,string> = {
+  'balance-only': 'A statement balance is saved for this month, but no monthly breakdown could be read. It is not included in this report.',
   'missing-statement': 'Import a statement for this month.',
   'conflicting-statements': 'More than one summary was found. Check the original statement.',
   'opening-gap': 'The opening balance does not match the previous month’s closing balance. Check both statements.',

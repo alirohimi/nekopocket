@@ -15,6 +15,7 @@ const saveError = {
   'same-or-older': 'This statement or month is already saved, or is outside the retained report history.',
   'different-portfolio': 'This account is linked to a different statement portfolio.',
   'invalid-statement': 'This statement cannot be saved.',
+  'conflicting-report': 'This PDF differs from a saved report for the same month. Check both statements; the saved report has not changed.',
 } as const;
 
 const skippedReason: Record<StatementSkipReason, string> = {
