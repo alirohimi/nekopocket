@@ -7,7 +7,9 @@ import { syntheticMixedStatementText, syntheticStatementText } from './fixtures/
 
 const extract = vi.hoisted(() => vi.fn());
 vi.mock('../src/services/pdf', () => ({ extractPdfText: extract }));
-const onConfirm = vi.fn();
+import { applyStashAwayStatements, type StashAwayStatementPick } from '../src/insights/stashawayStatementSave';
+const onConfirm = vi.fn<(picks: readonly StashAwayStatementPick[]) => void>();
+const onDone = vi.fn();
 const accounts = [
   { id:'investment', platformName:'Team savings', accountType:'robo' as const, baseCurrencyValue:100, lastUpdated:100 },
   { id:'cash', platformName:'Sample MYR Cash', accountType:'cash' as const, baseCurrencyValue:100, lastUpdated:100 },
@@ -15,7 +17,7 @@ const accounts = [
 let root: Root;
 let el: HTMLDivElement;
 const pdf = () => new File(['%PDF-1.7'], 'synthetic.pdf', {type:'application/pdf'});
-const saveButton = () => [...el.querySelectorAll('button')].find(x => x.textContent?.includes('Save selected portfolios'));
+const saveButton = () => [...el.querySelectorAll('button')].find(x => /^Save .*portfolio/.test(x.textContent ?? ''));
 const destination = (name: string) => [...el.querySelectorAll('select')].find(x => x.getAttribute('aria-label') === `Save ${name} to`)!;
 async function selectFile(file: File) {
   const input = el.querySelector<HTMLInputElement>('input[type=file]')!;
@@ -35,7 +37,7 @@ describe('StashAway statement batch preview', () => {
     el=document.createElement('div');
     document.body.appendChild(el);
     root=createRoot(el);
-    act(() => root.render(createElement(StashAwayStatementPreview,{accounts,onConfirm})));
+    act(() => root.render(createElement(StashAwayStatementPreview,{accounts,onConfirm,onDone})));
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -50,13 +52,13 @@ describe('StashAway statement batch preview', () => {
     expect(destination('Team savings').value).toBe('investment');
     expect(destination('Sample MYR Cash').value).toBe('cash');
     expect(el.textContent).toMatch(/MYR\s*369\.00/);
-    expect(el.textContent).toContain('No balances were changed');
+    expect(el.textContent).toContain('Your existing balances won’t be overwritten');
     expect(el.textContent).toContain('ABCD');
     expect(el.textContent).toContain('Monthly investment report');
     expect(el.textContent).toMatch(/Sample Mismatched.*balances do not match/);
     expect(el.textContent).toMatch(/Sample Cash Yield.*no matching portfolio summary/);
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(saveButton()?.textContent).toBe('Save selected portfolios (2)');
+    expect(saveButton()?.textContent).toBe('Save 2 portfolios');
     act(() => saveButton()!.click());
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([
       {accountId:'investment',statement:expect.objectContaining({portfolioName:'Team savings'})},
@@ -69,16 +71,37 @@ describe('StashAway statement batch preview', () => {
     await selectFile(pdf());
     changeAccount('Sample MYR Cash','');
     expect(saveButton()?.disabled).toBe(true);
-    changeAccount('Sample MYR Cash','investment');
-    expect(el.textContent).toContain('Each account can receive only one portfolio');
+    const occupied = [...destination('Sample MYR Cash').options].find(o => o.value === 'investment');
+    expect(!occupied || occupied.disabled).toBe(true);
     expect(saveButton()?.disabled).toBe(true);
     expect(onConfirm).not.toHaveBeenCalled();
-    act(() => el.querySelector<HTMLInputElement>('[aria-label="Include Sample MYR Cash"]')!.click());
-    expect(saveButton()?.textContent).toBe('Save selected portfolios (1)');
+    act(() => [...el.querySelector('[aria-label="Portfolio: Sample MYR Cash"]')!.querySelectorAll('button')].find(b => b.textContent === 'Skip this portfolio')!.click());
+    expect(saveButton()?.textContent).toBe('Save 1 portfolio');
     act(() => saveButton()!.click());
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([
       { accountId:'investment', statement:expect.objectContaining({portfolioName:'Team savings'}) },
     ]);
+  });
+
+  it('offers an alias as an explicit action and shows Done only once the account updates', async () => {
+    const renamed = [{...accounts[0], platformName:'StashAway – Team savings'}];
+    act(() => root.render(createElement(StashAwayStatementPreview,{accounts:renamed,onConfirm,onDone})));
+    extract.mockResolvedValueOnce(syntheticStatementText);
+    await selectFile(pdf());
+    expect(saveButton()?.disabled).toBe(true);
+    const button = (label: string) => [...el.querySelectorAll('button')].find(b => b.textContent === label);
+    act(() => button('Use suggested account')!.click());
+    expect(onConfirm).not.toHaveBeenCalled();
+    act(() => saveButton()!.click());
+    expect(el.querySelector('[aria-label="Statement import complete"]')).toBeNull();
+    const result = applyStashAwayStatements(renamed, onConfirm.mock.calls[0][0]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    act(() => root.render(createElement(StashAwayStatementPreview,{accounts:result.accounts,onConfirm,onDone})));
+    expect(el.textContent).toContain('1 portfolio added to your statement history');
+    expect(el.textContent).toContain('nothing else to review');
+    act(() => button('Done')!.click());
+    expect(onDone).toHaveBeenCalledOnce();
   });
 
   it('rejects large files before extraction', async () => {
@@ -109,8 +132,7 @@ describe('StashAway statement batch preview', () => {
   it('keeps the monthly-only distinction and hides save when everything is invalid', async () => {
     extract.mockResolvedValueOnce(syntheticStatementText.replace('Reporting Currency: USD','Reporting Currency: SGD'));
     await selectFile(pdf());
-    expect(el.textContent).toContain('Reported closing balance');
-    expect(el.textContent).toContain('will not update the current value or generate a daily estimate');
+    expect(el.textContent).toContain('Monthly report only. No daily estimate');
     expect(onConfirm).not.toHaveBeenCalled();
     extract.mockResolvedValueOnce(syntheticStatementText.replace('RM 369.00','RM 380.00'));
     await selectFile(pdf());

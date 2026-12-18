@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { inspectStashAwayStatement, type DiscoveredStatement, type SkippedStatement, type StatementSkipReason } from '../insights/stashawayStatement';
 import { formatMoney } from '../domain/enums';
 import type { InvestmentAccount } from '../domain/types';
-import { applyStashAwayStatement, applyStashAwayStatements, autoMatchStashAwayStatement, isStashAwayStatementAccount, type StashAwayStatementPick } from '../insights/stashawayStatementSave';
+import { applyStashAwayStatement, applyStashAwayStatements, autoMatchStashAwayStatement, isStashAwayStatementAccount, suggestStashAwayStatementAccount, type StashAwayStatementPick } from '../insights/stashawayStatementSave';
 import { StashAwayMonthBreakdown } from './StashAwayMonthlyReports';
 import { StashAwayDailyEstimate } from './StashAwayDailyEstimate';
 
@@ -27,8 +27,9 @@ const skippedReason: Record<StatementSkipReason, string> = {
   'unreconciled': 'The summary and detail balances do not match after allowing for statement rounding.',
 };
 
-export function StashAwayStatementPreview({ accounts, onConfirm }: {
+export function StashAwayStatementPreview({ accounts, onConfirm, onDone }: {
   accounts: readonly InvestmentAccount[];
+  onDone: () => void;
   onConfirm: (picks: readonly StashAwayStatementPick[]) => void;
 }) {
   const [results, setResults] = useState<DiscoveredStatement[]>([]);
@@ -37,6 +38,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
   const [reading, setReading] = useState(false);
   const [destinations, setDestinations] = useState<Record<string, string>>({});
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [receipt, setReceipt] = useState<{ before: readonly InvestmentAccount[]; expected: readonly InvestmentAccount[]; saved: number; skipped: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const revision = useRef(0);
 
@@ -44,6 +46,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
 
   function resetPreview() {
     revision.current++;
+    setReceipt(null);
     setReading(false);
     setError('');
     setResults([]);
@@ -91,13 +94,30 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
   }));
   const confirmation = applyStashAwayStatements(accounts, picks);
   const ready = confirmation.ok && confirmation.saved > 0;
+  const applied = receipt && receipt.expected.every(expected => {
+    if (receipt.before.find(a => a.id === expected.id) === expected) return true;
+    const actual = accounts.find(a => a.id === expected.id);
+    return !!actual && JSON.stringify([
+      actual.stashAwayStatement, actual.stashAwayMonthlyReports, actual.stashAwayReportPortfolioName,
+    ]) === JSON.stringify([
+      expected.stashAwayStatement, expected.stashAwayMonthlyReports, expected.stashAwayReportPortfolioName,
+    ]);
+  });
+
+  if (receipt && applied) return (
+    <section className="subpanel" aria-label="Statement import complete">
+      <h4 role="status">{receipt.saved} {receipt.saved === 1 ? 'portfolio' : 'portfolios'} added to your statement history</h4>
+      <p>{receipt.skipped ? `${receipt.skipped} not imported. Those accounts were not changed.` : 'You’re done. There’s nothing else to review.'}</p>
+      <button className="btn sm" type="button" onClick={onDone}>Done</button>{' '}
+      <button className="btn ghost sm" type="button" onClick={resetPreview}>Import another PDF</button>
+    </section>
+  );
 
   return (
     <section className="subpanel" aria-label="StashAway statement preview" style={{ marginBottom: 12 }}>
-      <h4 style={{ margin: '0 0 6px' }}>Preview a StashAway statement</h4>
+      <h4 style={{ margin: '0 0 6px' }}>Import a StashAway statement</h4>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Select your StashAway Malaysia monthly PDF. OmniFlow reads portfolio summaries on this device, including cash and non-USD portfolios.
-        A confirmed statement does not overwrite your existing account balance. Supported statements also add a monthly report to Portfolio.
+        Choose your StashAway Malaysia monthly PDF. OmniFlow matches your portfolios on this device and asks only when it needs your help.
       </p>
       <label className="field">
         <span>Monthly statement PDF</span>
@@ -110,12 +130,17 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
       {!!skipped.length && <section aria-label="Portfolios found in this PDF" className="small" style={{ margin: '12px 0' }}>
         <h5 style={{ margin: '0 0 4px' }}>Portfolios found in this PDF</h5>
         <ul style={{ margin: 0, paddingInlineStart: 20, overflowWrap: 'anywhere' }}>
-          {results.map(row => <li key={row.portfolioName}><strong>{row.portfolioName}</strong>: {row.anchor.statementOnly ? 'Monthly report only.' : 'Ready to review.'}</li>)}
+          {results.map(row => <li key={row.portfolioName}><strong>{row.portfolioName}</strong>: {row.anchor.statementOnly ? 'Monthly report only.' : 'Ready to import.'}</li>)}
           {skipped.map(row => <li key={row.portfolioName}>
             <strong>{row.portfolioName}</strong>: Skipped. {skippedReason[row.reason]}
           </li>)}
         </ul>
-        <p className="muted" style={{ margin: '6px 0 0' }}>Skipped portfolios are not saved or changed.</p>
+        <p className="muted" style={{ margin: '6px 0 0' }}>These portfolios won’t change. If you have a corrected statement, you can try it instead.</p>
+        <button type="button" className="btn ghost sm" onClick={() => {
+          if (!fileInput.current) return;
+          fileInput.current.value = '';
+          fileInput.current.click();
+        }}>Choose another PDF</button>
       </section>}
       {!results.length && candidates.some(a => a.stashAwayStatement) && (
         <ul className="small" aria-label="Saved statement balances">
@@ -128,40 +153,57 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
         </ul>
       )}
       {!!results.length && <>
-        <p className="small muted">Match all portfolios in this PDF, then save them together. No balances were changed in this preview.</p>
+        <p className="small muted">Save your matched portfolios together. Your existing balances won’t be overwritten.</p>
         {results.map(row => {
           const name = row.portfolioName;
           const included = !excluded.includes(name);
           const accountId = destinations[name] ?? '';
-          const accountOptions = candidates.filter(a => isStashAwayStatementAccount(a, row.anchor));
+          const accountOptions = candidates.filter(a => {
+            const result = applyStashAwayStatement(accounts, a.id, row);
+            return result.ok || result.reason === 'same-or-older' || a.id === accountId;
+          });
           const mapped = accountId ? applyStashAwayStatement(accounts, accountId, row) : null;
           const duplicates = included && !!accountId && picks.filter(p => p.accountId === accountId).length > 1;
+          const matched = candidates.find(a => a.id === accountId);
+          const assigned = new Set(picks.filter(p => p.statement !== row).map(p => p.accountId));
+          const suggestion = !accountId && suggestStashAwayStatementAccount(accounts, row, assigned);
+          const suggested = suggestion ? candidates.find(a => a.id === suggestion) : undefined;
+          const chooseAccount = <label className="field">
+            <span>Account for {name}</span>
+            <select aria-label={`Save ${name} to`} value={accountId} onChange={e => {
+              const id = e.currentTarget.value;
+              setDestinations(prev => ({ ...prev, [name]: id }));
+            }}>
+              <option value="">Choose an account</option>
+              {accountOptions.map(a => <option key={a.id} value={a.id} disabled={assigned.has(a.id) && a.id !== accountId}>{a.platformName}</option>)}
+            </select>
+          </label>;
           return <section key={name} aria-label={`Portfolio: ${name}`} className="subpanel small" style={{ marginBlock: 10, overflowWrap: 'anywhere' }}>
-            <label style={{ display:'flex', gap:8, alignItems:'center' }}>
-              <input type="checkbox" checked={included} aria-label={`Include ${name}`} onChange={e => {
-                const checked = e.currentTarget.checked;
-                setExcluded(prev => checked ? prev.filter(n => n !== name) : [...prev, name]);
-              }} />
-              <strong>{name}</strong>
-            </label>
-            <p>{row.anchor.statementOnly ? 'Reported closing balance:' : 'Statement balance:'} <strong>{formatMoney(row.anchor.verifiedMyr, 'MYR')}</strong> · {row.anchor.asOf}</p>
-            {row.anchor.statementOnly && <p className="muted">Monthly report only. This portfolio will not update the current value or generate a daily estimate.</p>}
-            {row.anchor.noDailyEstimate && <p className="muted">This cash statement does not include daily yield or fund prices.</p>}
-            <label className="field">
-              <span>Save this statement to</span>
-              <select aria-label={`Save ${name} to`} value={accountId} disabled={!included} onChange={e => {
-                const id = e.currentTarget.value;
-                setDestinations(prev => ({ ...prev, [name]: id }));
-              }}>
-                <option value="">Choose the matching OmniFlow account</option>
-                {accountOptions.map(a => <option key={a.id} value={a.id}>{a.platformName}</option>)}
-              </select>
-            </label>
-            {included && !accountOptions.length && <p>Add a matching investment or cash account before saving this portfolio, or uncheck it to skip.</p>}
-            {duplicates && <p role="alert">{saveError['duplicate-account']}</p>}
-            {included && mapped && !mapped.ok && <p>{saveError[mapped.reason]}</p>}
+            <strong>{name}</strong>
+            <p>{formatMoney(row.anchor.verifiedMyr, 'MYR')} · {row.anchor.asOf}</p>
+            {!included ? <p>Skipped. <button type="button" className="btn ghost sm" onClick={() => setExcluded(prev => prev.filter(n => n !== name))}>Include again</button></p> : <>
+              {matched && !duplicates && (mapped?.ok || mapped?.reason === 'same-or-older') ? <>
+                <p>{mapped.ok ? 'Matched to' : 'Already saved or older for'} <strong>{matched.platformName}</strong>.</p>
+                <details><summary>Change or skip</summary>{chooseAccount}
+                  <button type="button" className="btn ghost sm" onClick={() => setExcluded(prev => [...prev, name])}>Skip this portfolio</button>
+                </details>
+              </> : <>
+                {suggested && <p>Suggested account: <strong>{suggested.platformName}</strong>{' '}
+                  <button type="button" className="btn sm" onClick={() => setDestinations(prev => ({ ...prev, [name]: suggested.id }))}>Use suggested account</button>
+                </p>}
+                {accountOptions.length > 0 && (suggested
+                  ? <details><summary>Choose a different account</summary>{chooseAccount}</details>
+                  : chooseAccount)}
+                {duplicates && <p role="alert">{saveError['duplicate-account']}</p>}
+                {mapped && !mapped.ok && mapped.reason !== 'same-or-older' && <p>{saveError[mapped.reason]}</p>}
+                {!accountOptions.length && <p>No matching account in OmniFlow. Skip this portfolio to save the others, or add its account in Portfolio and import again.</p>}
+                <button type="button" className="btn ghost sm" onClick={() => setExcluded(prev => [...prev, name])}>Skip this portfolio</button>
+              </>}
+            </>}
             {!!(row.monthSummary || row.anchor.holdings.length || row.anchor.cash.length) && <details>
               <summary>Statement details</summary>
+              {row.anchor.statementOnly && <p>Monthly report only. No daily estimate is available.</p>}
+              {row.anchor.noDailyEstimate && <p>No daily estimate: the PDF doesn’t include daily yield or fund prices.</p>}
               {row.statementUsdMyr !== null && <p>1 USD = {row.statementUsdMyr} MYR</p>}
               {!!row.anchor.holdings.length && <ul aria-label="Statement holdings">
                 {row.anchor.holdings.map(h => <li key={h.securityId}>{h.securityId}: {h.units} units</li>)}
@@ -171,13 +213,16 @@ export function StashAwayStatementPreview({ accounts, onConfirm }: {
             </details>}
           </section>;
         })}
-        {confirmation.ok && confirmation.unchanged > 0 && <p className="small" role="status">{confirmation.unchanged} already saved or older; unchanged.</p>}
-        <button className="btn sm" type="button" disabled={!ready} onClick={() => {
-          if (!ready) return;
-          onConfirm(picks);
-          resetPreview();
-          if (fileInput.current) fileInput.current.value = '';
-        }}>Save selected portfolios{ready ? ` (${confirmation.saved})` : ''}</button>
+        {confirmation.ok && confirmation.unchanged > 0 && <p className="small" role="status">{confirmation.unchanged} already saved or older. No changes needed for those portfolios.</p>}
+        {receipt && !applied && <p role="status">Waiting for the account update. If it didn’t save, check the matches and try again.</p>}
+        {confirmation.ok && !confirmation.saved
+          ? <button className="btn sm" type="button" onClick={onDone}>Done</button>
+          : <button className="btn sm" type="button" disabled={!ready} onClick={() => {
+            if (!confirmation.ok || !ready) return;
+            setReceipt({ before: accounts, expected: confirmation.accounts, saved: confirmation.saved,
+              skipped: excluded.length + skipped.length });
+            onConfirm(picks);
+          }}>Save {ready ? confirmation.saved : 'matched'} {ready && confirmation.saved === 1 ? 'portfolio' : 'portfolios'}</button>}
       </>}
 
     </section>
