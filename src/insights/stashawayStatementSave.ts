@@ -85,3 +85,42 @@ export function applyStashAwayStatement(
     ...(history ? { stashAwayMonthlyReports: history, stashAwayReportPortfolioName: portfolioName } : {}),
   } : a) };
 }
+
+export type StashAwayStatementPick = { accountId: string; statement: StashAwayStatementRecord };
+type BatchResult =
+  | { ok: true; accounts: readonly InvestmentAccount[]; saved: number; unchanged: number }
+  | { ok: false; reason: Exclude<StatementSaveResult, { ok: true }>['reason'] | 'duplicate-account'; index: number };
+
+export function autoMatchStashAwayStatement(accounts: readonly InvestmentAccount[], statement: StashAwayStatementRecord): string {
+  const eligible = accounts.filter(a => isStashAwayStatementAccount(a, statement.anchor));
+  const link = (a: InvestmentAccount) => a.stashAwayStatement?.portfolioName ?? a.stashAwayReportPortfolioName;
+  const matches = eligible.filter(a => matchesName(link(a) ?? '', statement.portfolioName));
+  if (matches.length) return matches.length === 1 ? matches[0].id : '';
+  const exact = eligible.filter(a => !link(a) && matchesName(a.platformName, statement.portfolioName));
+  return exact.length === 1 ? exact[0].id : '';
+}
+
+/** Validate every selection against the current vault before returning any updates. */
+export function applyStashAwayStatements(
+  accounts: readonly InvestmentAccount[],
+  picks: readonly StashAwayStatementPick[],
+): BatchResult {
+  if (picks.length > 40) return { ok: false, reason: 'invalid-statement', index: 40 };
+  const seen = new Set<string>();
+  let next = accounts;
+  let saved = 0;
+  let unchanged = 0;
+  for (const [index, pick] of picks.entries()) {
+    if (seen.has(pick.accountId)) return { ok: false, reason: 'duplicate-account', index };
+    seen.add(pick.accountId);
+    const result = applyStashAwayStatement(next, pick.accountId, pick.statement);
+    if (!result.ok) {
+      if (result.reason !== 'same-or-older') return { ...result, index };
+      unchanged++;
+    } else {
+      next = result.accounts;
+      saved++;
+    }
+  }
+  return { ok: true, accounts: next, saved, unchanged };
+}
