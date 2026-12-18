@@ -9,7 +9,7 @@ const round = (n: number) => Math.round(n * 100) / 100;
 
 function eligibleStatement(account: InvestmentAccount, base: string, contributions: readonly Contribution[]) {
   const statement = account.stashAwayStatement;
-  if (!statement || account.accountType !== 'robo' || account.isSubView || (base !== 'MYR' && base !== 'USD')) return null;
+  if (!statement || statement.anchor.noDailyEstimate || account.accountType !== 'robo' || account.isSubView || (base !== 'MYR' && base !== 'USD')) return null;
   const exactDate = statement.anchor.asOf;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(exactDate)) return null;
   const utc = Date.parse(exactDate + 'T00:00:00Z');
@@ -100,7 +100,7 @@ export function selectInvestmentValuation(
 
     const statement = eligibleStatement(account, base, contributions);
     if (statement && !newerManual(account, statement.anchor.asOf)) {
-      const divisor = base === 'USD' ? statement.statementUsdMyr : 1;
+      const divisor = base === 'USD' ? statement.statementUsdMyr ?? 0 : 1;
       const officialValue = statement.anchor.verifiedMyr / divisor;
       const statementTime = Date.parse(statement.anchor.asOf + 'T00:00:00+08:00');
       if (Number.isFinite(divisor) && divisor > 0 && Number.isFinite(officialValue) && officialValue >= 0 && statementTime <= now) {

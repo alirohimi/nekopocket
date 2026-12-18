@@ -214,7 +214,7 @@ export interface VaultStore {
    *  left behind by an older deleteAccount) keeps the hero P&L showing. */
   wipeVault: () => Promise<void>;
   /** Patch an existing account (platformName, accountType, deposit). */
-  updateAccount: (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports'>>) => void;
+  updateAccount: (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports' | 'stashAwayReportPortfolioName'>>) => void;
   confirmStashAwayStatement: (id: string, statement: StashAwayStatementRecord) => void;
   addHolding: (input: NewHoldingInput) => string;
   /** Create a StashAway-style allocation portfolio in ONE persist: a robo
@@ -1127,7 +1127,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [persist]);
 
   const updateAccount = useCallback(
-    (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports'>>) => {
+    (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports' | 'stashAwayReportPortfolioName'>>) => {
       setVault((prev) => {
         if (!prev) return prev;
         const clean = withoutUndefined(patch);

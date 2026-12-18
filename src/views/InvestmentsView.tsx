@@ -2288,7 +2288,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                   </div>
                                 </div>
                               )}
-                              {a.accountType === 'robo' && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={openCostBasis} />}
+                              {(a.accountType === 'robo' || a.accountType === 'cash') && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={openCostBasis} />}
                               {line && <div className="small muted">{valuationLabel(line.provenance)}</div>}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (
