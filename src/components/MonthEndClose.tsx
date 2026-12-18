@@ -33,7 +33,7 @@ export function MonthEndClose({accounts,reports,onImport,onConfirm,now=Date.now(
   return (
     <section className="card monthly-checkup" aria-label="Month-end close">
       <header className="checkup-header">
-        <div><h2>Month-end Close</h2><p className="muted">Match your StashAway statements, check differences, and keep a reviewed copy.</p></div>
+        <div><h2>Statement history</h2><p className="muted">See what changed in the statements you imported. No review is required.</p></div>
         <button type="button" className="btn sm" onClick={onImport}>Import statement</button>
       </header>
       <label className="field"><span>Statement month</span>
@@ -41,15 +41,20 @@ export function MonthEndClose({accounts,reports,onImport,onConfirm,now=Date.now(
           {options.map(option=><option key={option} value={option}>{option}</option>)}
         </select>
       </label>
-      <h3>Needs review {exceptions.length ? `(${exceptions.length})` : ''}</h3>
-      {!draft.rows.length && !saved ? <p className="muted">Add a StashAway account and import its monthly PDF to start.</p> :
-        !exceptions.length ? <p className="muted">{showSavedOnly ? 'Showing your saved report.' : 'No exceptions in the statements checked.'}</p> :
-        <ul className="checkup-accounts" aria-label="Accounts that need review">{exceptions.map(r=>
-          <li className="subpanel" key={r.accountId}><strong>{r.name}</strong>
-            <ul>{r.issues.map(issue=><li key={issue}>{guidance[issue]}
-              {issue==='unexplained-difference' && <> Difference: {money(r.unexplainedMyrCents)}.</>}
+      {exceptions.some(r => r.issues.includes('missing-statement')) && (
+        <p className="small">A statement is missing for {month}.{' '}
+          <button className="btn ghost sm" type="button" onClick={onImport}>Add missing statement</button>
+        </p>
+      )}
+      {!!exceptions.length && <details className="subpanel">
+        <summary>What couldn’t be verified ({exceptions.length})</summary>
+        <ul className="checkup-accounts" aria-label="Statement details that could not be verified">{exceptions.map(r =>
+          <li key={r.accountId}><strong>{r.name}</strong>
+            <ul>{r.issues.map(issue => <li key={issue}>{guidance[issue]}
+              {issue === 'unexplained-difference' && <> Difference: {money(r.unexplainedMyrCents)}.</>}
             </li>)}</ul>
-          </li>)}</ul>}
+          </li>)}</ul>
+      </details>}
       <h3>Why did my balance change?</h3>
       {reviewRows.length===0 && <p className="muted">No readable statement summary for this month yet. Market estimates are not used here.</p>}
       {reviewRows.map(r=>r.statement && <details className="subpanel" key={r.accountId} style={{marginBlock:8}}>
@@ -64,14 +69,15 @@ export function MonthEndClose({accounts,reports,onImport,onConfirm,now=Date.now(
       {saved && <p role="status" className="small">{unchanged || showSavedOnly
         ? (saved.reviewedWithExceptions ? 'Reviewed report saved with exceptions.' : 'Reviewed report saved.')
         : 'A saved report exists. Check the updated statement data before replacing that report.'}</p>}
-      {!unchanged && !!reported.length && <>
+      {!unchanged && !!reported.length && <details>
+        <summary>Keep a separate copy of this report (optional)</summary>
         {!!exceptions.length && <label className="row" style={{gap:8,marginBlock:10}}>
           <input type="checkbox" checked={acknowledge} onChange={e=>setApprovedDraft(e.currentTarget.checked ? key : '')} />
           I reviewed the exceptions and want to save the report as-is.
         </label>}
         <button type="button" className="btn sm" disabled={!!exceptions.length && !acknowledge}
-          onClick={()=>onConfirm(draft,acknowledge)}>Save reviewed report</button>
-      </>}
+          onClick={()=>onConfirm(draft,acknowledge)}>Save a copy</button>
+      </details>}
       <p className="muted small">Saving a report does not change account balances, make trades or send your PDF anywhere.</p>
     </section>
   );

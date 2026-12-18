@@ -3,7 +3,7 @@ import type { CheckupState, MonthlyCheckupRow } from '../insights/monthlyCheckup
 import './monthly-checkup.css';
 
 const labels: Record<CheckupState, string> = {
-  review: 'Needs review', statement: 'Statement-backed', estimate: 'Estimated', manual: 'Manual',
+  review: 'Check source', statement: 'Statement-backed', estimate: 'Estimated', manual: 'Manual',
 };
 const sources = {
   'broker-statement': 'Broker statement', 'market-estimate': 'Market estimate',
@@ -18,8 +18,8 @@ export function MonthlyCheckup({ rows, base, onReviewAccounts }: {
     <section className="card monthly-checkup" aria-label="Portfolio monthly checkup">
       <header className="checkup-header">
         <div>
-          <h2>Monthly Checkup</h2>
-          <p className="muted">See where each balance comes from, how recent it is, and what to check next.</p>
+          <h2>Balance sources</h2>
+          <p className="muted">See where each balance comes from and when it was updated.</p>
         </div>
         {!!rows.length && <button type="button" className="btn ghost sm" onClick={onReviewAccounts}>View accounts</button>}
       </header>

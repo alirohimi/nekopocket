@@ -106,6 +106,21 @@ export function autoMatchStashAwayStatement(accounts: readonly InvestmentAccount
   return exact.length === 1 ? exact[0].id : '';
 }
 
+/** A recognizable broker alias is a suggestion, never an automatic selection. */
+export function suggestStashAwayStatementAccount(
+  accounts: readonly InvestmentAccount[], statement: StashAwayStatementRecord,
+  assigned: ReadonlySet<string> = new Set(),
+): string {
+  const alias = (name: string) => normalize(name.toLowerCase()
+    .replace(/^stash\s*away\b[\s:–—-]*/, '')
+    .replace(/\s*\(stash\s*away\)$/, ''));
+  const expected = alias(statement.portfolioName);
+  if (!expected) return '';
+  const matches = accounts.filter(a => !a.stashAwayStatement && !a.stashAwayReportPortfolioName &&
+    alias(a.platformName) === expected && applyStashAwayStatement(accounts, a.id, statement).ok);
+  return matches.length === 1 && !assigned.has(matches[0].id) ? matches[0].id : '';
+}
+
 /** Validate every selection against the current vault before returning any updates. */
 export function applyStashAwayStatements(
   accounts: readonly InvestmentAccount[],

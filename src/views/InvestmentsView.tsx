@@ -1403,12 +1403,12 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const hasAccounts = vault.accounts.length > 0;
   const overview = section === 'overview' && hasAccounts;
   const toolOptions: { value: PageSection; label: string }[] = [
-    { value: 'checkup', label: 'Monthly Checkup' },
     { value: 'breakdown', label: 'Portfolio breakdown' },
     { value: 'strategy', label: 'Target allocation' },
     { value: 'tools', label: 'Contributions & auto-invest' },
   ];
   const advancedOptions: { value: PageSection; label: string }[] = [
+    { value: 'checkup', label: 'Statement history' },
     { value: 'rebalancer', label: 'Rebalance new money' },
     { value: 'fire', label: 'Retirement projection' },
   ];
@@ -1494,7 +1494,6 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             <span className="fx-chip">1 {base} = <strong className="pos">{baseToIdr.toFixed(2)}</strong> IDR</span>
           )}
           <span className="fx-chip">Live quotes: <strong>{live.portfolio?.liveQuoteCount ?? 0}</strong></span>
-          <button type="button" className="btn ghost sm" onClick={() => showSection('checkup')}>Monthly Checkup</button>
           {vault.accounts.length > 0 && (
             <button type="button" className="btn ghost sm" onClick={() => openCostBasis()}>
               Import statement
@@ -2950,11 +2949,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       )}
 
       {costOpen && (
-        <Modal title="Import statement / Sync with Broker" onClose={() => setCostOpen(false)}>
-          <p className="small muted" style={{ marginTop: 0 }}>
-            Import a monthly PDF first. If your broker or file format is not supported, use the alternatives below.
-          </p>
-          <StashAwayStatementPreview key={store.scope} accounts={vault.accounts} onConfirm={store.confirmStashAwayStatements} />
+        <Modal title="Import statement" onClose={() => setCostOpen(false)}>
+          <StashAwayStatementPreview key={store.scope} accounts={vault.accounts} onConfirm={store.confirmStashAwayStatements} onDone={() => setCostOpen(false)} />
           <details open={brokerFallbackOpen} onToggle={e=>setBrokerFallbackOpen(e.currentTarget.open)}>
             <summary>Other sync options: screenshot or manual entry</summary>
             <p className="small muted">Manual broker values can be used for market or yield estimates. These are not statement balances.</p>
