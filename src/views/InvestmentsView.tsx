@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { MonthlyCheckup } from '../components/MonthlyCheckup';
+import { MonthEndClose } from '../components/MonthEndClose';
 import { monthlyCheckup } from '../insights/monthlyCheckup';
 import { isPortfolioSection, type PageSection } from '../navigation/portfolioTabs';
 import { brokerSyncChanges, type BrokerSyncDraft } from '../insights/brokerSyncChanges';
@@ -961,6 +962,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   };
 
   const [costOpen, setCostOpen] = useState(false);
+  const [brokerFallbackOpen,setBrokerFallbackOpen]=useState(false);
   const [costDrafts, setCostDrafts] = useState<Record<string, string>>({});
   const [brokerValueDrafts, setBrokerValueDrafts] = useState<Record<string, string>>({});
   const [pnlDrafts, setPnlDrafts] = useState<Record<string, string>>({});
@@ -973,7 +975,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const initialBrokerDrafts = useRef<Record<string, BrokerSyncDraft>>({});
   const [costSaving, setCostSaving] = useState(false);
   const [scanRows, setScanRows] = useState<ParsedBrokerAccountRow[]>([]);
-  const openCostBasis = () => {
+  const openCostBasis = (showFallback = false) => {
+    setBrokerFallbackOpen(showFallback);
     setScanRows([]);
     const seeds: Record<string, string> = {};
     const brokerSeeds: Record<string, string> = {};
@@ -1403,8 +1406,10 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     { value: 'checkup', label: 'Monthly Checkup' },
     { value: 'breakdown', label: 'Portfolio breakdown' },
     { value: 'strategy', label: 'Target allocation' },
-    { value: 'rebalancer', label: 'Rebalance new money' },
     { value: 'tools', label: 'Contributions & auto-invest' },
+  ];
+  const advancedOptions: { value: PageSection; label: string }[] = [
+    { value: 'rebalancer', label: 'Rebalance new money' },
     { value: 'fire', label: 'Retirement projection' },
   ];
 
@@ -1436,6 +1441,14 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             onChange={(value) => showSection(value as PageSection)}
             options={toolOptions}
             aria-label="Portfolio tools"
+          />
+          <ThemedSelect
+            size="nav"
+            value={advancedOptions.some(option => option.value === section) ? section : ''}
+            placeholder="Advanced"
+            onChange={(value) => showSection(value as PageSection)}
+            options={advancedOptions}
+            aria-label="Advanced portfolio tools"
           />
           {overview && (
             <div className="controls-right">
@@ -1484,7 +1497,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
           <button type="button" className="btn ghost sm" onClick={() => showSection('checkup')}>Monthly Checkup</button>
           {vault.accounts.length > 0 && (
             <button type="button" className="btn ghost sm" onClick={() => openCostBasis()}>
-              Match Broker Value
+              Import statement
             </button>
           )}
         </div>
@@ -1608,8 +1621,12 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       )}
 
         {section === 'checkup' && (
-          <MonthlyCheckup rows={monthlyCheckup(vault.accounts, displayPnl ?? [])} base={base}
-            onReviewAccounts={() => showSection('accounts')} />
+          <>
+            <MonthEndClose accounts={vault.accounts} reports={vault.monthCloseReports ?? []}
+              onImport={() => openCostBasis()} onConfirm={store.confirmMonthClose} />
+            <MonthlyCheckup rows={monthlyCheckup(vault.accounts, displayPnl ?? [])} base={base}
+              onReviewAccounts={() => showSection('accounts')} />
+          </>
         )}
         {section === 'rebalancer' && investRows.length === 0 && (
           <p className="empty">Add an investment holding to see how new money would change your allocation.</p>
@@ -2274,7 +2291,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                     {
                                       label: a.accountType === 'robo' ? 'Sync StashAway value & P&L' : 'Use broker value',
                                       icon: IPlus,
-                                      onClick: () => openCostBasis(),
+                                      onClick: () => openCostBasis(true),
                                     },
                                     { label: 'Delete account', danger: true, onClick: () => removeAccount(a.id) },
                                   ]}
@@ -2288,7 +2305,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                   </div>
                                 </div>
                               )}
-                              {(a.accountType === 'robo' || a.accountType === 'cash') && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={openCostBasis} />}
+                              {(a.accountType === 'robo' || a.accountType === 'cash') && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={() => openCostBasis()} />}
                               {line && <div className="small muted">{valuationLabel(line.provenance)}</div>}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (
@@ -2933,11 +2950,14 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       )}
 
       {costOpen && (
-        <Modal title="Sync with Broker / StashAway" onClose={() => setCostOpen(false)}>
+        <Modal title="Import statement / Sync with Broker" onClose={() => setCostOpen(false)}>
           <p className="small muted" style={{ marginTop: 0 }}>
-            Save the value shown by your broker. OmniFlow estimates later changes from market prices and exchange rates. Cash and money market funds use the annual yield you enter.
+            Import a monthly PDF first. If your broker or file format is not supported, use the alternatives below.
           </p>
           <StashAwayStatementPreview key={store.scope} accounts={vault.accounts} onConfirm={store.confirmStashAwayStatements} />
+          <details open={brokerFallbackOpen} onToggle={e=>setBrokerFallbackOpen(e.currentTarget.open)}>
+            <summary>Other sync options: screenshot or manual entry</summary>
+            <p className="small muted">Manual broker values can be used for market or yield estimates. These are not statement balances.</p>
           <div
             className="subpanel"
             style={{
@@ -3139,6 +3159,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             <button className="btn sm" style={{ flex: 1 }} disabled={aiScanning || costSaving || !pendingBrokerChanges.size} onClick={() => void saveCostBasis()}>{costSaving ? 'Saving…' : 'Save'}</button>
             <button className="btn ghost sm" onClick={() => setCostOpen(false)}>Cancel</button>
           </div>
+          </details>
+          {!brokerFallbackOpen && <button type="button" className="btn ghost sm" onClick={() => setCostOpen(false)}>Close</button>}
         </Modal>
       )}
     </>

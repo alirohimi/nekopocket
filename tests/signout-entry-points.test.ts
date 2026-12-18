@@ -16,4 +16,7 @@ describe('sign-out entry points', () => {
   it('leaves no second sign-out button in Settings', () => {
     expect(settingsSrc).not.toContain('void auth.signOut()');
   });
+  it('does not expose a bulk vault reset in Settings', () => {
+    expect(settingsSrc).not.toMatch(/Danger Zone|Erase all data|Reset all data|wipeVault\(|eraseAll\(/i);
+  });
 });

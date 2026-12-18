@@ -52,8 +52,10 @@ import type {
   AutoInvest,
   Contribution,
   CoachThread,
+  MonthCloseDraft,
 } from '../domain/types';
 import { applyStashAwayStatements, type StashAwayStatementPick } from '../insights/stashawayStatementSave';
+import { saveMonthClose } from '../insights/monthEndClose';
 import { emptyVault, healVault, withoutUndefined } from '../domain/seed';
 import { encryptVault, decryptVault, fingerprintSecret, type VaultCipher } from '../security/vault';
 import { getSupabase } from '../services/supabase';
@@ -61,7 +63,7 @@ import { LLMConfig } from '../ai/categorize';
 import { resolveLlmConfig } from '../ai/resolveLlm';
 import { makeEntitlements, DEFAULT_TIER, type Tier } from '../entitlements';
 import { useAuthStore } from '../auth/AuthProvider';
-import { fetchCloudVaultStrict, saveCloudVault, deleteCloudVault, flushVaultKeepalive } from '../services/cloudVault';
+import { fetchCloudVaultStrict, saveCloudVault, flushVaultKeepalive } from '../services/cloudVault';
 import { classReferenceSymbol } from '../services';
 import {
   type LlmPolicyRow,
@@ -175,7 +177,6 @@ export interface VaultStore {
    */
   changePassword: (current: string, next: string) => Promise<void>;
   /** Wipe this user's DB row and reset to first-run. */
-  eraseAll: () => Promise<void>;
 
   // data (no-ops when locked)
   vault: VaultBlob | null;
@@ -211,10 +212,10 @@ export interface VaultStore {
    *  llmKey. One persist. Used by the Settings "Reset all data" button —
    *  the only way to truly reset when orphaned data (e.g. contributions
    *  left behind by an older deleteAccount) keeps the hero P&L showing. */
-  wipeVault: () => Promise<void>;
   /** Patch an existing account (platformName, accountType, deposit). */
   updateAccount: (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports' | 'stashAwayReportPortfolioName'>>) => void;
   confirmStashAwayStatements: (picks: readonly StashAwayStatementPick[]) => void;
+  confirmMonthClose: (draft: MonthCloseDraft, acknowledgeExceptions: boolean) => void;
   addHolding: (input: NewHoldingInput) => string;
   /** Create a StashAway-style allocation portfolio in ONE persist: a robo
    *  account (initialDepositBase = net deposit) + one allocation holding per
@@ -886,30 +887,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [vault, scope, cloudOn, auth],
   );
 
-  const eraseAll = useCallback(async () => {
-    // Drain any in-flight save first so an earlier upsert cannot re-create
-    // the row right after we delete it, and clear cipherRef immediately so
-    // an unload keepalive flush cannot resurrect the old blob.
-    await chainRef.current.catch(() => {});
-    cipherRef.current = null;
-    if (cloudOn) {
-      const deleted = await deleteCloudVault(scope);
-      if (deleted === false) {
-        setError('Could not erase cloud data — please try again.');
-        return;
-      }
-    }
-    if (cloudOn && scope !== 'local') {
-      try { localStorage.removeItem(`ofv:pass:${scope}`); } catch { /* ignore */ }
-    }
-    auth.setAccountPassword('');
-    setVault(null);
-    passRef.current = '';
-    setSyncState('idle');
-    setStatus('creating');
-    setError(null);
-  }, [scope, cloudOn, auth]);
-
   // ---- data mutators (guard: only when unlocked) ----
 
   const addExpense = useCallback(
@@ -1097,34 +1074,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
-  const wipeVault = useCallback((): Promise<void> => {
-    // Drop any cached ciphertext immediately so a pagehide/visibilitychange
-    // keepalive flush while the wiped blob is encrypting never re-sends
-    // the pre-wipe vault.
-    cipherRef.current = null;
-    if (!vaultRef.current) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      setVault((prev) => {
-        if (!prev) {
-          resolve();
-          return prev;
-        }
-        // Preserve user prefs + llmKey (those are settings, not data); wipe
-        // every data array back to an empty state. This clears orphaned
-        // contributions/auto-invests/accounts that a per-account delete may
-        // have left behind, so the hero P&L finally resets to nothing.
-        const next: VaultBlob = {
-          ...emptyVault(prev.prefs),
-          createdAt: prev.createdAt,
-          updatedAt: Date.now(),
-          llmKey: prev.llmKey,
-        };
-        void persist(next).then(resolve, resolve);
-        return next;
-      });
-    });
-  }, [persist]);
-
   const updateAccount = useCallback(
     (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports' | 'stashAwayReportPortfolioName'>>) => {
       setVault((prev) => {
@@ -1191,6 +1140,18 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     [persist, scope],
   );
+
+  const confirmMonthClose = useCallback((draft: MonthCloseDraft, acknowledgeExceptions: boolean) => {
+    setVault(prev => {
+      if (!prev || scopeRef.current !== scope) return prev;
+      const now=Date.now();
+      const saved=saveMonthClose(prev.monthCloseReports ?? [],prev.accounts,draft,acknowledgeExceptions,now);
+      if (!saved) return prev;
+      const next={...prev, monthCloseReports:saved, updatedAt:now};
+      void persist(next);
+      return next;
+    });
+  }, [persist,scope]);
 
   const addHolding = useCallback(
     (input: NewHoldingInput): string => {
@@ -2063,7 +2024,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     unlock,
     lock,
     changePassword,
-    eraseAll,
     vault,
     llmConfig,
     tier,
@@ -2076,9 +2036,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     addCategory,
     addAccount,
     deleteAccount,
-    wipeVault,
     updateAccount,
     confirmStashAwayStatements,
+    confirmMonthClose,
     addHolding,
     addAllocationPortfolio,
     deleteHolding,
