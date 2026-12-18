@@ -92,7 +92,7 @@ export interface StashAwayMonthSummary {
   feesMyrCents: number | null;
 }
 
-export type MonthCloseIssue = 'missing-statement' | 'conflicting-statements' | 'opening-gap' | 'missing-breakdown' | 'unexplained-difference';
+export type MonthCloseIssue = 'balance-only' | 'missing-statement' | 'conflicting-statements' | 'opening-gap' | 'missing-breakdown' | 'unexplained-difference';
 export interface MonthCloseDraft {
   month: string;
   rows: Array<{ accountId: string; name: string; statement: StashAwayMonthSummary | null;

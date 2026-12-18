@@ -4,7 +4,7 @@ import { estimateStatementValue } from './statementValuation';
 
 export type StatementSaveResult =
   | { ok: true; accounts: InvestmentAccount[] }
-  | { ok: false; reason: 'invalid-account' | 'same-or-older' | 'different-portfolio' | 'invalid-statement' };
+  | { ok: false; reason: 'invalid-account' | 'same-or-older' | 'different-portfolio' | 'invalid-statement' | 'conflicting-report' };
 
 const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
 const matchesName = (a: string, b: string) => normalize(a).toLowerCase() === normalize(b).toLowerCase();
@@ -59,8 +59,14 @@ export function applyStashAwayStatement(
   const existing = Array.isArray(account.stashAwayMonthlyReports)
     ? account.stashAwayMonthlyReports.filter(validStashAwayMonthSummary) : [];
   const existingMonth = monthly && existing.find(m => m.month === monthly.month);
-  if (existingMonth && (existingMonth.closingMyrCents !== monthly?.closingMyrCents || !newer)) {
-    return { ok: false, reason: existingMonth.closingMyrCents !== monthly?.closingMyrCents ? 'invalid-statement' : 'same-or-older' };
+  if (existingMonth && monthly) {
+    const same = existingMonth.openingMyrCents === monthly.openingMyrCents &&
+      existingMonth.closingMyrCents === monthly.closingMyrCents &&
+      existingMonth.netCashFlowMyrCents === monthly.netCashFlowMyrCents &&
+      existingMonth.returnMyrCents === monthly.returnMyrCents &&
+      existingMonth.feesMyrCents === monthly.feesMyrCents;
+    if (!same) return { ok: false, reason: 'conflicting-report' };
+    if (!newer) return { ok: false, reason: 'same-or-older' };
   }
   const history = monthly && !existingMonth ? [...existing, monthly]
     .sort((a, b) => b.month.localeCompare(a.month)).slice(0, 24) : undefined;
