@@ -112,13 +112,9 @@ describe('Password reset: RecoveryGate (post-link new-password screen)', () => {
     expect(recSrc).toMatch(/store\.createVault\(/);
   });
 
-  it('offers a two-tap armed erase for an unrecoverable old vault', () => {
-    // The old ciphertext is encrypted under the OLD key — by design there
-    // is no server-side recovery. The only escape is an explicit,
-    // double-confirmed wipe (same pattern as Settings Danger Zone).
-    expect(recSrc).toMatch(/eraseArmed/);
-    expect(recSrc).toMatch(/store\.eraseAll\(\)/);
-    expect(recSrc).toMatch(/store\.createVault\(/);
+  it('never offers a destructive action when the old encrypted vault cannot open', () => {
+    expect(recSrc).toContain('Keep my data and sign out');
+    expect(recSrc).not.toMatch(/eraseAll\(|startFresh|Erase old data/);
   });
 
   it('gates on a minimum 6-char password (auth rule) + confirmation match', () => {
@@ -131,18 +127,11 @@ describe('Password reset: RecoveryGate (post-link new-password screen)', () => {
   });
 });
 
-describe('Password reset: VaultGate "start fresh" escape hatch', () => {
-  it('a wrong-password lock in cloud mode offers an explicit erase-and-recreate path', () => {
-    // Only shown when a cloud session exists (local-only has no account to
-    // reset) AND the last attempt failed (don't tempt users mid-typing).
+describe('Password reset: VaultGate safeguards', () => {
+  it('gives non-destructive guidance after a password mismatch', () => {
     expect(vaultGateSrc).toMatch(/auth\.cloudAvailable/);
-    // Wipes the cloud row + local cache; the 'creating' screen then
-    // collects a new password.
-    expect(vaultGateSrc).toMatch(/eraseAll\(\)/);
-    // Two-tap armed confirmation, matching the Settings Danger Zone pattern.
-    expect(vaultGateSrc).toMatch(/eraseArmed/);
-    // Honest copy: the existing encrypted data cannot be recovered.
-    expect(vaultGateSrc).toMatch(/cannot be recovered|can.t be recovered|irreversible/i);
+    expect(vaultGateSrc).not.toMatch(/eraseAll\(|Erase my data/);
+    expect(vaultGateSrc).toContain('No data has been erased');
   });
 
   it('stays consistent with the existing gate contract (unchanged strings)', () => {

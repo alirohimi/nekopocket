@@ -12,16 +12,8 @@
 //                         it. Done.
 //        - 'creating'  -> no vault row existed for this account yet: create a
 //                         fresh one under the new key. Done.
-//        - 'locked'    -> the row exists but was encrypted under the OLD
-//                         password; the new key cannot open it (zero-trust:
-//                         no server-side recovery). Offer an explicit, two-tap
-//                         "erase and start fresh" (wipe the row + new vault).
-//        - 'unavailable' -> DB unreachable; retry when back online.
-//
-// Zero-trust consequence, stated plainly to the user: once you set a new
-// password you can only keep your existing data if that new key happens to
-// open it (it won't, since it was made under the old key). The only escape
-// from truly-forgotten-data is to erase it — irreversible by design.
+//        - 'locked'    -> keep the existing encrypted vault intact and offer sign-out.
+//        - 'unavailable' -> retry when back online.
 // ============================================================================
 
 import { useId, useState, type FormEvent } from 'react';
@@ -30,7 +22,7 @@ import { useVaultStore } from '../store/store';
 import { ILock, IShield } from '../icons';
 
 type Stage = 'set' | 'reconcile';
-type ReconcileResult = 'idle' | 'escape' | 'unavailable';
+type ReconcileResult = 'idle' | 'preserved' | 'unavailable';
 
 export function RecoveryGate({ onDone }: { onDone: () => void }) {
   const auth = useAuthStore();
@@ -42,7 +34,6 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [eraseArmed, setEraseArmed] = useState(false);
   const [acceptedVaultRisk, setAcceptedVaultRisk] = useState(false);
   const warningId = useId();
 
@@ -70,9 +61,9 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
       return;
     }
     // 'locked': the row exists but the new key cannot open it (it was made
-    // under the old password). Zero-trust: the only escape is erase+recreate.
+    // under the old password). Leave the existing ciphertext untouched.
     setStage('reconcile');
-    setResult('escape');
+    setResult('preserved');
   };
 
   const reconcileAfterReset = async () => {
@@ -129,7 +120,6 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
     if (busy) return;
     setBusy(true);
     setErr(null);
-    setEraseArmed(false);
     try {
       // End only the recovery session. Another device may still have
       // the original vault unlocked; do not sign that device out.
@@ -138,29 +128,6 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
       setErr(ex instanceof Error ? ex.message : String(ex));
     } finally {
       setBusy(false);
-    }
-  };
-
-  // Step 3 (escape): two-tap armed wipe of the unrecoverable row, then a
-  // fresh vault under the current password (same pattern as the Settings
-  // danger zone).
-  const startFresh = async () => {
-    if (busy) return;
-    if (!eraseArmed) {
-      setEraseArmed(true);
-      return;
-    }
-    setBusy(true);
-    setErr(null);
-    try {
-      await store.eraseAll();
-      await store.createVault(pw);
-      finish();
-    } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : String(ex));
-    } finally {
-      setBusy(false);
-      setEraseArmed(false);
     }
   };
 
@@ -225,7 +192,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
   }
 
   // ------------------------------------------------------------------
-  // Stage 2/3: reconcile result (unrecoverable-data escape, or DB retry).
+  // Stage 2: preserve the encrypted data or retry.
   // ------------------------------------------------------------------
   return (
     <div className="gate">
@@ -259,26 +226,13 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
             <button type="button" className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => void leaveRecovery()}>
               Keep my data and sign out
             </button>
-            <button
-              className={`btn danger sm${eraseArmed ? ' active' : ''}`}
-              style={{ width: '100%', marginTop: 8 }}
-              disabled={busy}
-              onClick={() => void startFresh()}
-            >
-              {busy
-                ? 'Erasing…'
-                : eraseArmed
-                  ? 'Tap again to erase everything (irreversible)'
-                  : 'Erase old data and start fresh'}
-            </button>
           </>
         )}
 
         <div className="err" role="status">{err ?? ''}</div>
 
         <p className="muted small" style={{ marginTop: 14 }}>
-          <IShield size={13} /> Erasing is permanent: your old ciphertext was
-          keyed to your previous password and cannot be recovered.
+          <IShield size={13} /> The previous password is required to open data encrypted under it.
         </p>
       </div>
     </div>

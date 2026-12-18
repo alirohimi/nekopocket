@@ -258,9 +258,6 @@ function Shell() {
           <>
             <div className="page-head"><h1 className="page-title">More</h1></div>
             <div className="more">
-              <div className="card more-card more-featured-card">
-                <MoreRow item={moreItem('coach')} featured onOpen={openTab} />
-              </div>
               <div className="more-group-label">Planning</div>
               <div className="card more-card">
                 <MoreRow item={moreItem('emergency')} onOpen={openTab} />
@@ -269,6 +266,10 @@ function Shell() {
               <div className="card more-card">
                 <MoreRow item={moreItem('settings')} onOpen={openTab} />
               </div>
+              <details className="card more-card">
+                <summary>Advanced</summary>
+                <MoreRow item={moreItem('coach')} onOpen={openTab} />
+              </details>
             </div>
           </>
         )}

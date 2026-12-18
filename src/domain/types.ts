@@ -92,6 +92,17 @@ export interface StashAwayMonthSummary {
   feesMyrCents: number | null;
 }
 
+export type MonthCloseIssue = 'missing-statement' | 'conflicting-statements' | 'opening-gap' | 'missing-breakdown' | 'unexplained-difference';
+export interface MonthCloseDraft {
+  month: string;
+  rows: Array<{ accountId: string; name: string; statement: StashAwayMonthSummary | null;
+    changeMyrCents: number | null; unexplainedMyrCents: number | null; issues: MonthCloseIssue[] }>;
+}
+export interface SavedMonthClose extends MonthCloseDraft {
+  reviewedAt: number;
+  reviewedWithExceptions: boolean;
+}
+
 /** A reviewed snapshot from an imported StashAway Malaysia PDF. */
 export interface StashAwayStatementRecord {
   portfolioName: string;
@@ -546,6 +557,7 @@ export interface VaultBlob {
   categories: Category[];
   accounts: InvestmentAccount[];
   holdings: InvestmentHolding[];
+  monthCloseReports?: SavedMonthClose[];
   prefs: UserPreferences;
   // Optional BYOK LLM key, stored encrypted INSIDE the vault (re-decrypted
   // per session with the passphrase). Empty string when not set.

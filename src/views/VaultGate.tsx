@@ -5,8 +5,7 @@
 //   - First run / returning user who just signed in: auto-creates or auto-
 //     unlocks in-memory (no screen shown).
 //   - Page refresh / manual lock: shows the one-field unlock screen.
-//   - No vault row under the account yet (fresh account, or the data was
-//     just erased on a session without the key in memory): shows the
+//   - No vault row under the account yet: shows the
 //     "Set up your vault" screen — without this the user would spin forever.
 //   - DB unreachable: shows a retry screen.
 // ============================================================================
@@ -19,14 +18,10 @@ import { IShield, ILock } from '../icons';
 
 export function VaultGate({ onReady }: { onReady: () => void }) {
   const auth = useAuthStore();
-  const { status, error, unlock, createVault, eraseAll } = useVaultStore();
+  const { status, error, unlock, createVault } = useVaultStore();
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [localErr, setLocalErr] = useState<string | null>(null);
-  // Two-tap armed "start fresh" for the wrong-password escape hatch (cloud).
-  const [eraseArmed, setEraseArmed] = useState(false);
-  const [erasing, setErasing] = useState(false);
-
   // DB unreachable (network / PostgREST down) — show retry, never wipe.
   if (status === 'unavailable') {
     return (
@@ -73,11 +68,8 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
     );
   }
 
-  // 'creating': no vault row under this account yet — either a brand-new
-  // account or the data was just erased (Settings → Danger zone) on a
-  // session that no longer holds the key in memory (after a refresh the
-  // auto-create effect cannot fire, so this screen is the recovery path:
-  // pick a password and a fresh encrypted vault is created and synced).
+  // A new account has no existing encrypted row. The store rechecks this
+  // before creating a vault so password changes cannot overwrite old data.
   if (status === 'creating') {
     const submit = async () => {
       setLocalErr(null);
@@ -97,8 +89,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
           <div className="emblem"><IShield size={40} /></div>
           <h1>Set up your vault</h1>
           <p>
-            This account has no data yet, or it was just erased. Pick a
-            password to create a fresh encrypted vault — you will use it to
+            This account has no data yet. Pick a password to create a fresh encrypted vault — you will use it to
             unlock on every new session.
           </p>
           <label className="field">
@@ -173,53 +164,10 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
 
         <div className="err">{localErr ?? error ?? ''}</div>
 
-        {/*
-          Wrong-password escape hatch (cloud only, shown only after a failed
-          attempt — e.g. you reset the account password elsewhere and the old
-          ciphertext can no longer be opened). Zero-trust: the existing
-          encrypted data is then unrecoverable, so the only escape is an
-          explicit two-tap wipe of the row and a fresh vault, which the
-          'creating' screen above will collect the new password for. Same
-          armed pattern as the Settings danger zone.
-        */}
         {auth.cloudAvailable && (localErr ?? error) && (
           <div className="notice" style={{ marginTop: 12 }}>
-            <p style={{ margin: '0 0 10px' }}>
-              Still can't unlock? If you reset this account's password
-              elsewhere, your old encrypted data <strong>cannot be
-              recovered</strong> — the key no longer matches. You can erase
-              it and start fresh.
-            </p>
-            <button
-              className={`btn danger sm${eraseArmed ? ' active' : ''}`}
-              style={{ width: '100%' }}
-              disabled={erasing}
-              onClick={async () => {
-                if (!eraseArmed) {
-                  setEraseArmed(true);
-                  return;
-                }
-                setErasing(true);
-                setLocalErr(null);
-                try {
-                  // Wipe the row (cloud + local); the status flips to
-                  // 'creating' and the "Set up your vault" screen above
-                  // collects a new password.
-                  await eraseAll();
-                  setEraseArmed(false);
-                } catch (e) {
-                  setLocalErr(e instanceof Error ? e.message : String(e));
-                } finally {
-                  setErasing(false);
-                }
-              }}
-            >
-              {erasing
-                ? 'Erasing…'
-                : eraseArmed
-                  ? 'Tap again to erase and start fresh (irreversible)'
-                  : 'Erase my data and start fresh'}
-            </button>
+            No data has been erased. If you reset your password recently, try the password that originally encrypted this vault.
+            If another device is still unlocked, keep it open and export a backup there.
           </div>
         )}
 

@@ -1,5 +1,5 @@
 // ============================================================================
-// Settings — preferences, BYOK LLM keys, security, data, danger zone.
+// Settings — preferences, BYOK LLM keys, security and data exports.
 // ============================================================================
 
 import { useEffect, useState } from 'react';
@@ -36,24 +36,6 @@ export function SettingsView() {
   const [pwNext2, setPwNext2] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMsg, setPwMsg] = useState<string | null>(null);
-
-  // Danger zone: two-tap armed confirmation. No native dialog — iOS standalone
-  // PWAs silently swallow window.confirm(), which made this button a no-op in
-  // the installed app. Mirrors the DelButton armed-destructive pattern.
-  const [eraseArmed, setEraseArmed] = useState(false);
-  const [wipeArmed, setWipeArmed] = useState(false);
-  const [dangerBusy, setDangerBusy] = useState(false);
-  const [dangerMsg, setDangerMsg] = useState<string | null>(null);
-  useEffect(() => {
-    if (!eraseArmed) return;
-    const t = window.setTimeout(() => setEraseArmed(false), 2500);
-    return () => window.clearTimeout(t);
-  }, [eraseArmed]);
-  useEffect(() => {
-    if (!wipeArmed) return;
-    const t = window.setTimeout(() => setWipeArmed(false), 2500);
-    return () => window.clearTimeout(t);
-  }, [wipeArmed]);
 
   // ---- admin: single shared AI model + member directory. Only the 0003
   // platform-default row matters; there is no per-user BYOK or per-user
@@ -439,66 +421,7 @@ export function SettingsView() {
               The vault key is derived from your password.
             </p>
           </div>
-          <div className="card" style={{ borderColor: 'color-mix(in srgb, var(--bad) 25%, var(--card-border))' }}>
-            <h2 style={{ margin: '0 0 12px', fontSize: 16, color: 'var(--bad)' }}>Danger Zone</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
-              <div>
-                <button
-                  className={`btn danger sm${eraseArmed ? ' active' : ''}`}
-                  disabled={dangerBusy}
-                  onClick={() => {
-                    if (eraseArmed) {
-                      setEraseArmed(false);
-                      setDangerBusy(true);
-                      setDangerMsg(null);
-                      void store.eraseAll().finally(() => setDangerBusy(false));
-                    } else {
-                      setEraseArmed(true);
-                    }
-                  }}
-                  style={eraseArmed ? { background: 'var(--bad)', color: '#fff', borderColor: 'var(--bad)' } : undefined}
-                >
-                  {eraseArmed ? 'Tap again to erase everything' : 'Erase all data'}
-                </button>
-                {!eraseArmed && (
-                  <div className="small muted" style={{ marginTop: 6 }}>
-                    Removes the vault, portfolio, and sync row from this device. No undo.
-                  </div>
-                )}
-              </div>
 
-              <div>
-                <button
-                  className={`btn danger sm${wipeArmed ? ' active' : ''}`}
-                  disabled={dangerBusy}
-                  onClick={() => {
-                    if (wipeArmed) {
-                      setWipeArmed(false);
-                      setDangerBusy(true);
-                      setDangerMsg(null);
-                      void store
-                        .wipeVault()
-                        .then(() => setDangerMsg('All data cleared.'))
-                        .catch(() => setDangerMsg('Reset failed — please try again.'))
-                        .finally(() => setDangerBusy(false));
-                    } else {
-                      setWipeArmed(true);
-                    }
-                  }}
-                >
-                  {dangerBusy ? 'Clearing data…' : wipeArmed ? 'Tap again to reset all data (stay signed in)' : 'Reset all data'}
-                </button>
-                {!wipeArmed && (
-                  <div className="small muted" style={{ marginTop: 6 }}>
-                    Wipes accounts, holdings, contributions, budgets, and goals but
-                    keeps you signed in. Use this when the portfolio won&apos;t empty
-                    after deleting accounts.
-                  </div>
-                )}
-              </div>
-              {dangerMsg && <div className="small muted">{dangerMsg}</div>}
-            </div>
-          </div>
         </div>
 
         {store.isAdminUser && auth.cloudAvailable && auth.user && (
