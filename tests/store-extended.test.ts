@@ -562,12 +562,12 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
         separate = store.addAccount({ platformName: 'Separate brokerage', accountType: 'robo' });
       });
       await act(async () => {
-        store.confirmStashAwayStatement(matching, {
+        store.confirmStashAwayStatements([{ accountId: matching, statement: {
           portfolioName: 'Example review', statementUsdMyr: 4.1,
           anchor: { asOf: '2025-11-30', verifiedMyr: 369,
             holdings: [{ securityId: 'TEST', currency: 'USD', units: 2 }],
             cash: [{ currency: 'USD', amount: 10 }] },
-        });
+        } }]);
       });
       await waitFor(async () => {
         const owned = cloudRef.saves.filter(s => s.userId === user);

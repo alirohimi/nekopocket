@@ -52,9 +52,8 @@ import type {
   AutoInvest,
   Contribution,
   CoachThread,
-  StashAwayStatementRecord,
 } from '../domain/types';
-import { applyStashAwayStatement } from '../insights/stashawayStatementSave';
+import { applyStashAwayStatements, type StashAwayStatementPick } from '../insights/stashawayStatementSave';
 import { emptyVault, healVault, withoutUndefined } from '../domain/seed';
 import { encryptVault, decryptVault, fingerprintSecret, type VaultCipher } from '../security/vault';
 import { getSupabase } from '../services/supabase';
@@ -215,7 +214,7 @@ export interface VaultStore {
   wipeVault: () => Promise<void>;
   /** Patch an existing account (platformName, accountType, deposit). */
   updateAccount: (id: string, patch: Partial<Omit<InvestmentAccount, 'id' | 'baseCurrencyValue' | 'lastUpdated' | 'stashAwayStatement' | 'stashAwayMonthlyReports' | 'stashAwayReportPortfolioName'>>) => void;
-  confirmStashAwayStatement: (id: string, statement: StashAwayStatementRecord) => void;
+  confirmStashAwayStatements: (picks: readonly StashAwayStatementPick[]) => void;
   addHolding: (input: NewHoldingInput) => string;
   /** Create a StashAway-style allocation portfolio in ONE persist: a robo
    *  account (initialDepositBase = net deposit) + one allocation holding per
@@ -1178,14 +1177,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
-  const confirmStashAwayStatement = useCallback(
-    (id: string, statement: StashAwayStatementRecord) => {
+  const confirmStashAwayStatements = useCallback(
+    (picks: readonly StashAwayStatementPick[]) => {
       setVault(prev => {
         if (!prev || scopeRef.current !== scope) return prev;
         // Recheck against the current vault, not a preview's stale data.
-        const result = applyStashAwayStatement(prev.accounts, id, statement);
-        if (!result.ok) return prev;
-        const next = { ...prev, accounts: result.accounts, updatedAt: Date.now() };
+        const result = applyStashAwayStatements(prev.accounts, picks);
+        if (!result.ok || !result.saved) return prev;
+        const next = { ...prev, accounts: [...result.accounts], updatedAt: Date.now() };
         void persist(next);
         return next;
       });
@@ -2079,7 +2078,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     deleteAccount,
     wipeVault,
     updateAccount,
-    confirmStashAwayStatement,
+    confirmStashAwayStatements,
     addHolding,
     addAllocationPortfolio,
     deleteHolding,

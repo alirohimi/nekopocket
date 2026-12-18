@@ -2937,7 +2937,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
           <p className="small muted" style={{ marginTop: 0 }}>
             Save the value shown by your broker. OmniFlow estimates later changes from market prices and exchange rates. Cash and money market funds use the annual yield you enter.
           </p>
-          <StashAwayStatementPreview key={store.scope} accounts={vault.accounts} onConfirm={store.confirmStashAwayStatement} />
+          <StashAwayStatementPreview key={store.scope} accounts={vault.accounts} onConfirm={store.confirmStashAwayStatements} />
           <div
             className="subpanel"
             style={{
