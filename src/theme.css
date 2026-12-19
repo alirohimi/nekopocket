@@ -1859,6 +1859,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   cursor: pointer;
 }
 .agent-launcher img { display: block; pointer-events: none; }
+.agent-launcher-label { display: none; }
 @media (hover: hover) {
   .agent-launcher:hover { box-shadow: 0 8px 24px #6445e299, inset 0 1px 0 #ffffff55; }
 }
@@ -1883,8 +1884,42 @@ body:has(.agent-dialog[open]) { overflow: hidden; }
 .agent-dialog[open] { display: flex; flex-direction: column; }
 .agent-dialog::backdrop { background: rgba(2, 6, 23, .48); }
 .agent-dialog .toasts { position: absolute; top: 50px; bottom: auto; padding-inline: 8px; }
-.agent-dialog-bar { display: flex; justify-content: flex-end; padding: 3px 8px; }
-.agent-dialog-bar button { width: 44px; height: 44px; }
+.agent-dialog-bar { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 3px; padding: 6px 8px; }
+.agent-dialog-bar .gem-icon-btn { width: 44px; height: 44px; }
+.agent-quick-actions { display: flex; flex: 1; flex-wrap: wrap; gap: 4px; }
+.agent-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--accent-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.agent-shortcut .ico { color: var(--accent); flex: none; }
+.agent-shortcut:hover { border-color: var(--accent); }
+.agent-dialog.expanded {
+  inset: max(4px, env(safe-area-inset-top, 0px)) max(4px, env(safe-area-inset-right, 0px))
+    max(4px, env(safe-area-inset-bottom, 0px)) max(4px, env(safe-area-inset-left, 0px));
+  margin: auto;
+  width: auto;
+  height: auto;
+  max-width: 1120px;
+  max-height: 960px;
+}
+@media (max-width: 359px) {
+  .agent-shortcut { gap: 3px; padding-inline: 5px; font-size: 12px; }
+  .agent-shortcut .ico { width: 14px; }
+  .agent-dialog-bar { gap: 0; padding-inline: 4px; }
+}
 .agent-dialog .gem-shell { flex: 1; min-height: 0; height: auto; border: 0; border-radius: 0; box-shadow: none; }
 .agent-dialog .gem-head { padding: 6px 10px; }
 .agent-dialog .gem-head-left, .agent-dialog .gem-head-right { gap: 4px; }
@@ -1900,6 +1935,16 @@ body:has(.agent-dialog[open]) { overflow: hidden; }
 .agent-dialog .gem-sidebar.open { visibility: visible; width: min(272px, 90%); transform: none; }
 .agent-dialog .gem-mobile-only { display: inline-grid; }
 @media (min-width: 768px) {
-  .agent-launcher { bottom: max(22px, env(safe-area-inset-bottom, 0px)); }
-  .agent-dialog { bottom: max(22px, env(safe-area-inset-bottom, 0px)); height: min(660px, calc(100dvh - 44px)); }
+  .agent-launcher {
+    bottom: max(22px, env(safe-area-inset-bottom, 0px));
+    display: inline-flex;
+    gap: 8px;
+    padding-inline: 12px 16px;
+    width: auto;
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+  }
+  .agent-launcher-label { display: inline; }
+  .agent-dialog:not(.expanded) { bottom: max(22px, env(safe-area-inset-bottom, 0px)); height: min(660px, calc(100dvh - 44px)); }
 }

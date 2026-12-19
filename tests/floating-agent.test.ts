@@ -9,7 +9,7 @@ let root: Root;
 const button = (label: string) => [...mount.querySelectorAll('button')].find(
   (control) => (control.getAttribute('aria-label') || control.textContent?.trim()) === label,
 );
-const launch = () => button('Open NekoPocket Agent');
+const launch = () => button('Ask Neko: open NekoPocket Agent');
 const panel = () => mount.querySelector<HTMLDialogElement>('dialog[aria-label="NekoPocket Agent"]');
 const click = async (el: HTMLElement | undefined) => {
   expect(el).toBeDefined();
@@ -61,4 +61,41 @@ it('keeps the app name and status readable as one labelled brand block', async (
   expect(brand?.querySelector('.topbar-brand-mark img')?.getAttribute('alt')).toBe('');
   expect(brand?.querySelector('h1')?.textContent).toBe('NekoPocket');
   expect(brand?.querySelector('[role="status"]')?.textContent).toContain('Temporary session');
+});
+
+it('expands the same draft and offers both capture actions without a duplicate Coach row', async () => {
+  await click(button('Start session'));
+  await click(button('More'));
+  expect(mount.querySelector('.more')?.textContent).not.toContain('Coach');
+  expect(mount.querySelector('.more')?.textContent).toContain('Settings');
+  expect(launch()?.textContent).toContain('Ask Neko');
+  await click(launch());
+  const textarea = panel()!.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Keep this draft');
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(button('Expand chat'));
+  expect(panel()?.classList.contains('expanded')).toBe(true);
+  expect(panel()?.querySelector('textarea')).toBe(textarea);
+  expect(textarea.value).toBe('Keep this draft');
+  expect(window.location.search).toBe('?page=more');
+  await click(button('Collapse chat'));
+  expect(panel()?.classList.contains('expanded')).toBe(false);
+
+  await click(button('Scan receipt'));
+  expect(panel()?.open).toBe(false);
+  expect(window.location.search).toBe('?page=expenses');
+  expect(mount.querySelector('main')?.textContent).toContain('Scan a receipt or payment screenshot');
+  expect(document.activeElement).toBe(mount.querySelector('[data-receipt-picker]'));
+
+  await click(launch());
+  expect(panel()?.querySelector('textarea')?.value).toBe('Keep this draft');
+  await click(button('Log expense'));
+  expect(panel()?.open).toBe(false);
+  expect(window.location.search).toBe('?page=expenses');
+  const amount = mount.querySelector('main input[type="number"]');
+  expect(amount?.closest('[hidden]')).toBeNull();
+  expect(document.activeElement).toBe(amount);
+  expect(mount.querySelector('main')?.textContent).toContain('Save expense');
 });

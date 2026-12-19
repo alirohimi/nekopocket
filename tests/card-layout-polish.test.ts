@@ -73,7 +73,7 @@ describe('Card layout polish — Portfolio controls', () => {
 
 describe('Card layout polish — More menu', () => {
   it('groups items with descriptions instead of one bare list', () => {
-    expect(appSrc).toContain('Ask about your spending, holdings and plan');
+    expect(appSrc).not.toContain("moreItem('coach')");
     expect(appSrc).toContain('Your essentials buffer and coverage');
     expect(appSrc).toContain("Track what you're saving toward");
     expect(appSrc).toContain('Preferences, sync, export and security');

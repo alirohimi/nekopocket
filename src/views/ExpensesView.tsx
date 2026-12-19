@@ -38,8 +38,9 @@ const DIR_LABELS: Record<SortKey, Record<SortDir, string>> = {
 
 type CaptureTab = 'manual' | 'ocr' | 'pdf';
 export type ActivityEntry = CaptureTab | 'history';
+export type ExpenseShortcut = { mode: 'manual' | 'ocr' };
 
-export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: ActivityEntry }) {
+export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialCapture?: ActivityEntry; shortcut?: ExpenseShortcut }) {
   const store = useVaultStore();
   const { toast } = useToast();
   const { vault } = store;
@@ -49,9 +50,25 @@ export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: A
 
   const [captureTab, setCaptureTab] = useState<CaptureTab>(initialCapture === 'history' ? 'manual' : vault.pendingImport ? 'pdf' : initialCapture);
   const historyRef = useRef<HTMLHeadingElement>(null);
+  const captureRef = useRef<HTMLDivElement>(null);
+  const focusedShortcut = useRef<ExpenseShortcut>();
   useEffect(() => {
     if (initialCapture === 'history') historyRef.current?.focus();
   }, [initialCapture]);
+
+  useEffect(() => {
+    if (!shortcut || focusedShortcut.current === shortcut) return;
+    if (captureTab !== shortcut.mode) {
+      setCaptureTab(shortcut.mode);
+      return;
+    }
+    const selector = shortcut.mode === 'ocr' ? '[data-receipt-picker]' : 'input[type="number"]';
+    const destination = captureRef.current?.querySelector<HTMLElement>(selector);
+    if (destination) {
+      destination.focus();
+      focusedShortcut.current = shortcut;
+    }
+  }, [captureTab, shortcut]);
 
   // Receipt capture populates the same form used for typed entries.
   const fileRef = useRef<HTMLInputElement>(null);
@@ -517,7 +534,7 @@ export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: A
       </div>
 
       <div className="page-stack">
-      <div className="card activity-capture">
+      <div className="card activity-capture" ref={captureRef}>
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
           <div className="subtabs" style={{ marginBottom: 0 }}>
             <button
@@ -560,7 +577,7 @@ export function ExpensesView({ initialCapture = 'manual' }: { initialCapture?: A
             </p>
             <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }}
               onChange={(e) => e.target.files?.[0] && void runOcr(e.target.files[0])} />
-            <button className="btn ghost sm" disabled={ocrBusy} onClick={() => fileRef.current?.click()}>
+            <button className="btn ghost sm" data-receipt-picker disabled={ocrBusy} onClick={() => fileRef.current?.click()}>
               <IScan size={15} />
               {ocrBusy ? `OCR ${ocrProgress != null ? ocrProgress + '%' : '…'}` : 'Choose image'}
             </button>

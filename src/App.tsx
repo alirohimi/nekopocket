@@ -13,7 +13,7 @@ import { EmergencyPanel } from './views/EmergencyPanel';
 import { SavingsGoalsPanel } from './views/SavingsGoalsPanel';
 import { RecoveryGate } from './views/RecoveryGate';
 import { DashboardView } from './views/DashboardView';
-import { ExpensesView, type ActivityEntry } from './views/ExpensesView';
+import { ExpensesView, type ActivityEntry, type ExpenseShortcut } from './views/ExpensesView';
 import { appTabUrl, isRememberablePortfolioSection, type PageSection } from './navigation/portfolioTabs';
 import { InvestmentsView } from './views/InvestmentsView';
 import { SettingsView } from './views/SettingsView';
@@ -22,10 +22,9 @@ import { FloatingAgent } from './components/FloatingAgent';
 import { currencyInfo } from './domain/enums';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignOutButton } from './components/SignOutButton';
-import { IHome, IWallet, ITrend, IGear, ILock, ICoach, ISun, IMoon, IDots, IShield, IChevron } from './icons';
+import { IHome, IWallet, ITrend, IGear, ILock, ISun, IMoon, IDots, IShield, IChevron } from './icons';
 
 const MORE_ITEMS = [
-  { id: 'coach', label: 'Coach', ico: ICoach, blurb: 'Ask about your spending, holdings and plan' },
   { id: 'emergency', label: 'Emergency fund', ico: IShield, blurb: 'Your essentials buffer and coverage' },
   { id: 'goals', label: 'Savings goals', ico: IWallet, blurb: "Track what you're saving toward" },
   { id: 'settings', label: 'Settings', ico: IGear, blurb: 'Preferences, sync, export and security' },
@@ -33,7 +32,7 @@ const MORE_ITEMS = [
 
 type MoreTab = (typeof MORE_ITEMS)[number]['id'];
 type PrimaryTab = 'dashboard' | 'expenses' | 'investments' | 'more';
-type Tab = PrimaryTab | MoreTab;
+type Tab = PrimaryTab | MoreTab | 'coach';
 
 const TABS = [
   { id: 'dashboard', label: 'Home', ico: IHome },
@@ -72,7 +71,7 @@ function Shell() {
   const auth = useAuthStore();
   const readTab = (): Tab => {
     const value = new URLSearchParams(window.location.search).get('page');
-    return [...TABS, ...MORE_ITEMS].some((item) => item.id === value) ? value as Tab : 'dashboard';
+    return value === 'coach' || [...TABS, ...MORE_ITEMS].some((item) => item.id === value) ? value as Tab : 'dashboard';
   };
   const [tab, setTab] = useState<Tab>(readTab);
   const lastPortfolio = useRef<{ scope: string; section: PageSection }>();
@@ -86,9 +85,11 @@ function Shell() {
   }, []);
   const [initialCapture, setInitialCapture] = useState<ActivityEntry>('manual');
   const [coachPrompt, setCoachPrompt] = useState('');
-  const activeTab = MORE_ITEMS.some(({ id }) => id === tab) ? 'more' : tab;
+  const [expenseShortcut, setExpenseShortcut] = useState<ExpenseShortcut>();
+  const activeTab = tab === 'coach' || MORE_ITEMS.some(({ id }) => id === tab) ? 'more' : tab;
   const openTab = (next: Tab) => {
     setInitialCapture('manual');
+    setExpenseShortcut(undefined);
     setCoachPrompt('');
     const previous = lastPortfolio.current;
     const url = appTabUrl(new URL(window.location.href), next, previous?.scope === store.scope ? previous.section : undefined);
@@ -99,6 +100,11 @@ function Shell() {
     openTab(next);
     if (next === 'expenses') setInitialCapture('history');
     if (next === 'coach') setCoachPrompt('Explain my spending this month.');
+  };
+  const openAgentCapture = (mode: ExpenseShortcut['mode']) => {
+    openTab('expenses');
+    setInitialCapture(mode);
+    setExpenseShortcut({ mode });
   };
   const openImport = () => {
     openTab('expenses');
@@ -251,7 +257,7 @@ function Shell() {
           <ErrorBoundary context="Home"><DashboardView onOpenTab={openFromHome} onImport={openImport} /></ErrorBoundary>
         )}
         {tab === 'expenses' && (
-          <ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} /></ErrorBoundary>
+          <ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} shortcut={expenseShortcut} /></ErrorBoundary>
         )}
         {tab === 'investments' && (
           <ErrorBoundary context="Portfolio"><InvestmentsView key={store.scope} onSectionChange={rememberPortfolioSection} /></ErrorBoundary>
@@ -268,10 +274,6 @@ function Shell() {
               <div className="card more-card">
                 <MoreRow item={moreItem('settings')} onOpen={openTab} />
               </div>
-              <details className="card more-card">
-                <summary>Advanced</summary>
-                <MoreRow item={moreItem('coach')} onOpen={openTab} />
-              </details>
             </div>
           </>
         )}
@@ -307,7 +309,7 @@ function Shell() {
           </button>
         ))}
       </nav>
-      {tab !== 'coach' && <FloatingAgent key={store.scope} />}
+      {tab !== 'coach' && <FloatingAgent key={store.scope} onCapture={openAgentCapture} />}
     </div>
   );
 }
