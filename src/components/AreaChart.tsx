@@ -33,6 +33,8 @@ interface AreaChartProps {
   fmtDate: (at: number) => string;
   /** height in px of the plot area (excludes label rows). */
   height?: number;
+  /** Show change between the first and last saved snapshots in the active range. */
+  showRangeChange?: boolean;
 }
 
 /** Period window options for the leading tabs. */
@@ -64,7 +66,7 @@ function smoothPath(pts: [number, number][], tension = 0.8): string {
   return d.join(' ');
 }
 
-export function AreaChart({ points, fmt, fmtDate, height = 150 }: AreaChartProps) {
+export function AreaChart({ points, fmt, fmtDate, height = 150, showRangeChange = false }: AreaChartProps) {
   // Default: the smallest (tightest) window that still holds >=2 points, so a
   // fresh vault with a few days of data opens zoomed in, not flat. Computed
   // from the CURRENT points on mount; if the data later shifts it simply
@@ -139,42 +141,17 @@ export function AreaChart({ points, fmt, fmtDate, height = 150 }: AreaChartProps
     return best;
   };
 
-  if (!geo) {
-    // Fewer than 2 points in the selected window. This happens when the user
-    // picks a tight period (e.g. 7d) but net worth was only captured sparsely.
-    // Show a period-aware hint rather than silently pretending to be "All".
-    const def = PERIODS.find((p) => p.key === period);
-    if (period === 'all' || !def) {
-      return (
-        <div className="muted small" style={{ padding: '14px 0', textAlign: 'center' }}>
-          {visible.length === 0
-            ? 'Not enough history yet — net worth is captured each time you visit Home.'
-            : 'Only 1 capture so far — net worth is recorded each time you visit Home.'}
-        </div>
-      );
-    }
-    return (
-      <div className="muted small" style={{ padding: '14px 0', textAlign: 'center' }}>
-        Only {visible.length} capture{visible.length === 1 ? '' : 's'} in the last {def.label}.
-        Pick a wider period — net worth is recorded each time you visit Home.
-      </div>
-    );
-  }
-
-  const line = smoothPath(geo.pts);
-  const area = `${line} L ${geo.pts[geo.pts.length - 1][0].toFixed(2)} ${height - PAD_B} L ${geo.pts[0][0].toFixed(2)} ${height - PAD_B} Z`;
-  // Subtle baseline ticks (min / mid / max).
-  const ticks = [geo.min, (geo.min + geo.max) / 2, geo.max];
-  const ty = (v: number) => PAD_T + (1 - (v - geo.min) / (geo.max - geo.min)) * (height - PAD_T - PAD_B);
-  const activeIdx = active != null && active < visible.length ? active : null;
-  const ap = activeIdx != null ? geo.pts[activeIdx] : null;
-  const last = geo.pts[geo.pts.length - 1];
   const lastPoint = visible[visible.length - 1];
   const periodLabel = PERIODS.find((p) => p.key === period)?.label ?? 'All';
 
-  return (
-    <div className="area-chart">
-      {/* Period tabs + latest value, inline. */}
+  const firstPoint = visible[0];
+  const change = visible.length >= 2 && firstPoint.at < lastPoint.at &&
+    Number.isFinite(firstPoint.value) && Number.isFinite(lastPoint.value)
+    ? lastPoint.value - firstPoint.value : null;
+  const pct = change !== null && firstPoint.value !== 0 ? change / Math.abs(firstPoint.value) * 100 : null;
+  const header = (
+    <>
+      {/* The balance is the latest snapshot, not the period change. */}
       <div className="area-head">
         <div className="area-tabs" role="tablist" aria-label="Chart period">
           {PERIODS.map((p) => {
@@ -205,11 +182,48 @@ export function AreaChart({ points, fmt, fmtDate, height = 150 }: AreaChartProps
           })}
         </div>
         <div className="area-now">
-          <span className="area-now-lbl">{periodLabel === 'All' ? 'Now' : `Last ${periodLabel}`}</span>
-          <span className="area-now-val">{fmt(lastPoint?.value ?? 0)}</span>
+          <span className="area-now-lbl">{showRangeChange ? 'Latest snapshot' : periodLabel === 'All' ? 'Now' : `Last ${periodLabel}`}</span>
+          <span className="area-now-val">{lastPoint ? fmt(lastPoint.value) : "—"}</span>
         </div>
       </div>
 
+      {showRangeChange && (
+        <div className="area-period-summary">
+          <span>{periodLabel === 'All' ? 'Change across all snapshots' : `Change in ${periodLabel}`}</span>
+          <span className={`area-period-change${change == null || change === 0 ? '' : ` hero-delta ${change > 0 ? 'up' : 'down'}`}`}
+            role="status" title={change != null ? `${fmtDate(firstPoint.at)} → ${fmtDate(lastPoint.at)}` : undefined}>
+            {change == null ? 'Not enough snapshots'
+              : `${change > 0 ? '+' : change < 0 ? '−' : ''}${fmt(Math.abs(change))}${pct != null && Math.abs(pct) >= 0.05 ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)` : ''}`}
+          </span>
+        </div>
+      )}
+    </>
+  );
+
+  if (!geo) {
+    const hint = period === 'all'
+      ? (visible.length === 0 ? 'Not enough history yet — net worth is captured each time you visit Home.'
+        : 'Only 1 capture so far — net worth is recorded each time you visit Home.')
+      : `Only ${visible.length} capture${visible.length === 1 ? '' : 's'} in the last ${periodLabel}. Pick a wider period — net worth is recorded each time you visit Home.`;
+    return (
+      <div className="area-chart">
+        {points.length > 0 && header}
+        <div className="muted small" style={{ padding: '14px 0', textAlign: 'center' }}>{hint}</div>
+      </div>
+    );
+  }
+
+  const line = smoothPath(geo.pts);
+  const area = `${line} L ${geo.pts[geo.pts.length - 1][0].toFixed(2)} ${height - PAD_B} L ${geo.pts[0][0].toFixed(2)} ${height - PAD_B} Z`;
+  // Subtle baseline ticks (min / mid / max).
+  const ticks = [geo.min, (geo.min + geo.max) / 2, geo.max];
+  const ty = (v: number) => PAD_T + (1 - (v - geo.min) / (geo.max - geo.min)) * (height - PAD_T - PAD_B);
+  const activeIdx = active != null && active < visible.length ? active : null;
+  const ap = activeIdx != null ? geo.pts[activeIdx] : null;
+  const last = geo.pts[geo.pts.length - 1];
+  return (
+    <div className="area-chart">
+      {header}
       {/* The SVG plot. */}
       <svg
         className="area-svg"

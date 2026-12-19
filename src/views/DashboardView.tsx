@@ -194,19 +194,6 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
   }, [nw, pnl, store.captureNetWorth, vault.holdings.length]);
   const netWorthHistory = useMemo(() => vault.netWorthHistory ?? [], [vault.netWorthHistory]);
 
-  // Net-worth delta vs the previous capture (the hero "up/down" chip).
-  // The last point in the history IS the just-captured now value, so the
-  // previous point is the one before it; null when fewer than 2 points.
-  const nwDelta = useMemo(() => {
-    const h = netWorthHistory;
-    if (h.length < 2) return null;
-    const cur = h[h.length - 1].net;
-    const prev = h[h.length - 2].net;
-    const d = cur - prev;
-    const pct = prev !== 0 ? (d / Math.abs(prev)) * 100 : 0;
-    return { d, pct, up: d >= 0, from: prev };
-  }, [netWorthHistory]);
-
   useEffect(() => {
     if (!nw.hasData) return;
     let cancelled = false;
@@ -346,12 +333,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                   <button className="btn ghost sm" onClick={live.refresh} disabled={live.loading} title={metaLine || undefined}>
                     <IRefresh size={15} /> {live.loading ? 'Refreshing…' : 'Refresh'}
                   </button>
-                  {nwDelta ? (
-                    <span className={`hero-delta ${nwDelta.up ? 'up' : 'down'}`}>
-                      {nwDelta.up ? '▲' : '▼'} {formatMoney(Math.abs(nwDelta.d), base)}
-                      {Math.abs(nwDelta.pct) >= 0.05 ? ` (${nwDelta.up ? '+' : ''}${nwDelta.pct.toFixed(1)}%)` : ''}
-                    </span>
-                  ) : null}
+
                 </div>
               </div>
 
@@ -363,6 +345,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                     new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
                   }
                   height={180}
+                  showRangeChange
                 />
               ) : (
                 <div className="subpanel">
