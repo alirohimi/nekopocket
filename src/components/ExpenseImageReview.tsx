@@ -23,19 +23,19 @@ export function ExpenseImageReview({ rows, existing, onChange, onSave, onDiscard
           <label className="image-expense-include">
             <input type="checkbox" checked={row.selected} onChange={e => field(i, { selected: e.target.checked })} /> Include
           </label>
-          <label>Merchant<input value={row.merchant} maxLength={100} onChange={e => field(i, { merchant: e.target.value })} /></label>
+          <label className="image-expense-wide">Merchant<input value={row.merchant} maxLength={100} onChange={e => field(i, { merchant: e.target.value })} /></label>
           <label>Amount<input inputMode="decimal" value={row.amount} onChange={e => field(i, { amount: e.target.value })} /></label>
           <label>Currency<select value={row.currency} onChange={e => field(i, { currency: e.target.value })}>
             <option value="">Choose</option>
             {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.code}</option>)}
           </select></label>
-          <label>Date<input type="date" value={row.date} onChange={e => field(i, { date: e.target.value })} /></label>
+          <label className="image-expense-wide">Date<input type="date" value={row.date} onChange={e => field(i, { date: e.target.value })} /></label>
           {status[i].issue && <p>{status[i].issue}</p>}
         </fieldset>
       ))}
       <div className="image-expense-buttons">
-        <button type="button" className="btn" onClick={onDiscard}>Discard</button>
-        <button type="button" className="btn primary" disabled={!count} onClick={onSave}>{count ? `Save ${count} expense${count === 1 ? '' : 's'}` : 'Save expenses'}</button>
+        <button type="button" className="btn ghost" onClick={onDiscard}>Discard</button>
+        <button type="button" className="btn" disabled={!count} onClick={onSave}>{count ? `Save ${count} expense${count === 1 ? '' : 's'}` : 'Save expenses'}</button>
       </div>
     </section>
   );

@@ -2025,11 +2025,22 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .agent-dialog:not(.expanded) { bottom: max(22px, env(safe-area-inset-bottom, 0px)); height: min(660px, calc(100dvh - 44px)); }
 }
 
-.image-expense-review { padding: 14px; margin: 12px 0; }
+.image-expense-review { padding: 12px; margin: 12px 0; min-inline-size: 0; }
 .image-expense-review h3, .image-expense-review p { margin: 0 0 8px; }
 .image-expense-row { min-width: 0; display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 12px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; }
-.image-expense-row label { min-width: 0; display: grid; gap: 3px; font-size: .8rem; }
-.image-expense-row input:not([type=checkbox]), .image-expense-row select { min-width: 0; width: 100%; min-height: 40px; font-size: 16px; color: var(--text); background: var(--bg-3); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px; }
-.image-expense-row label.image-expense-include { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.image-expense-row legend { padding-inline: 4px; font-weight: 650; }
+.image-expense-row label { min-width: 0; display: grid; gap: 4px; font-size: .8rem; }
+.image-expense-row .image-expense-wide { grid-column: 1 / -1; }
+.image-expense-row input:not([type=checkbox]), .image-expense-row select { display: block; box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px; font-size: 16px; color: var(--text); background: var(--bg-3); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 8px; }
+.image-expense-row input[type="date"] { min-inline-size: 0; max-inline-size: 100%; overflow: hidden; }
+.image-expense-row input[type="date"]::-webkit-date-and-time-value { min-width: 0; margin: 0; text-align: left; }
+.image-expense-row label.image-expense-include { display: flex; align-items: center; justify-content: flex-start; gap: 8px; grid-column: 1 / -1; min-block-size: 44px; cursor: pointer; }
+.image-expense-row input[type="checkbox"] { flex: 0 0 18px; inline-size: 18px; block-size: 18px; min-block-size: 0; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.image-expense-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .image-expense-row p { grid-column: 1 / -1; font-size: .85rem; }
 .image-expense-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.image-expense-buttons .btn { min-block-size: 44px; }
+@media (max-width: 380px) {
+  .image-expense-review { padding-inline: 8px; }
+  .image-expense-buttons .btn { flex: 1 1 auto; }
+}
