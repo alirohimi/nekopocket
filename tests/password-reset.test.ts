@@ -134,11 +134,11 @@ describe('Password reset: VaultGate safeguards', () => {
     expect(vaultGateSrc).toContain('No data has been erased');
   });
 
-  it('stays consistent with the existing gate contract (unchanged strings)', () => {
+  it('stays consistent with the vault gate contract', () => {
     // The escape hatch must not disturb the established locked/creating
     // screens (gates.test.ts asserts these).
     expect(vaultGateSrc).toContain('Set up your vault');
-    expect(vaultGateSrc).toContain('Unlock OmniFlow');
+    expect(vaultGateSrc).toContain('Unlock NekoPocket');
     expect(vaultGateSrc).toMatch(/disabled=\{busy \|\| !pass\}/);
   });
 });

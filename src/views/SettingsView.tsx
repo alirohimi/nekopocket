@@ -280,13 +280,13 @@ export function SettingsView() {
               {auth.cloudAvailable && <button className="btn ghost sm" onClick={() => store.lock()}>Lock vault now</button>}
               <button
                 className="btn ghost sm"
-                onClick={() => downloadCsv('omniflow-expenses.csv', expensesToCsv(vault.expenses))}
+                onClick={() => downloadCsv('nekopocket-expenses.csv', expensesToCsv(vault.expenses))}
               >
                 Export transactions CSV
               </button>
               <button
                 className="btn ghost sm"
-                onClick={() => downloadCsv('omniflow-investments.csv', holdingsToCsv(vault.holdings, vault.accounts))}
+                onClick={() => downloadCsv('nekopocket-investments.csv', holdingsToCsv(vault.holdings, vault.accounts))}
               >
                 Export investments CSV
               </button>
@@ -302,7 +302,7 @@ export function SettingsView() {
                       try { return fxService.toBase(amt, from, live.fx); }
                       catch { return amt; }
                     };
-                    downloadCsv('omniflow-pnl.csv', pnlToCsv(disposals, toBase, base));
+                    downloadCsv('nekopocket-pnl.csv', pnlToCsv(disposals, toBase, base));
                   }}
                 >
                   Export P&amp;L CSV
@@ -417,7 +417,7 @@ export function SettingsView() {
           <div className="card">
             <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Vault encryption</h2>
             <p className="muted small" style={{ margin: 0 }}>
-              OmniFlow encrypts vault records in your browser with AES-256-GCM before cloud storage.
+              NekoPocket encrypts vault records in your browser with AES-256-GCM before cloud storage.
               The vault key is derived from your password.
             </p>
           </div>

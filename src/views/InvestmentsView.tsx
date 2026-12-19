@@ -2345,7 +2345,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                     <span
                                       className="chip sm"
                                       style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--line))', color: 'var(--accent)' }}
-                                      title={`OmniFlow learned this account's broker drift (${autoPredictRate.intervals} measurements) — values auto-project between syncs`}
+                                      title={`NekoPocket learned this account's broker drift (${autoPredictRate.intervals} measurements) — values auto-project between syncs`}
                                     >
                                       auto-predict {shown}%/day
                                     </span>
@@ -2836,7 +2836,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       {depOpen && (
         <Modal title="How much have you put in?" onClose={() => setDepOpen(false)}>
           <p className="small muted" style={{ marginTop: 0 }}>
-            Add a top-up or edit your total put in. OmniFlow automatically updates the holdings &amp; units inside the account so your portfolio value stays accurate.
+            Add a top-up or edit your total put in. NekoPocket automatically updates the holdings &amp; units inside the account so your portfolio value stays accurate.
           </p>
           <div className="list" style={{ marginTop: 8 }}>
             {vault.accounts.map((a) => {
@@ -3003,7 +3003,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                   ) : (
                     <ThemedSelect
                       value=""
-                      placeholder="Choose OmniFlow account"
+                      placeholder="Choose NekoPocket account"
                       aria-label={`Choose an account for ${row.extractedName || 'unreadable account'}`}
                       options={vault.accounts.filter((a) => !scanRows.some((r) => r.matchedAccountId === a.id))
                         .map((a) => ({ value: a.id, label: a.platformName }))}
@@ -3034,7 +3034,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                 <div key={a.id} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="row" style={{ gap: 8 }}>
                     <div style={{ fontWeight: 700 }}>
-                      {a.platformName} <span className="small muted">· OmniFlow {formatMoney(liveValue, base)}</span>
+                      {a.platformName} <span className="small muted">· NekoPocket {formatMoney(liveValue, base)}</span>
                     </div>
                     {a.navFactor && a.navFactor > 0 && (
                       <span className="chip sm ok">Market estimate</span>
@@ -3062,7 +3062,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                               setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
                             }
                           }}
-                          placeholder={liveValue > 0 ? `OmniFlow: ${Math.round(liveValue * 100) / 100}` : 'e.g. 47171.40'}
+                          placeholder={liveValue > 0 ? `NekoPocket: ${Math.round(liveValue * 100) / 100}` : 'e.g. 47171.40'}
                           style={{ flex: 1, minWidth: 0 }}
                         />
                         {valStr.trim() !== '' && (
@@ -3077,7 +3077,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                 setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
                               }
                             }}
-                            title="Clear manual broker value and use an OmniFlow estimate"
+                            title="Clear manual broker value and use an NekoPocket estimate"
                           >
                             Estimate
                           </button>

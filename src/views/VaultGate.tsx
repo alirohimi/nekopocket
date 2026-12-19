@@ -137,7 +137,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
     <div className="gate">
       <div className="panel">
         <div className="emblem"><IShield size={40} /></div>
-        <h1>Unlock OmniFlow</h1>
+        <h1>Unlock NekoPocket</h1>
         <p>
           Enter your password to decrypt your data locally.
           Your data stays encrypted at rest; the cloud only holds ciphertext.

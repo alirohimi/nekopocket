@@ -1,4 +1,4 @@
-// OmniFlow service worker — offline app-shell caching.
+// NekoPocket service worker — offline app-shell caching.
 //
 // Subpath-safe: all cache keys are RELATIVE to the SW's own location, so it
 // works at any deploy base — root ("/") for Cloudflare Pages / Vercel, or a
@@ -17,10 +17,11 @@
 //     intercepted — the app layers handle their failures with cached/manual
 //     fallbacks.
 
-const CACHE = 'omniflow-v5'; // bump on deploy so old caches get cleared.
+const CACHE = 'nekopocket-shell-v1'; // bump on deploy so old caches get cleared.
 const RELATIVE_SHELL = [
   './',
   './manifest.webmanifest',
+  './nekopocket-mark.svg',
   './icon-180.png',
   './icon-192.png',
   './icon-512.png',

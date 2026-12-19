@@ -1,6 +1,6 @@
 {
-  "name": "OmniFlow \u2014 private finance",
-  "short_name": "OmniFlow",
+  "name": "NekoPocket \u2014 private finance",
+  "short_name": "NekoPocket",
   "description": "Zero-cost, private, offline-first personal finance PWA. Your data stays encrypted in your browser.",
   "start_url": "./",
   "scope": "./",

@@ -174,10 +174,10 @@ function Shell() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="topbar-brand">
-            <div className="logo">O</div>
+            <div className="logo"><img src={`${import.meta.env.BASE_URL}nekopocket-mark.svg`} width="44" height="44" alt="" /></div>
             <div>
               <div className="topbar-title-row">
-                <h1>OmniFlow</h1>
+                <h1>NekoPocket</h1>
                 <span className={`status-pill${store.syncState === 'error' ? ' err' : ''}`}>
                   <span className="status-dot" aria-hidden="true" />
                   {base} ({symbol}) · {syncLabel}

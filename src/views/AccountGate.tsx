@@ -97,7 +97,7 @@ export function AccountGate() {
     <div className="gate">
       <div className="panel">
         <div className="emblem"><IUser size={40} /></div>
-        <h1>{mode === 'signin' ? 'Sign in to OmniFlow' : 'Create an account'}</h1>
+        <h1>{mode === 'signin' ? 'Sign in to NekoPocket' : 'Create an account'}</h1>
         <p>
           Each account syncs its own <em>encrypted</em> vault across devices.
           Your password doubles as the vault key: data is decrypted only on-device,

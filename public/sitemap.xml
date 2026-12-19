@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- OmniFlow sitemap: single-page PWA, one URL. %VITE_SITE_URL% is replaced
+<!-- NekoPocket sitemap: single-page PWA, one URL. %VITE_SITE_URL% is replaced
      at build time by the VITE_SITE_URL env var; unset -> https://omniflow.example. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>

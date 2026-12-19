@@ -1,4 +1,4 @@
-# OmniFlow — personal-finance PWA. Fully client-side; crawling the shell is
+# NekoPocket — personal-finance PWA. Fully client-side; crawling the shell is
 # harmless but low-value. Allow the shell; keep the runtime relay config out.
 User-agent: *
 Allow: /

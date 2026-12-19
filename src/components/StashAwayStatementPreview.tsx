@@ -23,7 +23,7 @@ const skippedReason: Record<StatementSkipReason, string> = {
   'unsupported-layout': 'The statement format or required investment fields are not supported.',
   'ambiguous-portfolio': 'The portfolio could not be matched unambiguously between the statement tables.',
   'missing-summary': 'There is no matching portfolio summary with the required MYR balance columns.',
-  'missing-details': 'There is no matching portfolio details section that OmniFlow can read.',
+  'missing-details': 'There is no matching portfolio details section that NekoPocket can read.',
   'unreconciled': 'The summary and detail balances do not match after allowing for statement rounding.',
 };
 
@@ -80,7 +80,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm, onDone }: {
       setDestinations(Object.fromEntries(matches.map(row => [row.portfolioName, autoMatchStashAwayStatement(accounts, row)])));
     } catch {
       if (current === revision.current) {
-        setError('OmniFlow could not read this PDF. Use an unlocked, text-based monthly statement, up to 40 pages.');
+        setError('NekoPocket could not read this PDF. Use an unlocked, text-based monthly statement, up to 40 pages.');
       }
     } finally {
       if (current === revision.current) setReading(false);
@@ -117,7 +117,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm, onDone }: {
     <section className="subpanel" aria-label="StashAway statement preview" style={{ marginBottom: 12 }}>
       <h4 style={{ margin: '0 0 6px' }}>Import a StashAway statement</h4>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Choose your StashAway Malaysia monthly PDF. OmniFlow matches your portfolios on this device and asks only when it needs your help.
+        Choose your StashAway Malaysia monthly PDF. NekoPocket matches your portfolios on this device and asks only when it needs your help.
       </p>
       <label className="field">
         <span>Monthly statement PDF</span>
@@ -196,7 +196,7 @@ export function StashAwayStatementPreview({ accounts, onConfirm, onDone }: {
                   : chooseAccount)}
                 {duplicates && <p role="alert">{saveError['duplicate-account']}</p>}
                 {mapped && !mapped.ok && mapped.reason !== 'same-or-older' && <p>{saveError[mapped.reason]}</p>}
-                {!accountOptions.length && <p>No matching account in OmniFlow. Skip this portfolio to save the others, or add its account in Portfolio and import again.</p>}
+                {!accountOptions.length && <p>No matching account in NekoPocket. Skip this portfolio to save the others, or add its account in Portfolio and import again.</p>}
                 <button type="button" className="btn ghost sm" onClick={() => setExcluded(prev => [...prev, name])}>Skip this portfolio</button>
               </>}
             </>}

@@ -65,9 +65,9 @@ describe('Gate flow: VaultGate contract', () => {
     expect(vaultGateSrc).toMatch(/location\.reload\(\)/);
   });
 
-  it('create vs unlock is state-gated: "Set up your vault" vs "Unlock OmniFlow"', () => {
+  it('create vs unlock is state-gated: "Set up your vault" vs "Unlock NekoPocket"', () => {
     expect(vaultGateSrc).toContain('Set up your vault');
-    expect(vaultGateSrc).toContain('Unlock OmniFlow');
+    expect(vaultGateSrc).toContain('Unlock NekoPocket');
     expect(vaultGateSrc).toMatch(/disabled=\{busy \|\| !pass\}/); // empty password submit blocked
   });
 });

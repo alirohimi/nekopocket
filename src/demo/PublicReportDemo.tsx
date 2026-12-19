@@ -15,8 +15,8 @@ export function PublicReportDemo() {
   return (
     <main className="report-demo">
       <header className="report-demo-top">
-        <span className="report-demo-brand"><span className="report-demo-icon" aria-hidden="true">O</span> OmniFlow</span>
-        <a href={import.meta.env.BASE_URL} className="btn ghost sm">Open OmniFlow</a>
+        <span className="report-demo-brand"><span className="report-demo-icon" aria-hidden="true"><img src={`${import.meta.env.BASE_URL}nekopocket-mark.svg`} width="28" height="28" alt="" /></span> NekoPocket</span>
+        <a href={import.meta.env.BASE_URL} className="btn ghost sm">Open NekoPocket</a>
       </header>
       <div className="report-demo-intro">
         <span className="report-demo-pill">Synthetic data</span>

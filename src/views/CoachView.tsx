@@ -565,7 +565,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
   // Provider name intentionally never shown in the chat UI (header chip +
   // sidebar foot) — users see only that the engine is live, not who serves it.
   const engineLabel = engineLive
-    ? 'OmniFlow AI'
+    ? 'NekoPocket AI'
     : hasLLM && !llmAllowed
       ? 'Pro required · On-device rules'
       : 'On-device Rules (free)';
@@ -604,7 +604,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
               <ISidebar size={17} />
             </button>
             <div className="gem-brand">
-              <span className="gem-brand-name">OmniFlow Coach</span>
+              <span className="gem-brand-name">NekoPocket Agent</span>
               {activeThread?.title && activeThread.title !== 'New chat' && (
                 <span className="gem-brand-thread">· {activeThread.title}</span>
               )}
@@ -833,7 +833,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
                         void send(draft);
                       }
                     }}
-                    placeholder="Ask OmniFlow Coach…"
+                    placeholder="Ask NekoPocket Agent…"
                     aria-label="Ask the coach"
                     disabled={pending}
                   />
@@ -874,7 +874,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
             </form>
 
             <p className="gem-disclaimer">
-              OmniFlow Coach reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.
+              NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.
             </p>
           </div>
         </div>

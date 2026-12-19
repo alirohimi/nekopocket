@@ -33,7 +33,7 @@ function assess(source: Source | null, stale: boolean, asOf: string | null, valu
   } : { state: 'statement', explanation: 'Matches the verified broker statement for this date.' };
   if (source === 'market-estimate') return stale ? {
     state: 'review', explanation: 'The estimate may use old or incomplete inputs. Check the broker before relying on it.',
-  } : { state: 'estimate', explanation: 'Calculated by OmniFlow. It can differ from the balance shown by the broker.' };
+  } : { state: 'estimate', explanation: 'Calculated by NekoPocket. It can differ from the balance shown by the broker.' };
   return stale ? {
     state: 'review', explanation: 'This is an earlier manually recorded balance. Check it against your latest account snapshot.',
   } : { state: 'manual', explanation: 'Taken from a manually recorded balance, not verified with a broker statement.' };
