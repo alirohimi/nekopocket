@@ -13,6 +13,7 @@ interface Props {
   children: ReactNode;
   /** Label shown in the error card (e.g. the tab name). */
   context?: string;
+  className?: string;
 }
 
 interface State {
@@ -42,7 +43,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (error) {
       return (
         <div
-          className="card"
+          className={this.props.className ? `card ${this.props.className}` : "card"}
           style={{
             margin: '12px',
             border: '1px solid var(--bad, #dc2626)',
@@ -68,6 +69,6 @@ export class ErrorBoundary extends Component<Props, State> {
     }
     // `attempt` in the key remounts children on Retry so stale internal
     // state (an in-flight fetch, a half-edited form) starts clean.
-    return <div key={this.state.attempt}>{this.props.children}</div>;
+    return <div key={this.state.attempt} className={this.props.className}>{this.props.children}</div>;
   }
 }

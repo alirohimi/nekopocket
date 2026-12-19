@@ -98,7 +98,7 @@ export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut
           </button>
         </div>
         {visited && (
-          <ToastProvider><ErrorBoundary context="NekoPocket Agent"><CoachView compact /></ErrorBoundary></ToastProvider>
+          <ToastProvider><ErrorBoundary context="NekoPocket Agent" className="agent-dialog-body"><CoachView compact /></ErrorBoundary></ToastProvider>
         )}
       </dialog>
     </>

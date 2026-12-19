@@ -1877,14 +1877,17 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   overflow: hidden;
   border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
-  background: var(--card);
+  background: var(--card-2);
   color: var(--text);
   box-shadow: var(--shadow);
 }
 .agent-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.agent-dialog::backdrop { background: rgba(2, 6, 23, .48); touch-action: none; }
+.agent-dialog::backdrop { background: rgba(2, 6, 23, .66); touch-action: none; }
+/* ErrorBoundary renders a wrapper: stretch it with the dialog track and the chat within it. */
+.agent-dialog-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.agent-dialog-body[role="alert"] { display: block; overflow: auto; }
 .agent-dialog .toasts { position: absolute; top: 50px; bottom: auto; padding-inline: 8px; }
-.agent-dialog-bar { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 3px; padding: 6px 8px; }
+.agent-dialog-bar { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .agent-dialog-bar .gem-icon-btn { width: 44px; height: 44px; }
 .agent-quick-actions { display: flex; flex: 1; flex-wrap: wrap; gap: 4px; }
 .agent-shortcut {
@@ -1897,7 +1900,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   border: 1px solid var(--line-2);
   border-radius: 12px;
   color: var(--text);
-  background: var(--accent-soft);
+  background: var(--bg-3);
   font: inherit;
   font-size: 13px;
   font-weight: 650;
@@ -1931,6 +1934,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   box-shadow: none;
 }
 .agent-dialog .gem-main {
+  background: var(--card-2);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-block-size: 0;
@@ -1945,7 +1949,10 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   -webkit-overflow-scrolling: touch;
 }
 .agent-dialog .gem-scroll:focus-visible { outline-offset: -3px; }
-.agent-dialog .gem-welcome { padding-top: 12px; }
+.agent-dialog .gem-welcome { padding-top: 6px; }
+.agent-dialog .gem-spark-ring { width: 34px; height: 34px; margin-bottom: 8px; }
+.agent-dialog .gem-hello { font-size: clamp(23px, 4.5vw, 31px); }
+.agent-dialog .gem-sub { margin-bottom: 12px; }
 .agent-dialog .gem-input-bar { padding-block: 6px; }
 .agent-dialog .gem-textarea { max-height: 104px; }
 @media (max-width: 767px) {
@@ -1965,13 +1972,34 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .agent-dialog.expanded {
     height: calc(var(--agent-visible-height, 100dvh) - var(--agent-phone-bottom) - max(8px, env(safe-area-inset-top, 0px)));
   }
-  .agent-dialog .gem-textarea { font-size: 16px; }
+  .agent-dialog .gem-bottom { padding: 8px 10px; border-top: 1px solid var(--line); }
+  .agent-dialog .gem-input-bar {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 3px;
+    padding: 3px 5px;
+    border-radius: 16px;
+    box-shadow: none;
+  }
+  .agent-dialog .gem-textarea-row { flex: 1; width: auto; order: 0; }
+  .agent-dialog .gem-input-bar-actions { display: contents; }
+  .agent-dialog .gem-tool-btn { order: -1; width: 44px; height: 44px; flex: none; }
+  .agent-dialog .gem-send-btn { order: 1; width: 44px; height: 44px; flex: none; }
+  .agent-dialog .gem-textarea {
+    font-size: 16px;
+    min-height: 44px;
+    padding: 10px 4px;
+    border: 0;
+    background: transparent;
+  }
+  .agent-dialog .gem-disclaimer { margin-top: 4px; color: var(--muted); line-height: 1.2; }
 }
 .agent-dialog .gem-head { padding: 6px 10px; }
 .agent-dialog .gem-head-left, .agent-dialog .gem-head-right { gap: 4px; }
 .agent-dialog .gem-backdrop { position: absolute; display: block; }
 .agent-dialog .gem-sidebar {
   position: absolute;
+  background: var(--card-2);
   inset: 0 auto 0 0;
   visibility: hidden;
   width: min(272px, 90%);

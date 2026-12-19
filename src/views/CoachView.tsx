@@ -845,7 +845,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                         void send(draft);
                       }
                     }}
-                    placeholder="Ask NekoPocket Agent…"
+                    placeholder={compact ? "Message Neko…" : "Ask NekoPocket Agent…"}
                     aria-label="Ask the coach"
                     disabled={pending}
                   />

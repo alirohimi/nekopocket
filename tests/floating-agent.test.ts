@@ -123,3 +123,13 @@ it('updates the panel bounds when the mobile visual viewport shrinks', async () 
   expect(panel()?.style.getPropertyValue('--agent-visible-height')).toBe('435px');
   expect(panel()?.style.getPropertyValue('--agent-keyboard-inset')).toBe('281px');
 });
+
+it('places the recovery wrapper in the bounded dialog body instead of dropping it in an auto-height container', async () => {
+  await click(button('Start session'));
+  await click(launch());
+  const chat = panel()?.querySelector('.gem-shell');
+  const body = panel()?.querySelector('.agent-dialog-body');
+  expect(body?.parentElement).toBe(panel());
+  expect(chat?.parentElement).toBe(body);
+  expect(body?.contains(panel()?.querySelector('.gem-bottom textarea') ?? null)).toBe(true);
+});
