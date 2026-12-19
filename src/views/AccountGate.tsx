@@ -14,7 +14,7 @@
 import { ReportDemoLink } from '../components/ReportDemoLink';
 import { useId, useState, type FormEvent } from 'react';
 import { SIGNUP_PENDING_NOTICE, useAuthStore } from '../auth/AuthProvider';
-import { IShield, IUser } from '../icons';
+import { IShield } from '../icons';
 
 type Mode = 'signin' | 'signup';
 const validEmail = (email: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
@@ -96,7 +96,9 @@ export function AccountGate() {
   return (
     <div className="gate">
       <div className="panel">
-        <div className="emblem"><IUser size={40} /></div>
+        <div className="emblem account-emblem">
+          <img src={`${import.meta.env.BASE_URL}nekopocket-mark.svg`} width="56" height="56" alt="" />
+        </div>
         <h1>{mode === 'signin' ? 'Sign in to NekoPocket' : 'Create an account'}</h1>
         <p>
           Each account syncs its own <em>encrypted</em> vault across devices.

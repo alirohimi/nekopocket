@@ -1674,6 +1674,8 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 .gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .gate .panel { width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--card-border); border-radius: 20px; padding: 32px 28px; box-shadow: var(--shadow); text-align: center; }
 .gate .emblem { height: 48px; display: grid; place-items: center; color: var(--accent); margin-bottom: 12px; }
+.gate .account-emblem { height: 56px; margin-bottom: 14px; }
+.gate .account-emblem img { display: block; border-radius: 12px; box-shadow: 0 8px 22px var(--accent-soft); }
 .gate h1 { margin: 0; font-size: 22px; font-weight: 800; }
 .recovery-ack { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; text-align: left; font-size: 13px; line-height: 1.55; cursor: pointer; }
 .recovery-ack input[type=checkbox] { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }

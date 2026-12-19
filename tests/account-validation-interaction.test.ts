@@ -44,6 +44,16 @@ describe('Account form validation', () => {
     el.remove();
   });
 
+  it('uses the same branded cat on sign-in and signup', async () => {
+    const mark = () => el.querySelector<HTMLImageElement>('.gate .emblem img');
+    expect(el.querySelector('h1')?.textContent).toBe('Sign in to NekoPocket');
+    expect(mark()?.getAttribute('src')).toMatch(/nekopocket-mark\.svg$/);
+    expect(mark()?.getAttribute('alt')).toBe('');
+    await click('New here? Create an account');
+    expect(el.querySelector('h1')?.textContent).toBe('Create an account');
+    expect(mark()?.getAttribute('src')).toMatch(/nekopocket-mark\.svg$/);
+  });
+
   it('rejects invalid email for sign-in and reset before calling auth', async () => {
     await put(pick('email'), 'wrong@');
     await put(pick('password'), 'synthetic-password');
