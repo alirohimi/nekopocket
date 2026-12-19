@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ICoach, IClose } from '../icons';
+import { IClose } from '../icons';
 import { CoachView } from '../views/CoachView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ToastProvider } from './Toast';
@@ -31,7 +31,7 @@ export function FloatingAgent() {
         aria-haspopup="dialog"
         onClick={launch}
       >
-        <ICoach size={25} />
+        <img src={`${import.meta.env.BASE_URL}nekopocket-chat-cat.svg`} width="38" height="38" alt="" />
       </button>
       <dialog
         ref={dialog}

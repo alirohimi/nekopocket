@@ -33,7 +33,8 @@ afterEach(async () => {
 it('only exposes the launcher after the vault is open, and opens the existing Agent without leaving the page', async () => {
   expect(launch()).toBeUndefined();
   await click(button('Start session'));
-  expect(launch()).toBeDefined();
+  expect(launch()?.querySelector('img')?.getAttribute('src')).toMatch(/nekopocket-chat-cat\.svg$/);
+  expect(launch()?.querySelector('img')?.getAttribute('alt')).toBe('');
   await click(button('More'));
   expect(window.location.search).toBe('?page=more');
   await click(launch());

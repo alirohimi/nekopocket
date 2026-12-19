@@ -1854,12 +1854,14 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   place-items: center;
   border: 1px solid #c4b5fd;
   border-radius: 50%;
-  color: #fff;
-  background: #5b43d6;
-  box-shadow: 0 8px 24px #24177d55;
+  background: linear-gradient(145deg, #7855ef, #37308c);
+  box-shadow: 0 8px 24px #35226a66, inset 0 1px 0 #ffffff38;
   cursor: pointer;
 }
-.agent-launcher:hover { background: #4932bb; }
+.agent-launcher img { display: block; pointer-events: none; }
+@media (hover: hover) {
+  .agent-launcher:hover { box-shadow: 0 8px 24px #6445e299, inset 0 1px 0 #ffffff55; }
+}
 .agent-launcher:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
 body:has(.agent-dialog[open]) { overflow: hidden; }
 .agent-dialog {
