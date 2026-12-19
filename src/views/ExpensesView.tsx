@@ -16,6 +16,7 @@ import {
   parseReceipt,
   extractPdfText,
   parseStatementText,
+  statementDefaultExclusions,
   type ParsedStatementLine,
 } from '../services';
 import { CURRENCIES, currencyInfo, formatMoney } from '../domain/enums';
@@ -333,6 +334,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
         setPdfError('No transactions found. If the PDF is a scanned image (no text layer), use the QR / screenshot OCR path instead.');
         return;
       }
+      const exclusions = [...new Set([...p.disabled, ...statementDefaultExclusions(result.lines)])];
       // Rows now derived — move the checkpoint to the review phase.
       store.setPendingImport({
         phase: 'review',
@@ -341,12 +343,12 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
         parser: result.parser,
         llmError: result.llmError,
         lines: result.lines,
-        disabled: p.disabled,
+        disabled: exclusions,
         createdAt: p.createdAt,
       });
       setPdfRows(result.lines);
       setPdfMeta({ parser: result.parser, fileName: p.fileName, llmError: result.llmError });
-      setPdfDisabled(new Set(p.disabled));
+      setPdfDisabled(new Set(exclusions));
     } catch (e) {
       if (ac.signal.aborted) {
         // Cancelled: keep the checkpoint so a later resume can re-parse.
@@ -415,6 +417,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
         return;
       }
 
+      const exclusions = statementDefaultExclusions(result.lines);
       // Checkpoint: rows derived — a refresh now restores the review screen.
       store.setPendingImport({
         phase: 'review',
@@ -423,10 +426,11 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
         parser: result.parser,
         llmError: result.llmError,
         lines: result.lines,
-        disabled: [],
+        disabled: exclusions,
         createdAt,
       });
       setPdfRows(result.lines);
+      setPdfDisabled(new Set(exclusions));
       setPdfMeta({ parser: result.parser, fileName: file.name, llmError: result.llmError });
     } catch (e) {
       if (ac.signal.aborted) {
@@ -475,10 +479,11 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
     row.direction === 'out' && !pdfDisabled.has(i) ? [i] : [],
   );
   const incomingCount = pdfRows?.filter((row) => row.direction === 'in').length ?? 0;
+  const movementsExcluded = pdfRows?.filter((row, i) => row.direction === 'out' && row.categoryReview === 'movement' && pdfDisabled.has(i)).length ?? 0;
   const selectedCount = importIdx.length;
   const importExpenseLabel = `${selectedCount} expense${selectedCount === 1 ? '' : 's'}`;
   const skippedLabel = `${incomingCount} incoming payment${incomingCount === 1 ? '' : 's'} skipped`;
-  const reviewSummary = `${importExpenseLabel} will be added${incomingCount ? ` · ${skippedLabel}` : ''}`;
+  const reviewSummary = `${importExpenseLabel} will be added${incomingCount ? ` · ${skippedLabel}` : ''}${movementsExcluded ? ` · ${movementsExcluded} transfer or card repayment${movementsExcluded === 1 ? '' : 's'} skipped` : ''}`;
 
   const importRows = async () => {
     if (!pdfRows || !pdfMeta || !selectedCount || pdfImporting) return;
@@ -691,6 +696,13 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
                             aria-label="Direction"
                           />
                         </div>
+                        {!isRowIncome && row.categoryReview && (
+                          <p className="small muted" style={{ margin: '2px 0 4px' }}>
+                            {row.categoryReview === 'movement'
+                              ? (off ? 'Transfer or card repayment. Excluded by default.' : 'Transfer or card repayment. Included by your choice.')
+                              : 'Category unclear. Choose one if you recognize this purchase.'}
+                          </p>
+                        )}
                         <div className="meta" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                           <input
                             type="number"
@@ -710,7 +722,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
                           <ThemedSelect
                             compact
                             value={row.category || (isRowIncome ? 'Income' : 'Other')}
-                            onChange={(v: string) => patchRow(i, { category: v })}
+                            onChange={(v: string) => patchRow(i, { category: v, categoryReview: row.categoryReview === 'unclear' ? undefined : row.categoryReview })}
                             options={vault.categories.map((c) => ({ value: c.name, label: `${c.icon} ${c.name}` }))}
                             aria-label="Category"
                           />

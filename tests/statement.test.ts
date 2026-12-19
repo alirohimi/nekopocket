@@ -11,6 +11,7 @@ import {
   parseISODate,
   buildLLMPrompt,
   parseStatementText,
+  statementDefaultExclusions,
   __test,
 } from '../src/services/statement';
 import {
@@ -234,5 +235,61 @@ describe('extractJsonArray (LLM tier)', () => {
     expect(user.length).toBe(12000);
     expect(user).not.toContain('y');
     expect(buildLLMPrompt('small').user).toBe('small');
+  });
+});
+
+describe('local bank import categorization', () => {
+  it('uses merchant signals before payment wrappers and ignores generic bank codes', async () => {
+    const table = [
+      '03/09/26 SALE DEBIT 29.40- 870.60',
+      'SHOPEE - APPLEPAY-E*',
+      '04/09/26 IBK FUND TFR FR A/C 19.40- 851.20',
+      'GRAB FOOD MALAYSIA *',
+      '05/09/26 BANK TRANSFER 9.99- 841.21',
+      'ZQX COMPANY SDN BHD',
+      '06/09/26 SALE DEBIT 132.90- 708.31',
+      'TNB MYTENAGA',
+      '07/09/26 SALE DEBIT 9.80- 698.51',
+      'STASHAWAY MALAYSIA',
+    ].join('\n');
+    const { lines } = await parseStatementText(table, {});
+    expect(lines.map(row => row.category)).toEqual([
+      'Shopping', 'Food & Dining', 'Other', 'Utilities', 'Investments',
+    ]);
+    expect(lines.map(row => row.amount)).toEqual([29.4, 19.4, 9.99, 132.9, 9.8]);
+    expect(lines[0].merchant).toBe('SHOPEE - APPLEPAY-E');
+    expect(lines[2].categoryReview).toBe('unclear');
+  });
+
+  it('flags explicit own-account transfers and card repayments, but not ambiguous QR purchases', async () => {
+    const table = [
+      '03/09/26 TRANSFER TO OWN ACCOUNT 100.00- 900.00',
+      '04/09/26 CREDIT CARD PAYMENT 90.00- 810.00',
+      '05/09/26 DUITNOW QR PAYMENT 12.50- 797.50',
+      'Nasi Kandar Example',
+      '06/09/26 DUITNOW TRANSFER 15.50- 782.00',
+      'NUR SYNTHETIC',
+      '07/09/26 SALARY CREDIT 100.00+ 882.00',
+      '08/09/26 CREDIT CARD PAYMENT FEE 2.00- 880.00',
+    ].join('\n');
+    const { lines } = await parseStatementText(table, {});
+    expect(lines.map(row => row.categoryReview)).toEqual([
+      'movement', 'movement', undefined, 'unclear', undefined, 'unclear',
+    ]);
+    expect(lines.map(row => row.category)).toEqual([
+      'Other', 'Other', 'Food & Dining', 'Other', 'Income', 'Other',
+    ]);
+    expect(lines.map(row => row.direction)).toEqual(['out', 'out', 'out', 'out', 'in', 'out']);
+    expect(statementDefaultExclusions(lines)).toEqual([0, 1]);
+  });
+
+  it('does not assign a different category when a recognized category is not configured', async () => {
+    const { lines } = await parseStatementText('01/09/2026 TNB MYTENAGA 15.00', {
+      categories: [
+        { id: 'other', name: 'Other', icon: '?' },
+        { id: 'custom', name: 'Custom', icon: '+' },
+      ],
+    });
+    expect(lines[0]).toMatchObject({ category: 'Other', categoryReview: 'unclear' });
   });
 });

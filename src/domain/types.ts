@@ -433,6 +433,8 @@ export interface ParsedStatementLine {
   // Filled in after categorization:
   category?: string;
   aiTier?: AITier;
+  /** A movement is deselected for review; unclear rows remain selectable expenses. */
+  categoryReview?: 'movement' | 'unclear';
 }
 
 /** A PDF statement import in flight or awaiting review. Persisted inside the

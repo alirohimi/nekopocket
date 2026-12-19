@@ -35,6 +35,7 @@ export {
 export {
   parseStatement,
   parseStatementText,
+  statementDefaultExclusions,
   categorizeLines,
   type ParsedStatementLine,
   type ParseStatementResult,

@@ -341,6 +341,56 @@ function dateFromParts(
 // 3. Categorization pass + combined LLM-or-regex entry point
 // ---------------------------------------------------------------------------
 
+// A payment method is not a merchant category. Apply these only to bank imports
+// so manual transaction categorization and the stored source text are unchanged.
+const STATEMENT_ALIASES: Array<[RegExp, string]> = [
+  [/\b(?:grab[ -]*food|food[ -]*panda|go[ -]*food)\b/i, 'Food & Dining'],
+  [/\b(?:grab[ -]*mart|99[ -]*speedmart|jaya grocer|village grocer)\b/i, 'Groceries'],
+  [/\b(?:tnb|mytenaga|air selangor|sarawak energy)\b/i, 'Utilities'],
+  [/\b(?:watsons|caring pharmacy)\b/i, 'Health & Beauty'],
+  [/\b(?:stash[ -]*away|wahed|fsm[ -]*one)\b/i, 'Investments'],
+];
+
+const EXPLICIT_MOVEMENT =
+  /^(?:(?:ibk |online |bank |fund )?(?:transfer|transf|tfr)(?: from| to| between)? (?:my |own )(?:bank )?a(?:ccounts?|\/c)\b|(?:my |own )(?:bank )?a(?:ccounts?|\/c) (?:fund )?(?:transfer|transf|tfr)\b|(?:credit card|card balance) (?:bill )?(?:payment|repayment|settlement)\b|(?:repayment|settlement) (?:of |to )?credit card\b)/i;
+
+function classifyStatementExpense(line: ParsedStatementLine, cats: Category[]): void {
+  const description = line.description?.trim() ?? '';
+  const merchant = line.merchant.trim();
+  // A header that explicitly describes a money movement is meaningful; plain
+  // transfers, DuitNow and QR are often real purchases and must remain included.
+  const narrative = description || merchant;
+  const isMovement = EXPLICIT_MOVEMENT.test(narrative) && !/\b(?:fee|fees|surcharge|surcharges|charge|charges)\b/i.test(narrative);
+  if (isMovement) {
+    line.category = 'Other';
+    line.categoryReview = 'movement';
+    line.aiTier = 'dictionary';
+    return;
+  }
+
+  const clean = (value: string) => value.normalize('NFKC')
+    .replace(/\b(?:apple\s*pay|google\s*pay|samsung\s*pay|visa\s+(?:debit|purchase|card)|duitnow|paynow|jomm?pay)\b/gi, ' ')
+    .replace(/\b(?:bank|transfer|transf|tfr|purchase|payment|sale|debit|credit|ibk|fund|a\/c|qr|pos|card|ref|bill)\b/gi, ' ')
+    .replace(/\b\d{3,}\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const name = clean(!merchant || /^unknown(?: merchant)?$/i.test(merchant) ? description : merchant);
+  const alias = STATEMENT_ALIASES.find(([test]) => test.test(name))?.[1];
+  // The shared dictionary treats bare "99" as a grocer. Only the explicit
+  // Speedmart alias above should carry that signal in numbered bank lines.
+  const match = alias ? null : categorizeByDictionary({ merchant: name.replace(/\b99\b/g, ' ') }, cats);
+  const suggestion = alias ?? (match?.matchedOn ? match.category : null);
+  const category = cats.find((item) => item.name.toLowerCase() === suggestion?.toLowerCase());
+  line.category = category && !/^(?:income|other)$/i.test(category.name) ? category.name : 'Other';
+  line.categoryReview = line.category === 'Other' ? 'unclear' : undefined;
+  line.aiTier = 'dictionary';
+}
+
+/** Default exclusions apply once when creating the review, not on reopening it. */
+export function statementDefaultExclusions(lines: ParsedStatementLine[]): number[] {
+  return lines.flatMap((line, index) => line.direction === 'out' && line.categoryReview === 'movement' ? [index] : []);
+}
+
 /**
  * Run every line through the app's categorize() engine so imported
  * transactions get the same auto-category a manually typed one would.
@@ -377,9 +427,7 @@ export async function categorizeLines(
   if (!llm) {
     // Dictionary tier: fast, no network.
     for (let i = 0; i < out.length; i++) {
-      const r = categorizeByDictionary(out[i], cats);
-      out[i].category = r.category;
-      out[i].aiTier = r.tier;
+      classifyStatementExpense(out[i], cats);
       opts.onProgress?.((i + 1) / out.length, `Categorizing ${i + 1}/${out.length}`);
     }
     return;
