@@ -2022,3 +2022,12 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .agent-launcher-label { display: inline; }
   .agent-dialog:not(.expanded) { bottom: max(22px, env(safe-area-inset-bottom, 0px)); height: min(660px, calc(100dvh - 44px)); }
 }
+
+.image-expense-review { padding: 14px; margin: 12px 0; }
+.image-expense-review h3, .image-expense-review p { margin: 0 0 8px; }
+.image-expense-row { min-width: 0; display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 12px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.image-expense-row label { min-width: 0; display: grid; gap: 3px; font-size: .8rem; }
+.image-expense-row input:not([type=checkbox]), .image-expense-row select { min-width: 0; width: 100%; min-height: 40px; font-size: 16px; color: var(--text); background: var(--bg-3); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px; }
+.image-expense-row label.image-expense-include { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.image-expense-row p { grid-column: 1 / -1; font-size: .85rem; }
+.image-expense-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

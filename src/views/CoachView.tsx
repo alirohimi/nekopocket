@@ -30,6 +30,9 @@ import {
 import Markdown from '../components/Markdown';
 import { useToast } from '../components/Toast';
 import { ValuationDetails } from '../components/ValuationDetails';
+import { batchExpenseImage, extractImageExpenseBatch, payableImageExpenses, type ImageExpenseDraft } from '../ai/expenseImageBatch';
+import { categorizeByDictionary } from '../ai/categorize';
+import { ExpenseImageReview } from '../components/ExpenseImageReview';
 import { attachmentImageType, compressImageToDataUrl, MAX_PHOTO_ATTACHMENT_BYTES, PHOTO_ATTACHMENT_ACCEPT } from '../lib/image';
 
 /** Reply split: when thinking mode is ON the model leads with a "Thinking:"
@@ -371,6 +374,8 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   const [attach, setAttach] = useState<string | null>(null);
   const pending = store.coachPendingThreads.includes(activeCoachThread);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
+  const [expenseReview, setExpenseReview] = useState<{ threadId: string; rows: ImageExpenseDraft[] } | null>(null);
+  const consumedReview = useRef<NonNullable<typeof expenseReview> | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     !compact && (typeof window === 'undefined' || window.innerWidth >= 900),
   );
@@ -465,6 +470,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   const send = async (text: string, image?: string) => {
     const q = text.trim();
     const img = image ?? attach;
+    const expenseImage = batchExpenseImage(q, img ?? undefined, coachMessages);
     if ((!q && !img) || !ctx || pending) return;
     // Lazy first-thread creation: a brand-new vault has no coach thread, so
     // sending would otherwise silently no-op. Both updaters are functional
@@ -475,10 +481,29 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     setDraft('');
     setAttach(null);
     setPendingAction(null);
+    if (expenseImage) setExpenseReview(null);
     store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
     store.markCoachPending(threadId);
     try {
       const activeLlm = llmAllowed ? store.llmConfig : null;
+      if (expenseImage) {
+        let reply: string;
+        if (!activeLlm) {
+          reply = 'To read a transaction screenshot in chat, connect a vision-capable AI provider in Settings. You can still scan a single receipt in Activity.';
+        } else {
+          try {
+            const result = await extractImageExpenseBatch(activeLlm, expenseImage);
+            if (result.rows.length) setExpenseReview({ threadId, rows: result.rows });
+            reply = result.rows.length
+              ? `I found ${result.rows.length} expense${result.rows.length === 1 ? '' : 's'} to review. ${result.skipped ? `${result.skipped} other or unclear entries were skipped. ` : ''}Nothing has been saved yet.`
+              : 'I couldn’t find a clear list of expenses. Try a closer crop of the transaction list, or split a long list into smaller screenshots.';
+          } catch {
+            reply = 'I couldn’t read the expenses from that image. Try a clearer crop or check that your AI provider supports images. Nothing was saved.';
+          }
+        }
+        store.pushCoachMessageTo(threadId, { role: 'coach', text: reply, source: 'system', at: Date.now() });
+        return;
+      }
       const ans = await coachAsk(
         q,
         ctx,
@@ -508,6 +533,31 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     } finally {
       store.clearCoachPending(threadId);
     }
+  };
+
+  const saveExpenseReview = () => {
+    if (!expenseReview || !vault || activeCoachThread !== expenseReview.threadId || consumedReview.current === expenseReview) return;
+    const chosen = payableImageExpenses(expenseReview.rows, vault.expenses);
+    if (!chosen.length) return;
+    const base = vault.prefs.baseCurrency;
+    const table = live.fx;
+    const rates = chosen.map(row => row.originalCurrency === base ? 1
+      : table?.base === base && typeof table.rates[row.originalCurrency] === 'number'
+        ? 1 / table.rates[row.originalCurrency] : NaN);
+    if (rates.some(rate => !Number.isFinite(rate) || rate <= 0)) {
+      toast('An exchange rate is unavailable. Nothing was saved. Deselect those rows or try again when rates are available.', 'err');
+      return;
+    }
+    consumedReview.current = expenseReview;
+    store.addExpenses(chosen.map((row, i) => {
+      const { category } = categorizeByDictionary({ merchant: row.merchant, amount: row.originalAmount, currency: row.originalCurrency }, store.categories);
+      return {
+        ...row, fxRate: rates[i], category: category === 'Income' ? 'Other' : category,
+        aiTier: 'dictionary', paymentMethod: 'other', source: 'ocr',
+      };
+    }));
+    setExpenseReview(null);
+    store.pushCoachMessageTo(expenseReview.threadId, { role: 'coach', text: `Saved ${chosen.length} expense${chosen.length === 1 ? '' : 's'}. You can see them in Activity.`, source: 'system', at: Date.now() });
   };
 
   const applyAction = () => {
@@ -792,6 +842,11 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                   </div>
                 )}
               </div>
+            )}
+            {expenseReview?.threadId === activeCoachThread && (
+              <ExpenseImageReview rows={expenseReview.rows} existing={vault?.expenses ?? []}
+                onChange={rows => setExpenseReview({ threadId: expenseReview.threadId, rows })}
+                onDiscard={() => setExpenseReview(null)} onSave={saveExpenseReview} />
             )}
             {compact && confirmationCard}
           </div>
