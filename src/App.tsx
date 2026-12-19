@@ -18,6 +18,7 @@ import { appTabUrl, isRememberablePortfolioSection, type PageSection } from './n
 import { InvestmentsView } from './views/InvestmentsView';
 import { SettingsView } from './views/SettingsView';
 import { CoachView } from './views/CoachView';
+import { FloatingAgent } from './components/FloatingAgent';
 import { currencyInfo } from './domain/enums';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignOutButton } from './components/SignOutButton';
@@ -174,15 +175,16 @@ function Shell() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="topbar-brand">
-            <div className="logo"><img src={`${import.meta.env.BASE_URL}nekopocket-mark.svg`} width="44" height="44" alt="" /></div>
-            <div>
-              <div className="topbar-title-row">
-                <h1>NekoPocket</h1>
-                <span className={`status-pill${store.syncState === 'error' ? ' err' : ''}`}>
-                  <span className="status-dot" aria-hidden="true" />
-                  {base} ({symbol}) · {syncLabel}
-                </span>
-              </div>
+            <div className="topbar-brand-mark">
+              <img src={`${import.meta.env.BASE_URL}nekopocket-mark.svg`} width="44" height="44" alt="" />
+            </div>
+            <div className="topbar-brand-copy">
+              <h1>NekoPocket</h1>
+              <span className={`status-pill${store.syncState === 'error' ? ' err' : ''}`} role="status">
+                <span className="status-dot" aria-hidden="true" />
+                <span className="status-currency">{base} ({symbol})</span>
+                <span className="status-copy">{syncLabel}</span>
+              </span>
             </div>
           </div>
 
@@ -305,6 +307,7 @@ function Shell() {
           </button>
         ))}
       </nav>
+      {tab !== 'coach' && <FloatingAgent key={store.scope} />}
     </div>
   );
 }

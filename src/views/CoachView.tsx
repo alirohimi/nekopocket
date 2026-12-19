@@ -30,7 +30,7 @@ import {
 import Markdown from '../components/Markdown';
 import { useToast } from '../components/Toast';
 import { ValuationDetails } from '../components/ValuationDetails';
-import { compressImageToDataUrl } from '../lib/image';
+import { attachmentImageType, compressImageToDataUrl, MAX_PHOTO_ATTACHMENT_BYTES, PHOTO_ATTACHMENT_ACCEPT } from '../lib/image';
 
 /** Reply split: when thinking mode is ON the model leads with a "Thinking:"
  *  block of reasoning steps, then a blank line, then the answer. The chat
@@ -361,7 +361,7 @@ function ThreadSidebar({
 // Main CoachView
 // ---------------------------------------------------------------------------
 
-export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
+export function CoachView({ initialDraft = '', compact = false }: { initialDraft?: string; compact?: boolean }) {
   const store = useVaultStore();
   const live = useLiveData();
   const { toast } = useToast();
@@ -372,7 +372,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
   const pending = store.coachPendingThreads.includes(activeCoachThread);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 900 : true,
+    !compact && (typeof window === 'undefined' || window.innerWidth >= 900),
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showScrollFab, setShowScrollFab] = useState(false);
@@ -441,9 +441,16 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
 
   const pickImage = async (f: File | null) => {
     if (!f) return;
+    if (f.size > MAX_PHOTO_ATTACHMENT_BYTES) {
+      toast('That photo is over 25 MB. Choose a smaller photo and try again.', 'err');
+      return;
+    }
     const url = await compressImageToDataUrl(f);
     if (!url) {
-      toast('Could not read that image — try a JPEG or PNG screenshot.', 'err');
+      const type = attachmentImageType(f);
+      toast(type?.startsWith('image/hei')
+        ? 'This browser could not open the HEIC/HEIF photo. Export it as JPEG or use a screenshot.'
+        : 'Could not read that photo in this browser. Try a JPEG or PNG screenshot.', 'err');
       return;
     }
     setAttach(url);
@@ -583,14 +590,14 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
         onRename={(id, title) => store.renameCoachThread(id, title)}
         onDelete={(id) => store.deleteCoachThread(id)}
         onCloseMobile={() => {
-          if (typeof window !== 'undefined' && window.innerWidth < 900) {
+          if (compact || (typeof window !== 'undefined' && window.innerWidth < 900)) {
             setSidebarOpen(false);
           }
         }}
         toast={toast}
       />
 
-      <main className="gem-main">
+      <div className="gem-main">
         {/* Top bar inside chat canvas */}
         <header className="gem-head">
           <div className="gem-head-left">
@@ -842,7 +849,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept="image/*"
+                    accept={PHOTO_ATTACHMENT_ACCEPT}
                     hidden
                     onChange={(e) => {
                       void pickImage(e.target.files?.[0] ?? null);
@@ -878,7 +885,7 @@ export function CoachView({ initialDraft = '' }: { initialDraft?: string }) {
             </p>
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
