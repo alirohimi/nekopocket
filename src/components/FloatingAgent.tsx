@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { IClose, IPlus, IScan } from '../icons';
 import { CoachView } from '../views/CoachView';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -7,24 +7,50 @@ import type { ExpenseShortcut } from '../views/ExpensesView';
 
 export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut['mode']) => void }) {
   const [visited, setVisited] = useState(false);
+  const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+
+  // Safari can open the keyboard without shrinking the layout viewport.
+  // Size the mobile sheet to the visible viewport rather than burying the composer.
+  useEffect(() => {
+    const panel = dialog.current;
+    const viewport = window.visualViewport;
+    if (!open || !panel || !viewport) return;
+    const syncBounds = () => {
+      const occludedBottom = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+      panel.style.setProperty('--agent-visible-height', `${Math.round(viewport.height)}px`);
+      panel.style.setProperty('--agent-keyboard-inset', `${occludedBottom}px`);
+    };
+    syncBounds();
+    viewport.addEventListener('resize', syncBounds);
+    viewport.addEventListener('scroll', syncBounds);
+    return () => {
+      viewport.removeEventListener('resize', syncBounds);
+      viewport.removeEventListener('scroll', syncBounds);
+      panel.style.removeProperty('--agent-visible-height');
+      panel.style.removeProperty('--agent-keyboard-inset');
+    };
+  }, [open]);
 
   const launch = () => {
     if (dialog.current?.open) return;
     dialog.current?.showModal();
     closeButton.current?.focus();
     setVisited(true);
+    setOpen(true);
   };
   const close = () => {
     dialog.current?.close();
+    setOpen(false);
     launcher.current?.focus();
   };
 
   const capture = (mode: ExpenseShortcut['mode']) => {
     dialog.current?.close();
+    setOpen(false);
     onCapture(mode);
   };
 
@@ -45,6 +71,7 @@ export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut
         ref={dialog}
         className={`agent-dialog${expanded ? ' expanded' : ''}`}
         aria-label="NekoPocket Agent"
+        onClose={() => { if (!dialog.current?.open) setOpen(false); }}
         onCancel={(event) => { event.preventDefault(); close(); }}
       >
         <div className="agent-dialog-bar">

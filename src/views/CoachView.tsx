@@ -409,7 +409,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   // Scroll feed to bottom on new messages / thread switch / pending state.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = coachMessages.length || pending ? el.scrollHeight : 0;
     setShowScrollFab(false);
   }, [coachMessages.length, activeCoachThread, pending]);
 
@@ -577,6 +577,72 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
       ? 'Pro required · On-device rules'
       : 'On-device Rules (free)';
 
+  const confirmationCard = pendingAction ? (
+    <div className="gem-action-card">
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <strong style={{ fontSize: 13 }}>{actionTitle(pendingAction)}</strong>
+        <span className="muted small">not applied yet</span>
+      </div>
+      <p className="muted small" style={{ margin: '0 0 8px' }}>
+        {actionDetail(pendingAction, store.vault?.expenses ?? [], store.vault?.holdings ?? [])}
+      </p>
+      {pendingAction.action === 'create_portfolio' ||
+      pendingAction.action === 'add_holdings' ||
+      pendingAction.action === 'sync_holdings' ? (
+        <div className="coach-action-list">
+          {pendingAction.action !== 'create_portfolio' && (
+            <div className="muted small" style={{ padding: '3px 0' }}>
+              Account: {store.vault?.accounts.find((x) => x.id === pendingAction.accountId)?.platformName ?? pendingAction.accountId}
+            </div>
+          )}
+          {(pendingAction.action === 'create_portfolio' || pendingAction.action === 'add_holdings') &&
+            pendingAction.holdings.map((h) => (
+              <div key={h.symbol} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{h.symbol}</span>
+                <span className="muted small">
+                  {h.units.toLocaleString()} @ {h.entryPrice > 0 ? h.entryPrice.toLocaleString() : 'n/a'} {h.currency}
+                </span>
+              </div>
+            ))}
+          {pendingAction.action === 'sync_holdings' && (
+            <>
+              {pendingAction.adds.map((h) => (
+                <div key={'add-' + h.symbol} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{h.symbol}</span>
+                  <span className="muted small">
+                    {h.units.toLocaleString()} @ {h.entryPrice > 0 ? h.entryPrice.toLocaleString() : 'n/a'} {h.currency}
+                  </span>
+                </div>
+              ))}
+              {pendingAction.patches.map((p) => {
+                const held = store.vault?.holdings.find((x) => x.id === p.targetId);
+                const changes: string[] = [];
+                if (p.patches.units !== undefined) changes.push(`units ${held?.units ?? '?'} → ${p.patches.units}`);
+                if (p.patches.entryPrice !== undefined) {
+                  changes.push(`entry ${held?.averageEntryPrice ?? '?'} → ${p.patches.entryPrice}`);
+                }
+                return (
+                  <div key={'patch-' + p.targetId} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>{held?.symbol ?? p.targetId}</span>
+                    <span className="muted small">{changes.join(' · ')}</span>
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+      ) : null}
+      <div className="row" style={{ gap: 8, marginTop: 10 }}>
+        <button className="btn sm" onClick={applyAction}>
+          Apply to my portfolio
+        </button>
+        <button className="btn ghost sm" onClick={dismissAction}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className={`gem-shell${sidebarOpen ? ' with-side' : ''}`}>
       <ThreadSidebar
@@ -636,7 +702,9 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
 
         {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
         <div className="gem-scroll-wrap">
-        <div className="gem-scroll" ref={scrollRef} onScroll={onFeedScroll}>
+        <div className="gem-scroll" ref={scrollRef} onScroll={onFeedScroll}
+          role={compact ? 'region' : undefined} aria-label={compact ? 'Chat messages' : undefined}
+          tabIndex={compact ? 0 : undefined}>
           <div className="gem-col">
             {!hasMessages ? (
               <div className="gem-welcome">
@@ -725,6 +793,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                 )}
               </div>
             )}
+            {compact && confirmationCard}
           </div>
         </div>
         {hasMessages && showScrollFab && (
@@ -742,71 +811,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
         {/* Pending Action Confirm Card + Floating Gemini Composer */}
         <div className="gem-bottom">
           <div className="gem-col">
-            {pendingAction && (
-              <div className="gem-action-card">
-                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong style={{ fontSize: 13 }}>{actionTitle(pendingAction)}</strong>
-                  <span className="muted small">not applied yet</span>
-                </div>
-                <p className="muted small" style={{ margin: '0 0 8px' }}>
-                  {actionDetail(pendingAction, store.vault?.expenses ?? [], store.vault?.holdings ?? [])}
-                </p>
-                {pendingAction.action === 'create_portfolio' ||
-                pendingAction.action === 'add_holdings' ||
-                pendingAction.action === 'sync_holdings' ? (
-                  <div className="coach-action-list">
-                    {pendingAction.action !== 'create_portfolio' && (
-                      <div className="muted small" style={{ padding: '3px 0' }}>
-                        Account: {store.vault?.accounts.find((x) => x.id === pendingAction.accountId)?.platformName ?? pendingAction.accountId}
-                      </div>
-                    )}
-                    {(pendingAction.action === 'create_portfolio' || pendingAction.action === 'add_holdings') &&
-                      pendingAction.holdings.map((h) => (
-                        <div key={h.symbol} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
-                          <span style={{ fontSize: 13, fontWeight: 600 }}>{h.symbol}</span>
-                          <span className="muted small">
-                            {h.units.toLocaleString()} @ {h.entryPrice > 0 ? h.entryPrice.toLocaleString() : 'n/a'} {h.currency}
-                          </span>
-                        </div>
-                      ))}
-                    {pendingAction.action === 'sync_holdings' && (
-                      <>
-                        {pendingAction.adds.map((h) => (
-                          <div key={'add-' + h.symbol} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
-                            <span style={{ fontSize: 13, fontWeight: 600 }}>{h.symbol}</span>
-                            <span className="muted small">
-                              {h.units.toLocaleString()} @ {h.entryPrice > 0 ? h.entryPrice.toLocaleString() : 'n/a'} {h.currency}
-                            </span>
-                          </div>
-                        ))}
-                        {pendingAction.patches.map((p) => {
-                          const held = store.vault?.holdings.find((x) => x.id === p.targetId);
-                          const changes: string[] = [];
-                          if (p.patches.units !== undefined) changes.push(`units ${held?.units ?? '?'} → ${p.patches.units}`);
-                          if (p.patches.entryPrice !== undefined) {
-                            changes.push(`entry ${held?.averageEntryPrice ?? '?'} → ${p.patches.entryPrice}`);
-                          }
-                          return (
-                            <div key={'patch-' + p.targetId} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '3px 0' }}>
-                              <span style={{ fontSize: 13, fontWeight: 600 }}>{held?.symbol ?? p.targetId}</span>
-                              <span className="muted small">{changes.join(' · ')}</span>
-                            </div>
-                          );
-                        })}
-                      </>
-                    )}
-                  </div>
-                ) : null}
-                <div className="row" style={{ gap: 8, marginTop: 10 }}>
-                  <button className="btn sm" onClick={applyAction}>
-                    Apply to my portfolio
-                  </button>
-                  <button className="btn ghost sm" onClick={dismissAction}>
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            )}
+            {!compact && confirmationCard}
 
             <form
               className="gem-form"

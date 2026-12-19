@@ -1864,7 +1864,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .agent-launcher:hover { box-shadow: 0 8px 24px #6445e299, inset 0 1px 0 #ffffff55; }
 }
 .agent-launcher:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
-body:has(.agent-dialog[open]) { overflow: hidden; }
+@media (min-width: 768px) { body:has(.agent-dialog[open]) { overflow: hidden; } }
 .agent-dialog {
   position: fixed;
   inset: auto max(12px, env(safe-area-inset-right, 0px)) calc(76px + env(safe-area-inset-bottom, 0px)) auto;
@@ -1881,8 +1881,8 @@ body:has(.agent-dialog[open]) { overflow: hidden; }
   color: var(--text);
   box-shadow: var(--shadow);
 }
-.agent-dialog[open] { display: flex; flex-direction: column; }
-.agent-dialog::backdrop { background: rgba(2, 6, 23, .48); }
+.agent-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.agent-dialog::backdrop { background: rgba(2, 6, 23, .48); touch-action: none; }
 .agent-dialog .toasts { position: absolute; top: 50px; bottom: auto; padding-inline: 8px; }
 .agent-dialog-bar { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 3px; padding: 6px 8px; }
 .agent-dialog-bar .gem-icon-btn { width: 44px; height: 44px; }
@@ -1920,7 +1920,53 @@ body:has(.agent-dialog[open]) { overflow: hidden; }
   .agent-shortcut .ico { width: 14px; }
   .agent-dialog-bar { gap: 0; padding-inline: 4px; }
 }
-.agent-dialog .gem-shell { flex: 1; min-height: 0; height: auto; border: 0; border-radius: 0; box-shadow: none; }
+/* Give the feed a definite scrollport in both native dialog sizes. */
+.agent-dialog .gem-shell {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-block-size: 0;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.agent-dialog .gem-main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-block-size: 0;
+}
+.agent-dialog .gem-scroll-wrap { display: block; min-block-size: 0; }
+.agent-dialog .gem-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
+}
+.agent-dialog .gem-scroll:focus-visible { outline-offset: -3px; }
+.agent-dialog .gem-welcome { padding-top: 12px; }
+.agent-dialog .gem-input-bar { padding-block: 6px; }
+.agent-dialog .gem-textarea { max-height: 104px; }
+@media (max-width: 767px) {
+  .agent-dialog, .agent-dialog.expanded {
+    --agent-phone-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    inset: auto max(7px, env(safe-area-inset-right, 0px))
+      calc(var(--agent-phone-bottom) + var(--agent-keyboard-inset, 0px))
+      max(7px, env(safe-area-inset-left, 0px));
+    margin: 0;
+    width: auto;
+    max-width: none;
+    max-height: none;
+  }
+  .agent-dialog:not(.expanded) {
+    height: min(82dvh, calc(var(--agent-visible-height, 100dvh) - var(--agent-phone-bottom) - 8px));
+  }
+  .agent-dialog.expanded {
+    height: calc(var(--agent-visible-height, 100dvh) - var(--agent-phone-bottom) - max(8px, env(safe-area-inset-top, 0px)));
+  }
+  .agent-dialog .gem-textarea { font-size: 16px; }
+}
 .agent-dialog .gem-head { padding: 6px 10px; }
 .agent-dialog .gem-head-left, .agent-dialog .gem-head-right { gap: 4px; }
 .agent-dialog .gem-backdrop { position: absolute; display: block; }

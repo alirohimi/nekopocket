@@ -99,3 +99,27 @@ it('expands the same draft and offers both capture actions without a duplicate C
   expect(document.activeElement).toBe(amount);
   expect(mount.querySelector('main')?.textContent).toContain('Save expense');
 });
+
+it('exposes a keyboard-scrollable chat feed and keeps the composer separate', async () => {
+  await click(button('Start session'));
+  await click(launch());
+  const feed = panel()?.querySelector<HTMLElement>('[role="region"][aria-label="Chat messages"]');
+  expect(feed?.tabIndex).toBe(0);
+  const composer = panel()?.querySelector('.gem-bottom textarea');
+  expect(composer).not.toBeNull();
+  expect(feed?.contains(composer ?? null)).toBe(false);
+});
+
+it('updates the panel bounds when the mobile visual viewport shrinks', async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 740, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerHeight', 740);
+  await click(button('Start session'));
+  await click(launch());
+  expect(panel()?.style.getPropertyValue('--agent-visible-height')).toBe('740px');
+  viewport.height = 435;
+  viewport.offsetTop = 24;
+  await act(async () => viewport.dispatchEvent(new Event('resize')));
+  expect(panel()?.style.getPropertyValue('--agent-visible-height')).toBe('435px');
+  expect(panel()?.style.getPropertyValue('--agent-keyboard-inset')).toBe('281px');
+});
