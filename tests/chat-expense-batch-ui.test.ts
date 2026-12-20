@@ -7,6 +7,7 @@ import { CoachView } from '../src/views/CoachView';
 const f = vi.hoisted(() => ({
   provider: vi.fn(), save: vi.fn(), message: vi.fn(),
   image: 'data:image/jpeg;base64,AAAA',
+  config: { provider: 'openai-compat', apiKey: 'dummy', thinking: 'low' },
 }));
 vi.mock('../src/hooks/useLiveData', () => ({ useLiveData: () => ({}) }));
 vi.mock('../src/ai/categorize', async (importOriginal) => ({
@@ -21,7 +22,7 @@ vi.mock('../src/store/store', () => ({
       { id: '2', role: 'coach', text: 'Which specific transaction would you like me to log first?' },
     ],
     activeCoachThread: 'synthetic', coachPendingThreads: [], coachThreads: [],
-    llmConfig: { provider: 'openai-compat', apiKey: 'dummy', thinking: 'low' },
+    llmConfig: f.config,
     entitlements: new Set(['llm-coach']),
     pushCoachMessageTo: f.message, markCoachPending: () => {}, clearCoachPending: () => {}, addExpenses: f.save,
   }),
@@ -49,6 +50,7 @@ it('resolves All, shows a multi-row review, and writes only after Save', async (
     expect(f.save.mock.calls[0][0].map((x: { merchant: string }) => x.merchant)).toEqual(['Demo Cafe', 'Demo Bus']);
     expect(el.querySelector('fieldset')).toBeNull();
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     el.remove();
     vi.unstubAllGlobals();
@@ -68,10 +70,10 @@ it('shows limited availability after a failed provider call and recovers on the 
   const send = () => el.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();
   try {
     await act(async () => root.render(createElement(CoachView, { initialDraft: 'All', compact: true })));
-    expect(status()).toBe('AI chat');
+    expect(status()).toBe('AI assistant');
     expect(f.provider).not.toHaveBeenCalled();
     await act(async () => send());
-    expect(status()).toBe('Limited');
+    expect(status()).toBe('Basic mode');
     expect(el.textContent).toContain('Last AI request failed');
     expect(el.textContent).not.toContain('synthetic provider failure');
     expect(f.save).not.toHaveBeenCalled();
@@ -81,11 +83,20 @@ it('shows limited availability after a failed provider call and recovers on the 
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(draft, 'All');
       draft.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    vi.useFakeTimers();
     await act(async () => send());
-    expect(status()).toBe('AI chat');
+    expect(status()).toBe('AI online');
+    expect(el.querySelector('[data-agent-status]')?.getAttribute('data-ai-online')).toBe('true');
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(status()).toBe('AI assistant');
+    expect(el.querySelector('[data-agent-status]')?.hasAttribute('data-ai-online')).toBe(false);
+    await act(async () => window.dispatchEvent(new Event('offline')));
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(status()).toBe('AI assistant');
     expect(el.querySelectorAll('fieldset')).toHaveLength(1);
     expect(f.save).not.toHaveBeenCalled();
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     el.remove();
     vi.unstubAllGlobals();

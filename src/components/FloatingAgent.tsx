@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import './floating-agent-presence.css';
 import { IClose, IPlus, IScan } from '../icons';
 import { CoachView } from '../views/CoachView';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -62,10 +63,11 @@ export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut
         className="agent-launcher"
         aria-label="Ask Neko: open NekoPocket Agent"
         aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={launch}
       >
         <img src={`${import.meta.env.BASE_URL}nekopocket-chat-cat.svg`} width="38" height="38" alt="" />
-        <span className="agent-launcher-label">Ask Neko</span>
+        <span className="agent-launcher-label"><strong>Ask Neko</strong><small>Chat anytime</small></span>
       </button>
       <dialog
         ref={dialog}

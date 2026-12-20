@@ -1,0 +1,17 @@
+.agent-launcher[aria-expanded] {
+  width: auto;
+  min-height: 52px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 7px;
+  border-radius: 999px;
+  color: #fff;
+  font: inherit;
+  text-align: start;
+}
+.agent-launcher[aria-expanded] .agent-launcher-label { display: grid; line-height: 1.2; }
+.agent-launcher-label strong { font-size: 13px; }
+.agent-launcher-label small { color: #f1eaff; font-size: 10px; }
+.agent-ai-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #34d399; }
+[data-agent-status] { white-space: nowrap; }

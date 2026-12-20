@@ -77,7 +77,7 @@ it('expands the same draft and offers both capture actions without a duplicate C
   await click(button('More'));
   expect(mount.querySelector('.more')?.textContent).not.toContain('Coach');
   expect(mount.querySelector('.more')?.textContent).toContain('Settings');
-  expect(launch()?.textContent).toContain('Ask Neko');
+  expect(launch()?.textContent).toContain('Chat anytime');
   await click(launch());
   const textarea = panel()!.querySelector('textarea')!;
   await act(async () => {
@@ -151,18 +151,19 @@ it('shows local chat honestly and updates availability as the network changes', 
     await startSession();
     await click(launch());
     const status = () => panel()?.querySelector('[data-agent-status]')?.textContent;
-    expect(status()).toBe('On-device');
+    expect(status()).toBe('Basic mode');
     await act(async () => {
       online = false;
       window.dispatchEvent(new Event('offline'));
     });
-    expect(status()).toBe('Offline');
+    expect(status()).toBe('Basic mode');
+    expect(panel()?.textContent).toContain('Offline · On-device answers still available');
     expect(panel()?.querySelector('textarea')?.disabled).toBe(false);
     await act(async () => {
       online = true;
       window.dispatchEvent(new Event('online'));
     });
-    expect(status()).toBe('On-device');
+    expect(status()).toBe('Basic mode');
   } finally {
     if (original) Object.defineProperty(navigator, 'onLine', original);
     else Reflect.deleteProperty(navigator, 'onLine');

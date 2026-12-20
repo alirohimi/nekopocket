@@ -387,15 +387,32 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   const hasLLM = store.llmConfig != null;
   const llmAllowed = store.entitlements.has('llm-coach');
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
-  const [providerFailed, setProviderFailed] = useState(false);
+  const [presence, setPresence] = useState<{
+    config: NonNullable<typeof store.llmConfig>;
+    state: 'verified' | 'failed';
+    at: number;
+  } | null>(null);
+  const networkEpoch = useRef(0);
+  useEffect(() => {
+    if (presence?.state !== 'verified') return;
+    const timer = window.setTimeout(() => {
+      setPresence(current => current === presence ? null : current);
+    }, Math.max(0, presence.at + 60_000 - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [presence]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener('online', update);
-    window.addEventListener('offline', update);
+    const connectionChanged = () => {
+      networkEpoch.current += 1;
+      setPresence(null);
+      update();
+    };
+    window.addEventListener('online', connectionChanged);
+    window.addEventListener('offline', connectionChanged);
     update();
     return () => {
-      window.removeEventListener('online', update);
-      window.removeEventListener('offline', update);
+      window.removeEventListener('online', connectionChanged);
+      window.removeEventListener('offline', connectionChanged);
     };
   }, []);
 
@@ -494,8 +511,14 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     if (expenseImage) setExpenseReview(null);
     store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
     store.markCoachPending(threadId);
+    const activeLlm = online && llmAllowed ? store.llmConfig : null;
+    const requestEpoch = networkEpoch.current;
+    const recordPresence = (state: 'verified' | 'failed') => {
+      if (activeLlm && networkEpoch.current === requestEpoch && navigator.onLine !== false) {
+        setPresence({ config: activeLlm, state, at: Date.now() });
+      }
+    };
     try {
-      const activeLlm = online && llmAllowed ? store.llmConfig : null;
       if (expenseImage) {
         let reply: string;
         if (!activeLlm) {
@@ -505,13 +528,13 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
         } else {
           try {
             const result = await extractImageExpenseBatch(activeLlm, expenseImage);
-            setProviderFailed(false);
+            recordPresence('verified');
             if (result.rows.length) setExpenseReview({ threadId, rows: result.rows });
             reply = result.rows.length
               ? `I found ${result.rows.length} expense${result.rows.length === 1 ? '' : 's'} to review. ${result.skipped ? `${result.skipped} other or unclear entries were skipped. ` : ''}Nothing has been saved yet.`
               : 'I couldn’t find a clear list of expenses. Try a closer crop of the transaction list, or split a long list into smaller screenshots.';
           } catch {
-            setProviderFailed(true);
+            recordPresence('failed');
             reply = 'I couldn’t read the expenses from that image. Try a clearer crop or check that your AI provider supports images. Nothing was saved.';
           }
         }
@@ -532,9 +555,11 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
         source: ans.source,
         at: Date.now(),
       });
-      if (activeLlm) setProviderFailed(ans.degraded);
+      if (ans.degraded) recordPresence('failed');
+      else if (ans.source === 'llm') recordPresence('verified');
       if (ans.proposedAction) setPendingAction(ans.proposedAction);
     } catch {
+      recordPresence('failed');
       store.pushCoachMessageTo(threadId, {
         role: 'coach',
         text: 'I couldn’t answer just now. Try sending your message again in a moment.',
@@ -630,17 +655,20 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   const rawName = (vault.prefs.displayName ?? '').trim();
   const greetingName = !rawName || rawName.toLowerCase() === 'you' ? 'there' : rawName;
   const providerConfigured = hasLLM && llmAllowed;
-  const degraded = providerConfigured && providerFailed;
-  // A configured provider is not proof of uptime. No polling: requests are
-  // made only when the user sends a message.
-  const engineStatus = !online ? 'Offline' : degraded ? 'Limited' : providerConfigured ? 'AI chat' : 'On-device';
+  const currentPresence = providerConfigured && presence?.config === store.llmConfig ? presence : null;
+  const degraded = currentPresence?.state === 'failed';
+  // A green dot indicates a recent real reply, not a health probe or uptime promise.
+  const aiOnline = online && currentPresence?.state === 'verified' && Date.now() - currentPresence.at < 60_000;
+  const engineStatus = aiOnline ? 'AI online' : online && providerConfigured && !degraded ? 'AI assistant' : 'Basic mode';
   const engineLabel = !online
     ? 'Offline · On-device answers still available'
     : degraded
       ? 'Last AI request failed. Send another message to try again.'
-      : providerConfigured
-        ? 'NekoPocket AI · Replies on demand'
-        : 'On-device answers';
+      : aiOnline
+        ? 'AI replied in the last minute'
+        : providerConfigured
+          ? 'Send a message to start chatting with AI'
+          : 'On-device answers';
 
   const confirmationCard = pendingAction ? (
     <div className="gem-action-card">
@@ -741,7 +769,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
               <ISidebar size={17} />
             </button>
             <div className="gem-brand">
-              <span className="gem-brand-name">NekoPocket Agent</span>
+              <span className="gem-brand-name">{compact ? "Neko" : "NekoPocket Agent"}</span>
               {activeThread?.title && activeThread.title !== 'New chat' && (
                 <span className="gem-brand-thread">· {activeThread.title}</span>
               )}
@@ -749,7 +777,8 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
           </div>
 
           <div className="gem-head-right">
-            <span data-agent-status role="status" className="chip sm" title={engineLabel}>
+            <span data-agent-status data-ai-online={aiOnline || undefined} role="status" className="chip sm" title={engineLabel}>
+              {aiOnline && <span className="agent-ai-dot" aria-hidden="true" />}
               {engineStatus}
             </span>
             <button
@@ -777,7 +806,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                 </div>
                 <h1 className="gem-hello">Hello, {greetingName}</h1>
                 <p className="gem-sub">
-                  {compact ? 'Ask about your money, log an expense, or attach a receipt.' : 'How can I help with your portfolio, spending, or runway today?'}
+                  {compact ? 'I’m Neko, your AI assistant. Ask about your money, log an expense, or attach a receipt.' : 'How can I help with your portfolio, spending, or runway today?'}
                 </p>
 
                 {vault && <ValuationDetails valuation={live.valuation} currency={vault.prefs.baseCurrency} />}
