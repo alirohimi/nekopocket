@@ -106,6 +106,26 @@ function isSpend(e: Expense): boolean {
   return e.category !== 'Income' && Number.isFinite(e.baseAmount);
 }
 
+/** One local calendar window for the Home total, pace and projection. */
+export function currentMonthSpending(
+  expenses: readonly Expense[],
+  now: number,
+): { total: number; dailyPace: number; projected: number; daysInMonth: number } {
+  const today = new Date(now);
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const start = new Date(year, month, 1).getTime();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  let total = 0;
+  for (const expense of expenses) {
+    if (isSpend(expense) && expense.timestamp >= start && expense.timestamp <= now) {
+      total += expense.baseAmount;
+    }
+  }
+  const dailyPace = Math.max(0, total) / today.getDate();
+  return { total, dailyPace, projected: dailyPace * daysInMonth, daysInMonth };
+}
+
 /**
  * Compute the full spending breakdown for `expenses` over `window`, at time
  * `now`. Pass `budgets` to also get per-category cap-vs-actual lines. The

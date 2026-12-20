@@ -23,7 +23,7 @@ describe('Card layout polish — shared patterns', () => {
 describe('Card layout polish — Home', () => {
   it('gives Spent this month a sub-line, with an honest empty case', () => {
     expect(dashSrc).toMatch(/Spent this month[\s\S]{0,400}kpi-card-sub/);
-    expect(dashSrc).toContain('No spending in the last 30 days');
+    expect(dashSrc).toContain('No spending recorded this month');
   });
 
   it('puts the Monthly income title inside its card, not floating above it', () => {

@@ -20,6 +20,7 @@ import { AreaChart } from '../components/AreaChart';
 import { Modal } from '../components/Sheet';
 import { TransactionForm } from '../components/TransactionForm';
 import { ValuationDetails } from '../components/ValuationDetails';
+import { currentMonthSpending } from '../insights/expenses';
 
 type Tab = 'expenses' | 'coach' | 'emergency' | 'goals';
 
@@ -107,9 +108,9 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
     return bestStrategy(liabilities);
   }, [liabilities]);
 
-  const spend30 = spendOverLastDays(vault.expenses, 30, base);
-  const dailyPace = spend30 / 30;
-  const projected = dailyPace * 31;
+  const { total: spentThisMonth, dailyPace, projected, daysInMonth } = currentMonthSpending(vault.expenses, now);
+  // Keep the forecast comparison independent of the pace derived from this month's own spend.
+  const expectedFromHistory = (spendOverLastDays(vault.expenses, 30, base) / 30) * daysInMonth;
 
   const advice = useMemo(
     () =>
@@ -131,17 +132,8 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
       .slice(0, 5);
   }, [vault.expenses]);
 
-  const spentThisMonth = useMemo(() => {
-    const start = new Date();
-    start.setDate(1);
-    start.setHours(0, 0, 0, 0);
-    return vault.expenses
-      .filter((e) => e.timestamp >= start.getTime() && e.category !== 'Income')
-      .reduce((s, e) => s + e.baseAmount, 0);
-  }, [vault.expenses]);
-
   const ret = pnl?.totalReturnPct ?? live.portfolio?.totalReturnPct ?? null;
-  const pacePct = projected > 0 ? Math.min(100, (spentThisMonth / projected) * 100) : 0;
+  const pacePct = expectedFromHistory > 0 ? Math.max(0, Math.min(100, (spentThisMonth / expectedFromHistory) * 100)) : 0;
 
   // Portfolio meta line: only surface live/cached/uncounted counts when there
   // is something to report (a fresh empty vault would otherwise read
@@ -265,7 +257,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
               <div className="kpi-card-sub">
                 {projected > 0
                   ? `~${formatMoney(dailyPace, base)}/day pace · ${formatMoney(projected, base)} proj.`
-                  : 'No spending in the last 30 days'}
+                  : 'No spending recorded this month'}
               </div>
             </section>
           )}

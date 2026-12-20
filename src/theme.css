@@ -1794,10 +1794,12 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 .home-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
   margin-bottom: 20px;
 }
-.home-summary > .kpi-card { flex: 1 1 220px; }
+.home-summary > .kpi-card { flex: 1 1 220px; min-inline-size: 0; }
+.home-summary .kpi-card-sub { white-space: normal; }
 .home-goal + .home-goal { margin-top: 12px; }
 .home-coach-btn { margin-top: 14px; }
 .home-summary h2, .home-card-title h2 { margin: 0; }
