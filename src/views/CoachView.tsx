@@ -846,7 +846,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                     </div>
                   ) : (
                     <div key={m.id} className="gem-turn-ai">
-                      <div className="gem-ai-body">
+                      <div className="gem-ai-body gem-ai-bubble">
                         {m.image ? <img className="coach-msg-img" src={m.image} alt="Attached" /> : null}
                         {(() => {
                           const { answer } = splitThinking(m.text ?? '');
@@ -875,7 +875,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
 
                 {pending && (
                   <div className="gem-turn-ai">
-                    <div className="gem-ai-body">
+                    <div className="gem-ai-body gem-ai-bubble">
                       <div className="gem-thinking" role="status" aria-label="Neko is replying">
                         <span className="gem-dots" aria-hidden="true">
                           <i /><i /><i />

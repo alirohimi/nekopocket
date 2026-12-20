@@ -15,3 +15,23 @@
 .agent-launcher-label small { color: #f1eaff; font-size: 10px; }
 .agent-ai-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #34d399; }
 [data-agent-status] { white-space: nowrap; }
+
+/* Make Neko's messages distinct from the right-aligned user pills. */
+.gem-turn-ai .gem-ai-bubble {
+  flex: 0 1 auto;
+  max-inline-size: min(96%, 640px);
+  box-sizing: border-box;
+  padding: 12px 15px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px 18px 18px 18px;
+  background: var(--bg-2);
+  overflow-wrap: anywhere;
+}
+.gem-ai-bubble .gem-ai-foot { margin-top: 4px; }
+.gem-ai-bubble .md > :first-child { margin-top: 0; }
+.gem-ai-bubble .md > :last-child { margin-bottom: 0; }
+.gem-ai-bubble .md { overflow-x: auto; }
+@media (max-width: 480px) {
+  .gem-turn-ai .gem-ai-bubble { padding: 10px 12px; }
+  .gem-ai-bubble .gem-ai-prose { font-size: 16px; }
+}

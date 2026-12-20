@@ -39,6 +39,10 @@ it('resolves All, shows a multi-row review, and writes only after Save', async (
   const root = createRoot(el);
   try {
     await act(async () => root.render(createElement(CoachView, { initialDraft: 'All', compact: true })));
+    const reply = el.querySelector('.gem-ai-bubble');
+    expect(reply?.textContent).toContain('Which specific transaction would you like me to log first?');
+    expect(reply?.querySelector('[aria-label="Copy response"]')).not.toBeNull();
+    expect(el.querySelector('.gem-turn-user .gem-ai-bubble')).toBeNull();
     await act(async () => el.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
     expect(f.provider).toHaveBeenCalledOnce();
     expect(f.provider.mock.calls[0][3]).toEqual([f.image]);
