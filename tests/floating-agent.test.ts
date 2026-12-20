@@ -16,6 +16,15 @@ const click = async (el: HTMLElement | undefined) => {
   await act(async () => el!.click());
 };
 
+const startSession = async () => {
+  await click(button('Start session'));
+  // The vault initializes through async storage; wait for the unlocked shell.
+  for (let attempt = 0; attempt < 100 && !launch(); attempt++) {
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+  }
+  expect(launch()).toBeDefined();
+};
+
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }));
@@ -32,7 +41,7 @@ afterEach(async () => {
 
 it('only exposes the launcher after the vault is open, and opens the existing Agent without leaving the page', async () => {
   expect(launch()).toBeUndefined();
-  await click(button('Start session'));
+  await startSession();
   expect(launch()?.querySelector('img')?.getAttribute('src')).toMatch(/nekopocket-chat-cat\.svg$/);
   expect(launch()?.querySelector('img')?.getAttribute('alt')).toBe('');
   await click(button('More'));
@@ -56,7 +65,7 @@ it('only exposes the launcher after the vault is open, and opens the existing Ag
 });
 
 it('keeps the app name and status readable as one labelled brand block', async () => {
-  await click(button('Start session'));
+  await startSession();
   const brand = mount.querySelector('.topbar-brand');
   expect(brand?.querySelector('.topbar-brand-mark img')?.getAttribute('alt')).toBe('');
   expect(brand?.querySelector('h1')?.textContent).toBe('NekoPocket');
@@ -64,7 +73,7 @@ it('keeps the app name and status readable as one labelled brand block', async (
 });
 
 it('expands the same draft and offers both capture actions without a duplicate Coach row', async () => {
-  await click(button('Start session'));
+  await startSession();
   await click(button('More'));
   expect(mount.querySelector('.more')?.textContent).not.toContain('Coach');
   expect(mount.querySelector('.more')?.textContent).toContain('Settings');
@@ -101,7 +110,7 @@ it('expands the same draft and offers both capture actions without a duplicate C
 });
 
 it('exposes a keyboard-scrollable chat feed and keeps the composer separate', async () => {
-  await click(button('Start session'));
+  await startSession();
   await click(launch());
   const feed = panel()?.querySelector<HTMLElement>('[role="region"][aria-label="Chat messages"]');
   expect(feed?.tabIndex).toBe(0);
@@ -114,7 +123,7 @@ it('updates the panel bounds when the mobile visual viewport shrinks', async () 
   const viewport = Object.assign(new EventTarget(), { height: 740, offsetTop: 0 });
   vi.stubGlobal('visualViewport', viewport);
   vi.stubGlobal('innerHeight', 740);
-  await click(button('Start session'));
+  await startSession();
   await click(launch());
   expect(panel()?.style.getPropertyValue('--agent-visible-height')).toBe('740px');
   viewport.height = 435;
@@ -125,11 +134,37 @@ it('updates the panel bounds when the mobile visual viewport shrinks', async () 
 });
 
 it('places the recovery wrapper in the bounded dialog body instead of dropping it in an auto-height container', async () => {
-  await click(button('Start session'));
+  await startSession();
   await click(launch());
   const chat = panel()?.querySelector('.gem-shell');
   const body = panel()?.querySelector('.agent-dialog-body');
   expect(body?.parentElement).toBe(panel());
   expect(chat?.parentElement).toBe(body);
   expect(body?.contains(panel()?.querySelector('.gem-bottom textarea') ?? null)).toBe(true);
+});
+
+it('shows local chat honestly and updates availability as the network changes', async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+  let online = true;
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+  try {
+    await startSession();
+    await click(launch());
+    const status = () => panel()?.querySelector('[data-agent-status]')?.textContent;
+    expect(status()).toBe('On-device');
+    await act(async () => {
+      online = false;
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect(status()).toBe('Offline');
+    expect(panel()?.querySelector('textarea')?.disabled).toBe(false);
+    await act(async () => {
+      online = true;
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(status()).toBe('On-device');
+  } finally {
+    if (original) Object.defineProperty(navigator, 'onLine', original);
+    else Reflect.deleteProperty(navigator, 'onLine');
+  }
 });

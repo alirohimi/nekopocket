@@ -182,7 +182,6 @@ interface ThreadSidebarProps {
   threads: CoachThread[];
   activeId: string;
   engineLabel: string;
-  engineLive: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
@@ -196,7 +195,6 @@ function ThreadSidebar({
   threads,
   activeId,
   engineLabel,
-  engineLive,
   onSelect,
   onNew,
   onRename,
@@ -352,7 +350,7 @@ function ThreadSidebar({
         </div>
 
         <div className="gem-sidebar-foot">
-          <span className={`gem-engine-dot${engineLive ? ' live' : ''}`} aria-hidden="true" />
+          <span className="gem-engine-dot" aria-hidden="true" />
           <span className="gem-engine-txt">{engineLabel}</span>
         </div>
       </aside>
@@ -388,6 +386,18 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
 
   const hasLLM = store.llmConfig != null;
   const llmAllowed = store.entitlements.has('llm-coach');
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
+  const [providerFailed, setProviderFailed] = useState(false);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    update();
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
 
   // Grounded context for the coach engine.
   const ctx: CoachContext | null = useMemo(() => {
@@ -485,19 +495,23 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
     store.markCoachPending(threadId);
     try {
-      const activeLlm = llmAllowed ? store.llmConfig : null;
+      const activeLlm = online && llmAllowed ? store.llmConfig : null;
       if (expenseImage) {
         let reply: string;
         if (!activeLlm) {
-          reply = 'To read a transaction screenshot in chat, connect a vision-capable AI provider in Settings. You can still scan a single receipt in Activity.';
+          reply = !online
+            ? 'You’re offline. Reconnect to read the screenshot, or use Log expense to enter it manually. Nothing was saved.'
+            : 'To read a transaction screenshot in chat, connect a vision-capable AI provider in Settings. You can still scan a single receipt in Activity.';
         } else {
           try {
             const result = await extractImageExpenseBatch(activeLlm, expenseImage);
+            setProviderFailed(false);
             if (result.rows.length) setExpenseReview({ threadId, rows: result.rows });
             reply = result.rows.length
               ? `I found ${result.rows.length} expense${result.rows.length === 1 ? '' : 's'} to review. ${result.skipped ? `${result.skipped} other or unclear entries were skipped. ` : ''}Nothing has been saved yet.`
               : 'I couldn’t find a clear list of expenses. Try a closer crop of the transaction list, or split a long list into smaller screenshots.';
           } catch {
+            setProviderFailed(true);
             reply = 'I couldn’t read the expenses from that image. Try a clearer crop or check that your AI provider supports images. Nothing was saved.';
           }
         }
@@ -518,15 +532,12 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
         source: ans.source,
         at: Date.now(),
       });
+      if (activeLlm) setProviderFailed(ans.degraded);
       if (ans.proposedAction) setPendingAction(ans.proposedAction);
-      if (ans.degraded) {
-        const why = ans.llmError ? ` (${ans.llmError.slice(0, 140)})` : '';
-        toast(`Advisor key call failed${why} — answered with the on-device rule engine. Fix it in Settings.`, 'err');
-      }
-    } catch (e) {
+    } catch {
       store.pushCoachMessageTo(threadId, {
         role: 'coach',
-        text: `I could not produce an answer just now (${e instanceof Error ? e.message : 'unknown error'}). Try again in a moment.`,
+        text: 'I couldn’t answer just now. Try sending your message again in a moment.',
         source: 'system',
         at: Date.now(),
       });
@@ -618,14 +629,18 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   const activeThread = coachThreads.find((t) => t.id === activeCoachThread);
   const rawName = (vault.prefs.displayName ?? '').trim();
   const greetingName = !rawName || rawName.toLowerCase() === 'you' ? 'there' : rawName;
-  const engineLive = hasLLM && llmAllowed;
-  // Provider name intentionally never shown in the chat UI (header chip +
-  // sidebar foot) — users see only that the engine is live, not who serves it.
-  const engineLabel = engineLive
-    ? 'NekoPocket AI'
-    : hasLLM && !llmAllowed
-      ? 'Pro required · On-device rules'
-      : 'On-device Rules (free)';
+  const providerConfigured = hasLLM && llmAllowed;
+  const degraded = providerConfigured && providerFailed;
+  // A configured provider is not proof of uptime. No polling: requests are
+  // made only when the user sends a message.
+  const engineStatus = !online ? 'Offline' : degraded ? 'Limited' : providerConfigured ? 'AI chat' : 'On-device';
+  const engineLabel = !online
+    ? 'Offline · On-device answers still available'
+    : degraded
+      ? 'Last AI request failed. Send another message to try again.'
+      : providerConfigured
+        ? 'NekoPocket AI · Replies on demand'
+        : 'On-device answers';
 
   const confirmationCard = pendingAction ? (
     <div className="gem-action-card">
@@ -700,7 +715,6 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
         threads={coachThreads}
         activeId={activeCoachThread}
         engineLabel={engineLabel}
-        engineLive={engineLive}
         onSelect={(id) => store.setActiveCoachThread(id)}
         onNew={() => store.addCoachThread()}
         onRename={(id, title) => store.renameCoachThread(id, title)}
@@ -735,8 +749,8 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
           </div>
 
           <div className="gem-head-right">
-            <span className={`chip sm${engineLive ? ' ok' : ''}`}>
-              {engineLive ? 'LIVE' : 'On-Device'}
+            <span data-agent-status role="status" className="chip sm" title={engineLabel}>
+              {engineStatus}
             </span>
             <button
               type="button"
@@ -763,7 +777,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                 </div>
                 <h1 className="gem-hello">Hello, {greetingName}</h1>
                 <p className="gem-sub">
-                  How can I help with your portfolio, spending, or runway today?
+                  {compact ? 'Ask about your money, log an expense, or attach a receipt.' : 'How can I help with your portfolio, spending, or runway today?'}
                 </p>
 
                 {vault && <ValuationDetails valuation={live.valuation} currency={vault.prefs.baseCurrency} />}
@@ -833,7 +847,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                 {pending && (
                   <div className="gem-turn-ai">
                     <div className="gem-ai-body">
-                      <div className="gem-thinking" role="status" aria-label="Generating">
+                      <div className="gem-thinking" role="status" aria-label="Neko is replying">
                         <span className="gem-dots" aria-hidden="true">
                           <i /><i /><i />
                         </span>
@@ -940,6 +954,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
               </div>
             </form>
 
+            {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
               NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.
             </p>

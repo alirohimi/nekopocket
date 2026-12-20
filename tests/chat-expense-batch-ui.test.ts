@@ -54,3 +54,40 @@ it('resolves All, shows a multi-row review, and writes only after Save', async (
     vi.unstubAllGlobals();
   }
 });
+
+it('shows limited availability after a failed provider call and recovers on the next successful reply', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  f.provider.mockReset();
+  f.save.mockClear();
+  f.provider.mockRejectedValueOnce(new Error('synthetic provider failure')).mockResolvedValueOnce(JSON.stringify({ rows: [
+    { kind: 'expense', merchant: 'Demo Cafe', amount: 7.6, currency: 'MYR', date: '2026-12-18' },
+  ] }));
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  const status = () => el.querySelector('[data-agent-status]')?.textContent;
+  const send = () => el.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();
+  try {
+    await act(async () => root.render(createElement(CoachView, { initialDraft: 'All', compact: true })));
+    expect(status()).toBe('AI chat');
+    expect(f.provider).not.toHaveBeenCalled();
+    await act(async () => send());
+    expect(status()).toBe('Limited');
+    expect(el.textContent).toContain('Last AI request failed');
+    expect(el.textContent).not.toContain('synthetic provider failure');
+    expect(f.save).not.toHaveBeenCalled();
+
+    const draft = el.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(draft, 'All');
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => send());
+    expect(status()).toBe('AI chat');
+    expect(el.querySelectorAll('fieldset')).toHaveLength(1);
+    expect(f.save).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    el.remove();
+    vi.unstubAllGlobals();
+  }
+});
