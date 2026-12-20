@@ -13,6 +13,7 @@ import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { coachAsk, applyAction as applyAiAction, type Action } from '../ai';
 import type { CoachContext } from '../ai/coach';
+import { splitCoachReading } from '../ai/coachKnowledge';
 import type { CoachThread } from '../domain/types';
 import {
   IArrowDown,
@@ -640,7 +641,9 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
 
   const copyMessage = async (id: string, text: string) => {
     try {
-      await navigator.clipboard?.writeText(text);
+      const { text: answer, sources } = splitCoachReading(text);
+      const reading = sources.length ? '\n\nFurther reading:\n' + sources.map(({title, url}) => title + ': ' + url).join('\n') : '';
+      await navigator.clipboard?.writeText(answer + reading);
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 2000);
     } catch {
@@ -849,10 +852,19 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                       <div className="gem-ai-body gem-ai-bubble">
                         {m.image ? <img className="coach-msg-img" src={m.image} alt="Attached" /> : null}
                         {(() => {
-                          const { answer } = splitThinking(m.text ?? '');
+                          const { text, sources } = splitCoachReading(m.text ?? '');
+                          const { answer } = splitThinking(text);
                           return answer ? (
                             <div className="gem-ai-prose">
                               <Markdown text={answer} className="md" />
+                              {sources.length > 0 && (
+                                <details className="gem-reading">
+                                  <summary>{/\b(aku|saya|kamu|tolong|pengeluaran|belanja|mulai)\b/i.test(answer) ? 'Referensi' : 'Further reading'}</summary>
+                                  <ul>{sources.map(({id, title, url}) => (
+                                    <li key={id}><a href={url} target="_blank" rel="noopener noreferrer">{title}</a></li>
+                                  ))}</ul>
+                                </details>
+                              )}
                             </div>
                           ) : null;
                         })()}

@@ -2048,3 +2048,8 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .image-expense-review { padding-inline: 8px; }
   .image-expense-buttons .btn { flex: 1 1 auto; }
 }
+
+.gem-reading { margin-top: 10px; font-size: 0.875rem; color: var(--muted); }
+.gem-reading summary { cursor: pointer; width: fit-content; }
+.gem-reading ul { margin: 4px 0 0; padding-inline-start: 18px; }
+.gem-reading a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }

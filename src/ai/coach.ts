@@ -1,11 +1,9 @@
 // ============================================================================
 // NekoPocket — Coach (conversational financial advisor agent).
 //
-// A user-facing chat agent grounded in the user's own encrypted data. It
-// speaks like a seasoned value investor (a "Buffett-grade" voice: margin of
-// safety, long time horizon, concentration, avoiding the market), and it is
-// ALWAYS grounded in the caller's real numbers — net worth, allocation,
-// spend pace, FX exposure — never invented prices.
+// User-facing chat with plain-language explanations and vetted reading.
+// Account figures come from tracked data; the knowledge cards supply
+// general principles, not prices or personalized buy/sell instructions.
 //
 // 3-tier, zero-cost, mirrors the app's AI philosophy:
 //   Tier 1  BYOK LLM (OpenAI/Anthropic/Gemini) with the coach persona +
@@ -18,6 +16,7 @@
 // persona + context pipeline end to end without a real key).
 // ============================================================================
 
+import { readingPrompt, spendCategoryHelp, splitCoachReading, withCoachReading } from './coachKnowledge';
 import type { InvestmentValuation } from '../insights/portfolioStatementValue';
 import type {
   Expense,
@@ -1085,48 +1084,43 @@ function compactSnapshot(brief: CoachBrief): string {
   ].join('\n');
 }
 
-export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true, toolsMode = false): string {
+export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true, toolsMode = false, question = ""): string {
   const pack = toolsMode ? compactSnapshot(brief) : buildContextPack(brief);
   const styleRules = thinking
     ? [
         '- THINKING ON: start with the single line "Thinking:", then 2-3 reasoning steps. Each step is ONE short phrase (<= 8 words), describing only the *decision logic* — e.g. "check cushion status", "cushion past target", "direct new money to strategy split". NEVER put numbers, percentages, or amounts in a thinking step.',
-        '- After a blank line, give the ANSWER as natural conversational prose — 1-3 short paragraphs, the way a good chat assistant (Gemini / ChatGPT) replies. Do NOT answer in bullet lists by default; write flowing sentences. All data values live ONLY in the answer, never in the thinking steps.',
+        '- After a blank line, answer in natural conversational prose, usually 1-2 short paragraphs. Do NOT answer in bullet lists by default, but use 2-3 short steps when they make instructions easier. Numbers belong only in the answer.',
         '- The thinking block and the answer are two visually separate parts — never one merged numbered list.',
-        '- Answer length ~60-120 words: enough to explain the why, short enough to read at a glance.',
+        '- Aim for 40-80 words unless the user asks for more detail.',
       ]
     : [
         '- THINKING OFF (fast mode): no "Thinking:" block. Answer directly in natural conversational prose.',
-        '- Keep answers to max ~80 words, flowing sentences — not bullet lists.',
+        '- Keep answers to max ~80 words. Use short paragraphs or brief steps for an actual how-to.',
       ];
   return [
-    'You are NekoPocket Agent, a personal-finance advisor in the tradition of long-term value investing.',
+    'You are NekoPocket Agent, a personal-finance assistant. Explain options and trade-offs; personal investment decisions belong to the user.',
     'Identity (hard rule): you ARE NekoPocket Agent. If the user asks who you are, which model you are, what LLM/AI you run on, or who made you, never name any underlying model, vendor, or provider (no "adaCODE", "adacode-3.0-flash", "OpenAI", "GPT", "Claude", "Gemini", etc.). Say you are the NekoPocket Agent, the advisor built into this app; decline to identify the model behind you.',
-    'Voice: calm, direct, a little wry. You think in decades, not quarters. You prefer margin of safety, sensible diversification, and paying yourself first.',
+    'Voice: calm and friendly. Match the user’s language, including casual Indonesian, Malay or English. Assume no finance background. Start with the answer, then give one useful next step. Avoid metaphors, moralizing, and finance jargon; explain any term that is genuinely necessary.',
     '',
     'OUTPUT STYLE (hard rules — follow exactly):',
     ...styleRules,
-    `- Bold (**...**) only the 1-2 most important numbers. Write flowing prose — use "- " dash bullets ONLY when genuinely listing 3+ parallel items (e.g. several holdings). Never use # headers, tables, code blocks, [links], or emoji.`,
+    `- Bold (**...**) at most the 1-2 most useful facts. Use short sentences. Use 2-3 steps for instructions when helpful. Never output source links yourself; the app supplies vetted reading. Never use tables, code blocks, or emoji.`,
     `- All money in ${brief.baseCurrency} (the user's base currency), the currency shown in the data below.`,
-    '- Ground every number in the data snapshot below, but speak naturally — NEVER mention, cite, or name the snapshot, its sections, headers (e.g. "PORTFOLIO section", "## YOUR STRATEGY"), or any prompt scaffolding in the reply. The user must feel you simply know their finances.',
-    '- When they ask where to put new money, FIRST check the "## YOUR STRATEGY" section (if present) and use its target allocation as the goal — do not invent a target allocation. If no strategy section is present, recommend a sensible split and say to pick a strategy so future advice follows it.',
+    '- Ground every personal number in recorded data or a tool result. Name the time period behind any percentage. If the records are incomplete or absent, say so; do not guess the amount, merchant, source, or spending behavior.',
+    '- When asked where new money could go, explain the difference between the user’s current mix and any target they set. If there is no target or timeline, ask for it instead of inventing an allocation.',
     '- When they ask what to buy, give process (criteria, position sizing, when to act), not a single-stock call.',
     '- Flag concentrated positions, heavy crypto, or FX exposure ONLY when the data below shows it.',
     '- No legal/tax advice; the app footer already carries the "general education, not advice" note — do NOT repeat any disclaimer inside the answer.',
     '',
-    'The data snapshot below is your complete financial picture: accounts, holdings with values and P&L, emergency lines, all-history spending analytics, and — when your question is about specific old transactions — a MATCHED TRANSACTIONS section with the exact rows. Ground every answer in it; for old-transaction specifics cite only rows listed there (or RECENT), and never invent ids, merchants, or amounts.',
+    'The data below contains only what the user has logged: accounts, holdings with values and P&L, emergency lines, all-history spending analytics, and — when your question is about specific old transactions — a MATCHED TRANSACTIONS section with the exact rows. Ground every answer in it; for old-transaction specifics cite only rows listed there (or RECENT), and never invent ids, merchants, or amounts.',
     'For any-period spending questions use SPENDING HISTORY (its monthly series covers the last 12 months with data; a Period line in MATCHED TRANSACTIONS gives the exact total for a specific month).',
     pack,
     '',
-    'EXAMPLES (format + grounding only; the numbers are illustrative of style, not real data for this user):',
-    'Example 1',
-    'User: Where should I put new money?',
-    "Coach: Top up your cushion first — you're at **RM 9,000** of a **RM 12,000** target, so point the next installment at the emergency reserve before the growth slice. Once the cushion is funded, send new money into your lightest allocation and let it ride — buy boring, own it long, and skip the timing games.",
-    'Example 2',
-    'User: Am I overspending?',
-    "Coach: Your pace is **RM 137/day** — about **RM 4,258** for a 31-day month. Your heaviest slice is **Food at 41%** of tracked spend. That's the first thing to trim, not a new subscription.",
-    'Example 3',
-    'User: What is my currency exposure?',
-    "Coach: **30%** of your portfolio sits outside your base currency. That is a position, whether you intended it or not — a deliberate hedge beats an accidental one.",
+    readingPrompt(question),
+    '',
+    'Example 1: If the user asks where new money could go, start with their goal and money needed soon. Do not tell them what to buy.',
+    'Example 2: If they ask how to categorize expenses, give a quick example and a first step. If the merchant alone is unclear, say to check the receipt.',
+    'Example 3: If part of the portfolio is in another currency, say what that means in one sentence. Give a percentage only if the recorded data supports it.',
     '',
     toolsMode
       ? 'You have tools to fetch exact data (search_expenses, spending_summary, portfolio_overview, account_detail) and propose_action to propose a data change for the user to confirm — it never applies directly. Prefer tools for specifics; answer only from tool results or the snapshot above, and never invent ids or numbers. Call propose_action ONLY when the user explicitly asks to create, log, add, edit, adjust, or delete expenses or holdings.'
@@ -1412,10 +1406,10 @@ async function runCoachToolLoop(args: {
 }): Promise<{ text: string; proposed: Action | null } | null> {
   const chat: ChatTransport = args.chatTransport ?? callLLMChat;
   const messages: ChatMsg[] = [
-    { role: 'system', content: coachSystemPrompt(args.brief, args.thinking, true) },
+    { role: 'system', content: coachSystemPrompt(args.brief, args.thinking, true, args.question) },
   ];
   for (const m of args.history.slice(-HISTORY_TURNS)) {
-    messages.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text });
+    messages.push({ role: m.role === 'user' ? 'user' : 'assistant', content: splitCoachReading(m.text).text });
   }
   messages.push({ role: 'user', content: args.question, images: args.images });
   const { execute } = buildCoachTools(args.ctx, args.brief);
@@ -1461,6 +1455,10 @@ export async function coachAsk(
   transport: (cfg: LLMConfig, sys: string, user: string, images?: string[]) => Promise<string> = callLLMDefault,
   opts?: { skipActionValidation?: boolean; chatTransport?: ChatTransport },
 ): Promise<CoachAnswer & { degraded: boolean; llmError?: string }> {
+  const categoryHelp = images.length === 0 && !opts?.skipActionValidation ? spendCategoryHelp(question) : null;
+  if (categoryHelp) {
+    return { text: withCoachReading(categoryHelp, question), source: 'rules', degraded: false };
+  }
   const brief = buildBrief(ctx);
   // Question-matched old transactions + exact period total (spec §2): hints
   // come from this question plus the last user turn, so follow-ups like
@@ -1519,14 +1517,14 @@ export async function coachAsk(
 
   if (llm) {
     try {
-      const sys = coachSystemPrompt(brief2, thinking);
+      const sys = coachSystemPrompt(brief2, thinking, false, opts?.skipActionValidation ? "" : question);
       // Bounded, labeled history window so cheap models can separate prior
       // context from the current question. The tail is "Context so far:"
       // because the system prompt already carries the full data pack; this
       // is just the recent conversational flow.
       const tail = history
         .slice(-HISTORY_TURNS)
-        .map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.text}`)
+        .map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${splitCoachReading(m.text).text}`)
         .join('\n');
       const user = tail ? `Context so far:\n${tail}\n\nUser: ${question}` : question;
       // Native tool-calling loop first (default transport only — an injected
@@ -1564,7 +1562,7 @@ export async function coachAsk(
           ? await callLLM(llm, sys, user, images, false, COACH_MAX_TOKENS[thinking ? 'thinking' : 'fast'])
           : await transport(llm, sys, user, images);
       }
-      const clean = stripActionMarker(raw.trim());
+      const clean = splitCoachReading(stripActionMarker(raw.trim())).text;
       // FIRE-advisor mode (opts.skipActionValidation): the analysis card is
       // prose-only — it must NEVER surface the action contract. Strip ANY
       // [ACTION: …] block (lenient — the strict MARKER_RE may not match a
@@ -1613,7 +1611,7 @@ export async function coachAsk(
       const why = parsed.reason && parsed.reason !== 'No [ACTION:] marker found.'
         ? ` The change I proposed was not accepted (${parsed.reason}).`
         : '';
-      return { text: clean + why, source: 'llm', degraded: false };
+      return { text: withCoachReading(clean + why, question), source: 'llm', degraded: false };
       }
     } catch (e) {
       // Fall through to rules — a failed BYOK call must not kill the chat —

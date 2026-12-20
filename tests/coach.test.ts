@@ -352,3 +352,25 @@ describe('coachAsk skipActionValidation (FIRE advisor)', () => {
     expect(a.proposedAction).toBeUndefined();
   });
 });
+
+describe('plain replies and verified knowledge', () => {
+  it('uses on-device guidance for better spend categorizing without calling a provider', async () => {
+    const answer = await coachAsk('i want to have better spend cateogrize', ctx(),
+      {provider:'openai', apiKey:'dummy'} as LLMConfig, [], [], false,
+      async () => { throw new Error('provider should not be called'); });
+    expect(answer.source).toBe('rules');
+    expect(answer.degraded).toBe(false);
+    expect(answer.text).toContain('Start with **Other**');
+    expect(answer.text).toContain('[[NEKO_READING:cfpb-spend]]');
+  });
+
+  it('supplies a verified reading note but not invented account facts', async () => {
+    const answer = await coachAsk('What does Bogle say about index funds?', ctx(),
+      {provider:'openai', apiKey:'dummy'} as LLMConfig, [], [], false, async (_llm, sys) => {
+        expect(sys).toContain('The Little Book of Common Sense Investing');
+        expect(sys).toContain('Name the time period behind any percentage');
+        return 'A broader fund usually spreads risk across more companies.';
+      });
+    expect(answer.text).toContain('[[NEKO_READING:bogle,buffett]]');
+  });
+});
