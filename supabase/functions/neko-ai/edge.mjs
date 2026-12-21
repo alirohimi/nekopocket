@@ -4,6 +4,17 @@ import { handleNekoAi } from './runtime.mjs'
 // needs to be transmitted to Cloudflare or delivered in a client response.
 export function makeEdgeHandler({ origin, url, publishableKey, serviceKey, enabled, reuseGemini }, fetcher=fetch) {
   const fail=(status,error)=>new Response(JSON.stringify({error}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}})
+  const cors={
+    'access-control-allow-origin':origin,
+    'access-control-allow-methods':'GET, PUT, DELETE, POST, OPTIONS',
+    'access-control-allow-headers':'authorization, apikey, content-type',
+    'vary':'Origin',
+  }
+  const withCors=response=>{
+    const headers=new Headers(response.headers)
+    for(const [name,value] of Object.entries(cors))headers.set(name,value)
+    return new Response(response.body,{status:response.status,headers})
+  }
   let envelope
   const readEnvelope=async()=>{
     if(envelope)return envelope
@@ -22,15 +33,19 @@ export function makeEdgeHandler({ origin, url, publishableKey, serviceKey, enabl
     const incoming=new URL(request.url)
     const route=/^\/(?:functions\/v1\/)?neko-ai\/(connection|models|test|chat)$/.exec(incoming.pathname)
     if(!route||incoming.search)return fail(404,'not_found')
-    if(request.headers.get('origin')!==origin||request.headers.get('sec-fetch-site')==='cross-site')return fail(403,'forbidden')
-    if(!/^Bearer [A-Za-z0-9_.-]{1,8192}$/.test(request.headers.get('authorization')??''))return fail(401,'unauthorized')
+    if(request.headers.get('origin')!==origin)return fail(403,'forbidden')
+    if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors})
+    if(!/^Bearer [A-Za-z0-9_.-]{1,8192}$/.test(request.headers.get('authorization')??''))return withCors(fail(401,'unauthorized'))
     try {
       const mapped=new Request(new URL('/api/neko-ai/'+route[1],origin),request.clone())
-      return await handleNekoAi(mapped,{
+      // Edge already checked the exact browser Origin above. The shared
+      // handler sees a request remapped to the app's same-origin API path.
+      mapped.headers.delete('sec-fetch-site')
+      return withCors(await handleNekoAi(mapped,{
         NEKO_AI_ENABLED:'true',NEKO_AI_ORIGIN:origin,NEKO_AI_SUPABASE_URL:url,
         NEKO_AI_SUPABASE_PUBLIC_KEY:publishableKey,NEKO_AI_SUPABASE_SERVICE_KEY:serviceKey,
         NEKO_AI_USE_EXISTING_GEMINI:reuseGemini?'true':'false',
-      },fetcher,readEnvelope)
-    }catch{return fail(503,'unavailable')}
+      },fetcher,readEnvelope))
+    }catch{return withCors(fail(503,'unavailable'))}
   }
 }

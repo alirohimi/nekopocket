@@ -17,7 +17,7 @@
 //     intercepted — the app layers handle their failures with cached/manual
 //     fallbacks.
 
-const CACHE = 'nekopocket-shell-v14'; // bump on deploy so old caches get cleared.
+const CACHE = 'nekopocket-shell-v15'; // bump on deploy so old caches get cleared.
 const RELATIVE_SHELL = [
   './',
   './manifest.webmanifest',
@@ -62,6 +62,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // let external APIs flow.
+  if (url.pathname.startsWith('/api/')) return; // never cache authenticated responses.
 
   const key = cacheKey(req);
   if (!key) return;

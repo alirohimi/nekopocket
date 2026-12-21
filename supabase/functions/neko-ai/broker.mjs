@@ -8,7 +8,7 @@ export function makeBroker({store,defaultConnection,adapters}) {
     const fallback=typeof defaultConnection==='function'?await defaultConnection():defaultConnection
     return fallback?{...fallback,source:'default'}:null
   }
-  const safe=c=>c?{source:c.source,provider:c.provider,ref:c.ref}:{source:'off',provider:null,ref:null}
+  const safe=c=>c?{source:c.source,provider:c.provider,ref:c.ref,...(c.source==='default'&&c.model?{model:c.model}:{})}:{source:'off',provider:null,ref:null}
   const checked=async(subject,ref)=>{
     const c=await current(subject)
     if(!c||c.ref!==ref)fail('connection_changed')
@@ -40,9 +40,14 @@ export function makeBroker({store,defaultConnection,adapters}) {
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
-      const list=await models(subject,body.ref)
-      if(!list.some(m=>m.id===body.model)) fail('unsupported_model')
-      const c=await checked(subject,body.ref)
+      let c=await checked(subject,body.ref)
+      if(c.source==='default'&&c.model){
+        if(body.model!==c.model)fail('unsupported_model')
+      }else{
+        const list=await models(subject,body.ref)
+        if(!list.some(m=>m.id===body.model))fail('unsupported_model')
+        c=await checked(subject,body.ref)
+      }
       try { return await adapters[c.provider].chat(c.key,body.model,body.text) }
       catch { fail('provider_unavailable') }
     }

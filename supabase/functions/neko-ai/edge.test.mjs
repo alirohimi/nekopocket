@@ -49,3 +49,36 @@ test('a proxy cannot send user session or data to an arbitrary origin',async()=>
  const request=new Request(origin+'/api/neko-ai/chat',{method:'POST',headers:{origin,authorization:'Bearer fixture-account','content-type':'application/json'},body:'{}'})
  assert.equal((await proxyNekoAi(request,{...base,NEKO_AI_SUPABASE_URL:'https://other.supabase.co'},call)).status,503)
 })
+
+test('browser preflight accepts only the app origin and does not access authentication or credentials',async()=>{
+  const h=makeEdgeHandler({origin,url:endpoint,publishableKey:'fixture',serviceKey:'fixture-service',enabled:true,reuseGemini:false},()=>{throw Error('no network')})
+  const preflight=host=>h(new Request(endpoint+'/functions/v1/neko-ai/connection',{
+    method:'OPTIONS',headers:{origin:host,'access-control-request-method':'GET','access-control-request-headers':'apikey,authorization'},
+  }))
+  const accepted=await preflight(origin)
+  assert.equal(accepted.status,204)
+  assert.equal(accepted.headers.get('access-control-allow-origin'),origin)
+  const blocked=await preflight('https://foreign.invalid')
+  assert.equal(blocked.status,403)
+  assert.equal(blocked.headers.get('access-control-allow-origin'),null)
+})
+
+test('signed-in browser receives the configured admin model without a provider request',async()=>{
+ const paths=[]
+ const handler=makeEdgeHandler({origin,url:endpoint,publishableKey:'fixture-public',serviceKey:'fixture-service',enabled:true,reuseGemini:true},async url=>{
+   const path=new URL(url).pathname
+   paths.push(path)
+   if(path==='/auth/v1/user')return Response.json(identity)
+   if(path==='/rest/v1/rpc/neko_ai_edge_envelope')return Response.json(envelope)
+   if(path==='/rest/v1/rpc/neko_ai_get')return Response.json(null)
+   if(path==='/rest/v1/omniflow_llm_default')return Response.json([{provider:'gemini',api_key:'fixture-key',model:'models/gemini-admin',updated_at:'2026-12-21T02:00:00Z'}])
+   throw Error('no AI call permitted')
+ })
+ const r=await handler(new Request(endpoint+'/functions/v1/neko-ai/connection',{
+   headers:{origin,'sec-fetch-site':'cross-site',authorization:'Bearer fixture-account'},
+ }))
+ assert.equal(r.status,200)
+ assert.equal(r.headers.get('access-control-allow-origin'),origin)
+ assert.deepEqual(await r.json(),{source:'default',provider:'gemini',model:'gemini-admin',ref:'admin-existing-1797818400000'})
+ assert.equal(paths.length,4)
+})

@@ -28,3 +28,20 @@ test('failed BYOK override remains active and does not fall back to admin',async
  assert.equal(calls.length,0)
  assert.equal((await broker.disconnect('a')).source,'default')
 })
+
+test('an admin-configured model is selected by default and does not require model discovery', async()=>{
+ const calls=[]
+ const broker=makeBroker({
+  store:{get:async()=>null},
+  defaultConnection:{provider:'gemini',key:'fixture-admin',ref:'admin-r1',model:'gemini-selected'},
+  adapters:{gemini:{
+   models:async()=>{throw Error('the fixed admin model must not depend on listModels')},
+   chat:async(...args)=>{calls.push(args);return 'typed reply'},
+  }},
+ })
+ assert.deepEqual(await broker.metadata('fixture'),{source:'default',provider:'gemini',ref:'admin-r1',model:'gemini-selected'})
+ const consent={ref:'admin-r1',allowSend:true,policy:'text-only-v1',text:'Question'}
+ await assert.rejects(broker.chat('fixture',{...consent,model:'different'}),/unsupported_model/)
+ assert.equal(await broker.chat('fixture',{...consent,model:'gemini-selected'}),'typed reply')
+ assert.deepEqual(calls,[['fixture-admin','gemini-selected','Question']])
+})

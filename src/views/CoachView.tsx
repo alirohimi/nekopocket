@@ -372,6 +372,8 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
   const [privateState,setPrivateState]=useState<{subject:string; connection:NekoConnection; models:string[]}|null>(null);
   const [consent,setConsent]=useState<{subject:string;ref:string;model:string;text:string}|null>(null);
   const privateCurrent=privateState?.subject===accountId?privateState:null;
+  const usingAdminModel=privateCurrent?.connection.source==='default';
+  const selectedModel=usingAdminModel?(privateCurrent.connection.model ?? privateModel):privateModel;
   useEffect(()=>{
     if(!privateNekoAi || !accountId)return;
     let alive=true;
@@ -381,10 +383,11 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
       void (async()=>{
         try {
           const connection=await nekoAiClient.connection();
-          const result=connection.ref?await nekoAiClient.models():null;
+          const fixed=connection.source==='default'&&connection.model;
+          const result=connection.ref&&!fixed?await nekoAiClient.models():null;
           if(!alive||stamp!==request)return;
           if(result&&result.ref!==connection.ref){setPrivateState(null);return}
-          const models=result?.models.map(m=>m.id)??[];
+          const models=fixed?[fixed]:result?.models.map(m=>m.id)??[];
           setPrivateState({subject:accountId,connection,models});
           setPrivateModel(current=>models.includes(current)?current:models[0]??'');
         }catch{
@@ -532,9 +535,13 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     const img = image ?? attach;
     const expenseImage = batchExpenseImage(q, img ?? undefined, coachMessages);
     if ((!q && !img) || !ctx || pending) return;
-    if (privateNekoAi && (!privateCurrent?.connection.ref || !privateModel || !accountId || consent?.subject!==accountId || consent.ref!==privateCurrent.connection.ref || consent.model!==privateModel || consent.text!==q || img)) {
-      toast(img?'This private chat accepts typed text only. Remove the attachment first.':'Choose an available AI model and confirm that your typed message can be sent.','err');
-      return;
+    if(privateNekoAi){
+      const ref=privateCurrent?.connection.ref;
+      if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
+      if(!ref||!selectedModel||!accountId){toast('The AI connection is unavailable right now. Try again in a moment.','err');return;}
+      if(!usingAdminModel&&(consent?.subject!==accountId||consent.ref!==ref||consent.model!==selectedModel||consent.text!==q)){
+        toast('Confirm that your typed message can be sent to your selected AI.','err');return;
+      }
     }
     // Lazy first-thread creation: a brand-new vault has no coach thread, so
     // sending would otherwise silently no-op. Both updaters are functional
@@ -558,7 +565,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     try {
       if (privateNekoAi) {
         setConsent(null);
-        const answer=await nekoAiClient.chat(privateCurrent!.connection.ref!,privateModel,q);
+        const answer=await nekoAiClient.chat(privateCurrent!.connection.ref!,selectedModel,q);
         store.pushCoachMessageTo(threadId,{role:'coach',text:answer.reply,source:'system',at:Date.now()});
         return;
       }
@@ -822,7 +829,8 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
           </div>
 
           <div className="gem-head-right">
-            {privateNekoAi ? <select aria-label="Chat model" style={{maxWidth:'min(30vw, 12rem)'}} disabled={!privateCurrent?.models.length}
+            {privateNekoAi && usingAdminModel ? <span className="chip sm" title={selectedModel}>Default AI</span> :
+              privateNekoAi ? <select aria-label="Chat model" style={{maxWidth:'min(30vw, 12rem)'}} disabled={!privateCurrent?.models.length}
               value={privateCurrent?.models.includes(privateModel)?privateModel:''} onChange={e=>setPrivateModel(e.target.value)}>
               {!privateCurrent?.models.length && <option value="">AI unavailable</option>}
               {privateCurrent?.models.map(id=><option key={id} value={id}>{id}</option>)}
@@ -843,7 +851,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
             </button>
           </div>
         </header>
-        {privateNekoAi && privateCurrent?.connection.provider && privateCurrent.models.length>0 &&
+        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 &&
           <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
             Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.
@@ -1053,7 +1061,9 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
 
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
-              {privateNekoAi ? 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.' : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
+              {privateNekoAi ? (usingAdminModel && privateCurrent.connection.provider
+                ? 'Send shares only this typed message with ' + providerLabel[privateCurrent.connection.provider] + ', the NekoPocket default AI. No vault data or attachments are sent.'
+                : 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.') : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>
           </div>
         </div>

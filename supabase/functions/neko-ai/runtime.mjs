@@ -70,17 +70,19 @@ function database(settings,fetcher){
  let legacyLookup
  const existingGemini=()=>legacyLookup??=(async()=>{
    const url=new URL('/rest/v1/omniflow_llm_default',settings.url)
-   url.searchParams.set('select','provider,api_key,updated_at')
+   url.searchParams.set('select','provider,api_key,model,updated_at')
    url.searchParams.set('row_id','eq.default')
    const r=await fetcher(url.href,{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000),headers:serverHeaders})
    if(!r.ok||r.redirected)err(503,'unavailable')
    const rows=await r.json()
    if(!Array.isArray(rows)||rows.length>1)err(503,'unavailable')
    const row=rows[0]
-   if(!row||row.provider!=='gemini'||!row.api_key)return null
+   if(!row||!supported.has(row.provider)||!row.api_key)return null
    const revision=Date.parse(row.updated_at)
    if(typeof row.api_key!=='string'||!/^[!-~]{8,512}$/.test(row.api_key)||!Number.isFinite(revision))err(503,'unavailable')
-   return {provider:'gemini',key:row.api_key,ref:'gemini-existing-'+revision}
+   const model=typeof row.model==='string'?row.model.trim().replace(/^models\//,''):''
+   return {provider:row.provider,key:row.api_key,ref:'admin-existing-'+revision,
+      ...(/^[A-Za-z0-9_.:-]{1,150}$/.test(model)?{model}:{})}
  })()
  const rpc=async(action,record)=>{
    if(!rpcAliases.has(action))err(503,'unavailable')
