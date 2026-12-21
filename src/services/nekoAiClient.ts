@@ -5,6 +5,10 @@ export const providerLabel = {openai:'OpenAI',claude:'Claude',gemini:'Gemini'}
 export type NekoConnection = { source:'off' | 'default' | 'personal', provider:NekoProvider | null, ref:string | null, model?:string }
 export const privateNekoAi = import.meta.env.VITE_PRIVATE_NEKO_AI === 'true'
 const route='/api/neko-ai'
+export class NekoAiQuotaError extends Error {
+  readonly code = 'quota'
+  constructor() { super('Cloud AI usage limit reached. On-device vault answers still work.'); this.name='NekoAiQuotaError' }
+}
 export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher:typeof fetch=fetch,
   gateway?:{url:string;publishableKey:string}) {
   async function request<T>(path:string,method='GET',body?:unknown):Promise<T> {
@@ -20,6 +24,7 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     }catch{
       throw new Error('The AI request could not be confirmed. It was not sent again.')
     }
+    if (response.status===429 && method==='POST' && path==='/chat') throw new NekoAiQuotaError()
     if (!response.ok) throw new Error(method==='POST'&&path==='/chat'
       ? 'The selected AI did not return an answer. Your message was not sent again.'
       : 'The AI connection is unavailable. Try again or check Settings.')

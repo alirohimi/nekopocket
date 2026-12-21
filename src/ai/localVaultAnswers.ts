@@ -1,3 +1,4 @@
+import { isVaultHealthQuestion, vaultHealthAnswer } from './vaultHealth';
 import { budgetReport } from '../insights/budgets';
 import { computeEmergency } from '../insights/emergency';
 import { activitySearchRequest, renderActivitySearch } from './vaultActivitySearch';
@@ -12,6 +13,7 @@ const classes: Record<AssetClass,[string,string]> = {
 };
 
 export function localVaultIntent(question: string) {
+  if (isVaultHealthQuestion(question)) return 'health';
   if (activitySearchRequest(question)) return 'activitySearch';
   const spend = localSpendIntent(question);
   if (spend) return 'spending';
@@ -41,6 +43,7 @@ export function answerVaultQuestion(question: string, data: CoachContext, now: n
   if (followup?.question) return answerLocalSpend(followup.question, data.expenses, data.prefs.baseCurrency, now);
   const intent = localVaultIntent(question);
   if (!intent) return null;
+  if (intent==='health') return vaultHealthAnswer(question,data,now);
   const currency=data.prefs.baseCurrency;
   if (intent === 'spending') return answerLocalSpend(question,data.expenses,currency,now);
   const id = /\b(?:saya|aku|gue|gw|berapa|portofolio)\b/i.test(question);

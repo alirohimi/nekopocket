@@ -18,3 +18,10 @@ describe('Neko chat client', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 })
+
+it('returns a safe typed quota error without retrying or exposing the upstream body', async()=>{
+  const fetcher=vi.fn(async()=>Response.json({error:'quota_reached',privateDetail:'Never display'},{status:429}));
+  const api=makeNekoAiClient(async()=> 'fixture-token',fetcher);
+  await expect(api.chat('rev','model','Explain bonds')).rejects.toMatchObject({code:'quota',message:expect.stringContaining('usage limit')});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

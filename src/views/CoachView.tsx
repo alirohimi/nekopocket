@@ -1,7 +1,7 @@
 import { resolveSpendFollowup } from '../ai/localSpend';
 import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
-import { nekoAiClient, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
+import { nekoAiClient, NekoAiQuotaError, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
 // ============================================================================
 // Coach — Gemini-style conversational financial advisor.
@@ -432,7 +432,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     at: number;
   } | null>(null);
   const [privatePresence, setPrivatePresence] = useState<{
-    subject: string; ref: string; model: string; state: 'verified' | 'failed'; at: number;
+    subject: string; ref: string; model: string; state: 'verified' | 'failed'; at: number; quota?: boolean;
   } | null>(null);
   const networkEpoch = useRef(0);
   useEffect(() => {
@@ -598,9 +598,9 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         setConsent(null);
         const ref = privateCurrent!.connection.ref!;
         const subject = accountId!;
-        const recordPrivate = (state: 'verified' | 'failed') => {
+        const recordPrivate = (state: 'verified' | 'failed', quota = false) => {
           if (networkEpoch.current === requestEpoch && navigator.onLine !== false) {
-            setPrivatePresence({ subject, ref, model: selectedModel, state, at: Date.now() });
+            setPrivatePresence({ subject, ref, model: selectedModel, state, quota, at: Date.now() });
           }
         };
         try {
@@ -615,7 +615,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           recordPrivate('verified');
           store.pushCoachMessageTo(threadId,{role:'coach',text:reply,source:toolRequested?'rules':'system',at:Date.now()});
         } catch (error) {
-          recordPrivate('failed');
+          recordPrivate('failed', error instanceof NekoAiQuotaError);
           throw error;
         }
         return;
@@ -659,11 +659,14 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       if (ans.degraded) recordPresence('failed');
       else if (ans.source === 'llm') recordPresence('verified');
       if (ans.proposedAction) setPendingAction(ans.proposedAction);
-    } catch {
+    } catch (error) {
       recordPresence('failed');
+      const quota = error instanceof NekoAiQuotaError;
+      const id = /\b(?:saya|aku|kamu|berapa|tolong|cek|pengeluaran|keuangan|apakah)\b/i.test(q);
       store.pushCoachMessageTo(threadId, {
         role: 'coach',
-        text: 'I couldn’t answer just now. Try sending your message again in a moment.',
+        text: quota ? (id ? 'Batas pemakaian AI cloud tercapai. Pertanyaan tentang vault yang didukung tetap bisa dijawab di perangkat.' : error.message)
+          : 'I couldn’t answer just now. Try sending your message again in a moment.',
         source: 'system',
         at: Date.now(),
       });
@@ -761,10 +764,12 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     : (providerConfigured && presence?.config === store.llmConfig ? presence : null);
   const status = resolveNekoPresence(online, providerConfigured, currentPresence, Date.now());
   const degraded = currentPresence?.state === 'failed';
+  const quotaLimited = degraded && privateNekoAi && currentPresence === privatePresence && privatePresence?.quota === true;
   const aiOnline = status === 'live';
   const engineStatus = aiOnline ? 'AI Live' : status === 'offline' ? 'Offline' : status === 'ready' ? 'AI assistant' : 'Basic mode';
   const engineLabel = !online
     ? (privateNekoAi ? 'Offline · Supported vault lookups still work on this device' : 'Offline · On-device answers still available')
+    : quotaLimited ? 'Cloud AI usage limit reached. On-device vault answers still work.'
     : degraded
       ? 'Last AI request failed. Send another message to try again.'
       : aiOnline

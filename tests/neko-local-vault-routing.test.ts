@@ -41,6 +41,12 @@ it('answers the reported personal spending question in private cloud mode withou
     expect(replies.length).toBe(2);
     expect(replies[1].textContent).toContain('Belum ada pengeluaran yang bisa dihitung');
     expect(replies[1].textContent).not.toContain('Maksudnya');
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(tab,'Is my overall portofolio and expenses is healthy?');
+      tab.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await act(async()=>button('Send message')!.click());
+    expect(host.querySelectorAll('dialog .gem-ai-bubble')[2]?.textContent).toContain('No income is recorded');
     expect(nekoAiClient.chat).not.toHaveBeenCalled();
   } finally {
     await act(async()=>root.unmount());

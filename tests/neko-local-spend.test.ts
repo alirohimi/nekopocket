@@ -111,3 +111,16 @@ it('uses a dated net-worth snapshot and the existing tracked budget engine',()=>
  expect(answerVaultQuestion('Berapa status anggaran saya?',data,now)).toMatch(/25,00.*100,00/);
  expect(answerVaultQuestion('Berapa dana darurat saya?',data,now)).toContain('Belum ada');
 });
+
+it('answers the reported combined health question from on-device facts without inventing missing income',()=>{
+ const data={prefs:{baseCurrency:'MYR'},expenses:[row(500,date(12,10)),row(2000,date(11,10))],
+  portfolio:{baseCurrency:'MYR',totalValueBase:9000,byAssetClass:[{assetClass:'etf',pct:85},{assetClass:'cash',pct:15}],uncounted:1,staleQuoteCount:0}} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ const q='Is my overall portofolio and expenses is healthy?';
+ const answer=answerVaultQuestion(q,data,now);
+ expect(answer).toContain('500.00');
+ expect(answer).toContain('85%');
+ expect(answer).toContain('No income is recorded');
+ expect(answer).toContain('not enough to judge');
+ expect(answer).not.toContain('2,000');
+ expect(answerVaultQuestion('What is a healthy portfolio allocation?',data,now)).toBeNull();
+});
