@@ -11,7 +11,7 @@ vi.mock('../src/views/CoachView', () => ({
   },
 }));
 
-it('keeps Live chat above the launcher but only verifies it after success', async () => {
+it('keeps Live chat above Ask Neko inside one bubble, with verified status only after success', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -20,6 +20,9 @@ it('keeps Live chat above the launcher but only verifies it after success', asyn
     const launcher = host.querySelector<HTMLButtonElement>('button.agent-launcher')!;
     const before = launcher.querySelector('.agent-launcher-live');
     expect(before?.textContent?.trim()).toBe('Live chat');
+    expect(before?.parentElement?.classList.contains('agent-launcher-label')).toBe(true);
+    expect(before?.nextElementSibling?.textContent).toBe('Ask Neko');
+    expect(launcher.textContent).not.toContain('Chat anytime');
     expect(before?.hasAttribute('data-verified')).toBe(false);
     expect(before?.querySelector('.agent-ai-dot')).toBeNull();
     await act(async () => launcher.click());
@@ -27,8 +30,8 @@ it('keeps Live chat above the launcher but only verifies it after success', asyn
     expect(badge?.textContent?.trim()).toBe('Live chat');
     expect(badge?.hasAttribute('data-verified')).toBe(true);
     expect(badge?.querySelector('.agent-ai-dot')).not.toBeNull();
-    expect(badge?.parentElement).toBe(launcher);
-    expect(badge?.nextElementSibling?.classList.contains('agent-launcher-label')).toBe(true);
+    expect(badge?.parentElement?.parentElement).toBe(launcher);
+    expect(badge?.nextElementSibling?.textContent).toBe('Ask Neko');
     expect(launcher.querySelector('strong')?.textContent).toBe('Ask Neko');
   } finally {
     await act(async () => root.unmount());

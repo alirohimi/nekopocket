@@ -77,7 +77,8 @@ it('expands the same draft and offers both capture actions without a duplicate C
   await click(button('More'));
   expect(mount.querySelector('.more')?.textContent).not.toContain('Coach');
   expect(mount.querySelector('.more')?.textContent).toContain('Settings');
-  expect(launch()?.textContent).toContain('Chat anytime');
+  expect(launch()?.textContent).toContain('Live chat');
+  expect(launch()?.textContent).not.toContain('Chat anytime');
   await click(launch());
   const textarea = panel()!.querySelector('textarea')!;
   await act(async () => {
