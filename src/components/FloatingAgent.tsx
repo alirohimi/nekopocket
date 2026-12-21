@@ -10,6 +10,17 @@ import type { ExpenseShortcut } from '../views/ExpensesView';
 export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut['mode']) => void }) {
   const [visited, setVisited] = useState(false);
   const [presence, setPresence] = useState<NekoPresence>('limited');
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  const live = online && presence === 'live';
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -69,7 +80,10 @@ export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut
         onClick={launch}
       >
         <img src={`${import.meta.env.BASE_URL}nekopocket-chat-cat.svg`} width="38" height="38" alt="" />
-        <span className="agent-launcher-label"><strong>Ask Neko {presence === 'live' && <span className="agent-launcher-live" title="AI replied in the last minute"><span className="agent-ai-dot" aria-hidden="true" />Live</span>}</strong><small>{presence === 'offline' ? 'Offline' : 'Chat anytime'}</small></span>
+        <span className="agent-launcher-live" data-verified={live || undefined} aria-hidden="true" title={live ? 'AI replied in the last minute' : 'Live chat'}>
+          {live && <span className="agent-ai-dot" aria-hidden="true" />}Live chat
+        </span>
+        <span className="agent-launcher-label"><strong>Ask Neko</strong><small>{!online || presence === 'offline' ? 'Offline' : 'Chat anytime'}</small></span>
       </button>
       <dialog
         ref={dialog}
