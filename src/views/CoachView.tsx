@@ -1,3 +1,4 @@
+import { answerVaultQuestion, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
 import { nekoAiClient, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
@@ -547,7 +548,10 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const img = image ?? attach;
     const expenseImage = batchExpenseImage(q, img ?? undefined, coachMessages);
     if ((!q && !img) || !ctx || pending) return;
-    if(privateNekoAi){
+    // Read only the active, unlocked vault. Never send this answer, its
+    // underlying rows, or its question to a provider.
+    const vaultAnswer = img ? null : answerVaultQuestion(q, ctx, Date.now());
+    if(privateNekoAi && vaultAnswer === null){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
       if(!ref||!selectedModel||!accountId){toast('The AI connection is unavailable right now. Try again in a moment.','err');return;}
@@ -566,6 +570,11 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     setPendingAction(null);
     if (expenseImage) setExpenseReview(null);
     store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
+    if (vaultAnswer !== null) {
+      setConsent(null);
+      store.pushCoachMessageTo(threadId, { role: 'coach', text: vaultAnswer, source: 'rules', at: Date.now() });
+      return;
+    }
     store.markCoachPending(threadId);
     const activeLlm = online && llmAllowed ? store.llmConfig : null;
     const requestEpoch = networkEpoch.current;
@@ -738,7 +747,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
   const aiOnline = status === 'live';
   const engineStatus = aiOnline ? 'AI Live' : status === 'offline' ? 'Offline' : status === 'ready' ? 'AI assistant' : 'Basic mode';
   const engineLabel = !online
-    ? (privateNekoAi ? 'Offline · Reconnect to use cloud AI' : 'Offline · On-device answers still available')
+    ? (privateNekoAi ? 'Offline · Supported vault lookups still work on this device' : 'Offline · On-device answers still available')
     : degraded
       ? 'Last AI request failed. Send another message to try again.'
       : aiOnline
@@ -883,7 +892,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             </button>
           </div>
         </header>
-        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 &&
+        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || !localVaultIntent(draft)) &&
           <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
             Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.
@@ -1094,7 +1103,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
               {privateNekoAi ? (usingAdminModel
-                ? 'Only this typed message is sent to NekoPocket AI. No vault data or attachments are sent.'
+                ? 'Supported vault questions are answered on this device. Cloud AI receives only the typed message, never vault data or attachments.'
                 : 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.') : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>
           </div>

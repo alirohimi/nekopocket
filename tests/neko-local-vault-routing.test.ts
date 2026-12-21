@@ -1,0 +1,41 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import App from '../src/App';
+import { nekoAiClient } from '../src/services/nekoAiClient';
+
+vi.mock('../src/services/nekoAiClient', async (original) => ({
+  ...await original<typeof import('../src/services/nekoAiClient')>(),
+  privateNekoAi: true,
+  nekoAiClient: { chat: vi.fn(async () => { throw Error('Unexpected external request'); }) },
+}));
+
+it('answers the reported personal spending question in private cloud mode without calling AI', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async () => new Response(null,{status:503}));
+  window.history.replaceState({}, '', '/');
+  const host=document.body.appendChild(document.createElement('div'));
+  const root=createRoot(host);
+  const button=(label:string)=>[...host.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent?.trim())===label);
+  try {
+    await act(async()=>root.render(createElement(App)));
+    expect(button('Ask Neko: open NekoPocket Agent')).toBeUndefined();
+    await act(async()=>button('Start session')!.click());
+    for(let i=0;i<100&&!button('Ask Neko: open NekoPocket Agent');i++) await act(async()=>new Promise(r=>setTimeout(r,10)));
+    await act(async()=>button('Ask Neko: open NekoPocket Agent')!.click());
+    const q='Berapa expenses saya terbesar dalam sehari?';
+    const tab=host.querySelector('dialog textarea') as HTMLTextAreaElement;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(tab,q);
+      tab.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await act(async()=>button('Send message')!.click());
+    expect(host.querySelector('dialog .gem-ai-bubble')?.textContent).toContain('Belum ada pengeluaran yang bisa dihitung');
+    expect(nekoAiClient.chat).not.toHaveBeenCalled();
+  } finally {
+    await act(async()=>root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,0 +1,48 @@
+import { expect, it } from 'vitest';
+import type { Expense } from '../src/domain/types';
+import { answerLocalSpend } from '../src/ai/localSpend';
+
+const date=(month:number,day:number,hour=12)=>new Date(2026,month-1,day,hour).getTime();
+const now=date(12,21,23);
+const row=(amount:number,timestamp:number,overrides:Partial<Expense>={}):Expense=>({
+ id:String(timestamp),originalAmount:amount,originalCurrency:'MYR',baseAmount:amount,baseCurrency:'MYR',
+ fxRate:1,category:'Food',aiTier:'dictionary',merchant:'Sample',timestamp,paymentMethod:'cash',source:'manual',...overrides,
+});
+
+it('answers the reported question with the highest daily total, not the biggest charge',()=>{
+ const rows=[row(15,date(11,12)),row(20,date(11,12,13)),row(30,date(12,20)),row(900,date(11,12,14),{category:'Income'}),row(800,date(12,22))];
+ const answer=answerLocalSpend('Berapa expenses saya terbesar dalam sehari?',rows,'MYR',now);
+ expect(answer).toContain('35,00');
+ expect(answer).toContain('12 Nov 2026');
+ expect(answer).toContain('2 transaksi');
+});
+
+it('honors the requested month and does not add different currencies without a saved rate',()=>{
+ const rows=[row(900,date(11,18)),row(12,date(12,12)),row(75,date(12,14),{baseCurrency:'USD',originalCurrency:'USD'})];
+ const answer=answerLocalSpend('What was my highest daily spending this month?',rows,'MYR',now);
+ expect(answer).toContain('12.00');
+ expect(answer).toContain('Dec 12, 2026');
+ expect(answer).toContain('1 transaction not included');
+});
+
+it('supports tracked spend totals and declines generic advice or unsupported time periods locally',()=>{
+ expect(answerLocalSpend('Berapa total pengeluaran saya hari ini?', [row(22,date(12,21)),row(70,date(12,20))],'MYR',now)).toContain('22,00');
+ expect(answerLocalSpend('What is the best budgeting method?',[],'MYR',now)).toBeNull();
+ expect(answerLocalSpend('Berapa pengeluaran harian terbesar saya tahun 2025?',[],'MYR',now)).toContain('periode');
+ expect(answerLocalSpend('How much was my highest daily spend?',[],'MYR',now)).toContain('No spending');
+});
+
+import { answerVaultQuestion } from '../src/ai/localVaultAnswers';
+it('uses the same saved investment value as the app rather than computing from model guesses',()=>{
+ const data={expenses:[],prefs:{baseCurrency:'MYR'},portfolio:null,
+  valuation:{totalValueBase:1234,accounts:[]}} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ expect(answerVaultQuestion('Berapa nilai portofolio saya?',data,now)).toMatch(/1\.234,00/);
+ expect(answerVaultQuestion('Should I sell my portfolio?',data,now)).toBeNull();
+});
+
+it('answers only supported fact questions and reports missing data as missing',()=>{
+ const data={expenses:[],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ expect(answerVaultQuestion('How much debt do I have?',data,now)).toContain('No debts');
+ expect(answerVaultQuestion('What is my portfolio allocation?',data,now)).toContain('No allocation');
+ expect(answerVaultQuestion('What is my actual income according to this screenshot?',data,now)).toBeNull();
+});
