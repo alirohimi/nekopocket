@@ -12,7 +12,9 @@ test('OpenAI strips unsupported models, uses Responses, and sends no stored data
  assert.equal(calls[1][0],'https://api.openai.com/v1/responses')
  assert.equal(new Headers(calls[1][1].headers).get('authorization'),'Bearer fixture-token')
  assert.equal(calls[1][1].redirect,'error')
- assert.deepEqual(JSON.parse(calls[1][1].body),{model:'gpt-4o',input:'typed only',max_output_tokens:600,store:false})
+ const {instructions,...request}=JSON.parse(calls[1][1].body)
+ assert.match(instructions,/complete steps/)
+ assert.deepEqual(request,{model:'gpt-4o',input:'typed only',max_output_tokens:1200,store:false})
 })
 test('Anthropic follows cursor on fixed host then parses only text Messages blocks',async()=>{
  let n=0
@@ -37,6 +39,10 @@ test('Gemini keeps API key out of URL, filters image-only and follows nextPageTo
   if(++n===1)return Response.json({models:[{name:'models/gemini-2.5-flash',supportedGenerationMethods:['generateContent']},{name:'models/gemini-2.5-flash-image',supportedGenerationMethods:['generateContent']},{name:'models/gemini-embedding-001',supportedGenerationMethods:['embedContent']}],nextPageToken:'opaque'})
   if(n===2){assert.equal(url.searchParams.get('pageToken'),'opaque');return Response.json({models:[{name:'models/gemini-2.5-pro',supportedGenerationMethods:['generateContent']}]})}
   assert.equal(url.pathname,'/v1beta/models/gemini-2.5-flash:generateContent')
+  const request=JSON.parse(init.body)
+  assert.deepEqual(request.contents,[{role:'user',parts:[{text:'hi'}]}])
+  assert.equal(request.generationConfig.maxOutputTokens,1200)
+  assert.match(request.systemInstruction.parts[0].text,/complete steps/)
   return Response.json({candidates:[{content:{parts:[{thought:true,text:'ignore'},{text:'reply'}]}}]})
  }).gemini
  assert.deepEqual(await a.models('fixture-token'),[{id:'gemini-2.5-flash'},{id:'gemini-2.5-pro'}])
@@ -50,4 +56,26 @@ test('pagination loops and provider error payloads fail closed without leaking k
  assert.equal(hits,2)
  const g=makeProviderAdapters(async()=>new Response('fixture-token',{status:401})).gemini
  await assert.rejects(()=>g.models('fixture-token'),{message:'provider_unavailable'})
+})
+
+test('length-limited chat replies preserve text and clearly say the answer is incomplete',async()=>{
+ const partial='Steps 1–5.\n\n## Step 6: Review and Adjust'
+ const fixtures={
+  openai:['gpt-4o',{status:'incomplete',incomplete_details:{reason:'max_output_tokens'},output:[{type:'message',role:'assistant',content:[{type:'output_text',text:partial}]}]}],
+  claude:['claude-sonnet-4-6',{stop_reason:'max_tokens',content:[{type:'text',text:partial}]}],
+  gemini:['gemini-2.5-flash',{candidates:[{finishReason:'MAX_TOKENS',content:{parts:[{thought:true,text:'private reasoning'},{text:partial}]}}]}],
+ }
+ for(const [provider,[model,payload]] of Object.entries(fixtures)){
+  let count=0
+  const output=await makeProviderAdapters(async()=>{count++;return Response.json(payload)})[provider].chat('fixture-token',model,'typed only')
+  assert.equal(count,1)
+  assert.ok(output.startsWith(partial+'\n\n'),provider)
+  assert.match(output,/This answer was cut short/)
+  assert.doesNotMatch(output,/private reasoning/)
+ }
+})
+
+test('an ordinary complete Gemini reply is unchanged',async()=>{
+ const a=makeProviderAdapters(async()=>Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'Complete answer.'}]}}]})).gemini
+ assert.equal(await a.chat('fixture-token','gemini-2.5-flash','hello'),'Complete answer.')
 })
