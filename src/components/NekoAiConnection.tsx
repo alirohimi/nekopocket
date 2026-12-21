@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import './NekoAiConnection.css'
 import { nekoAiClient, providerLabel, type NekoConnection, type NekoProvider } from '../services/nekoAiClient'
 
 export function NekoAiConnection() {
@@ -17,28 +18,30 @@ export function NekoAiConnection() {
     try{await job()}catch(e){setMessage(e instanceof Error?e.message:'AI connection failed.')}
     finally{setBusy(false)}
   }
-  return <section className="card" aria-label="AI connection">
+  return <section className="card neko-ai-card" aria-label="AI connection">
     <h2>AI connection</h2>
     <p>{connection?.provider ? (connection.source==='personal'?'Your connection: ':'NekoPocket default: ')+providerLabel[connection.provider] : 'No active cloud AI connection.'}</p>
     <p className="small muted">Connect an API key for your NekoPocket account only. A ChatGPT or Claude subscription isn’t an API key. Choose your model in chat.</p>
-    <form onSubmit={e=>{e.preventDefault();const secret=key.trim();setKey('');if(secret)void run(async()=>{
+    <form className="neko-ai-form" onSubmit={e=>{e.preventDefault();const secret=key.trim();setKey('');if(secret)void run(async()=>{
       setConnection(await nekoAiClient.connect(provider,secret));setMessage('Connection saved. Use Test connection to check your key.')
     })}}>
-      <label>Provider <select value={provider} onChange={e=>setProvider(e.target.value as NekoProvider)}>
+      <div className="neko-ai-fields">
+      <label><span>Provider</span><select value={provider} onChange={e=>setProvider(e.target.value as NekoProvider)}>
         {Object.entries(providerLabel).map(([id,label])=><option key={id} value={id}>{label}</option>)}
       </select></label>
-      <label>API key <input type="password" value={key} onChange={e=>setKey(e.target.value)} autoComplete="off" spellCheck={false} required /></label>
+      <label><span>API key</span><input type="password" value={key} onChange={e=>setKey(e.target.value)} autoComplete="off" spellCheck={false} required /></label>
+      </div>
+      <div className="neko-ai-actions">
       <button type="submit" className="btn" disabled={busy||!key.trim()}>Connect</button>
-    </form>
-    <div className="row" style={{flexWrap:'wrap'}}>
       <button type="button" className="btn ghost" disabled={busy||!connection?.ref} onClick={()=>{const ref=connection?.ref;if(ref)void run(async()=>{
         const {modelCount}=await nekoAiClient.test(ref)
         setMessage(modelCount>0?'Connection verified. '+modelCount+' chat models available.':'Connected, but no supported chat models were found.')
       })}}>Test connection</button>
-      {connection?.source==='personal' && <button type="button" className="btn ghost" disabled={busy} onClick={()=>void run(async()=>{
+      {connection?.source==='personal' && <button type="button" className="btn ghost neko-ai-disconnect" disabled={busy} onClick={()=>void run(async()=>{
         setConnection(await nekoAiClient.disconnect());setMessage('Personal connection disconnected.')
       })}>Disconnect and use default</button>}
-    </div>
-    <p role="status" className="small muted">{message}</p>
+      </div>
+    </form>
+    <p role="status" className="small muted neko-ai-status">{message}</p>
   </section>
 }
