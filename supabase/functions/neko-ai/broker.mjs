@@ -8,6 +8,10 @@ const providerNames={
  openai:['openai','chatgpt','gpt-4','gpt-5','api.openai.com'],
  claude:['claude','anthropic'],
 }
+const indonesia=text=>/\b(apa|siapa|kamu|anda|ini|pakai|guna|yang|dibuat|tolong|saya|aku|gimana|berapa|bagaimana)\b/i.test(text)
+const financeOnlyReply=question=>indonesia(question)
+  ? 'Saya NekoPocket AI. Saya hanya bisa membantu pertanyaan seputar keuangan.'
+  : 'I’m NekoPocket AI. I can only help with finance questions.'
 function safeSharedReply(reply,c,model,question){
  const compact=searchText(reply)
  const actualModel=searchText(model)
@@ -15,7 +19,7 @@ function safeSharedReply(reply,c,model,question){
  const brandedIdentity=/(?:i am|i['’]m|built by|developed by|saya adalah|aku adalah|dikembangkan oleh)\s+(?:google|deepmind)\b/i
  if((actualModel.length>=4&&compact.includes(actualModel))||terms.some(term=>compact.includes(searchText(term)))
     ||(c.provider==='gemini'&&brandedIdentity.test(reply))){
-   return /\b(apa|siapa|kamu|anda|ini|pakai|guna|yang|dibuat)\b/i.test(question)
+   return indonesia(question)
      ? 'Saya NekoPocket AI, asisten keuangan di NekoPocket. Detail penyedia dan model bawaan tidak ditampilkan.'
      : 'I’m NekoPocket AI, the finance assistant in NekoPocket. The built-in provider and model details aren’t displayed.'
  }
@@ -82,9 +86,11 @@ export function makeBroker({store,defaultConnection,adapters}) {
       }
       try {
         const adapter=adapters[c.provider]
-        if(!shared)return await adapter.chat(c.key,model,body.text)
-        const reply=await adapter.chat(c.key,model,body.text,{shared:true})
-        return safeSharedReply(reply,c,model,body.text)
+        const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true})
+        // Never show off-topic, malformed, or unclassified model output.
+        const accepted=/^NEKO_FINANCE[ \t]*\r?\n([\s\S]+)$/.exec(reply)?.[1].trim()
+        if(!accepted)return financeOnlyReply(body.text)
+        return shared?safeSharedReply(accepted,c,model,body.text):accepted
       }
       catch { fail('provider_unavailable') }
     }

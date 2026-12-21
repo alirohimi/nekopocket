@@ -11,8 +11,8 @@ it('uses the same Settings and chat contracts to switch accounts and send only t
     store:{get:async(id:string)=>records.get(id),put:async(id:string,r:Credential)=>records.set(id,r),remove:async(id:string)=>records.delete(id)},
     defaultConnection:{provider:'openai',key:'fixture-default',ref:'default-rev'},
     adapters:{
-      openai:{models:async()=>[{id:'gpt-fixture'}],chat:async(...args: unknown[])=>{outbound.push(args);return 'fixture reply'}},
-      claude:{models:async()=>[{id:'claude-fixture-A'},{id:'claude-fixture-B'}],chat:async(...args: unknown[])=>{outbound.push(args);return 'fixture reply'}}
+      openai:{models:async()=>[{id:'gpt-fixture'}],chat:async(...args: unknown[])=>{outbound.push(args);return 'NEKO_FINANCE\nfixture reply'}},
+      claude:{models:async()=>[{id:'claude-fixture-A'},{id:'claude-fixture-B'}],chat:async(...args: unknown[])=>{outbound.push(args);return 'NEKO_FINANCE\nfixture reply'}}
     }
   })
   const fetcher:typeof fetch=async(input,init)=>{
@@ -42,6 +42,6 @@ it('uses the same Settings and chat contracts to switch accounts and send only t
   expect(await a.models()).toEqual({ref:c.ref,models:[{id:'claude-fixture-A'},{id:'claude-fixture-B'}]})
   expect(outbound).toHaveLength(0)
   expect(await a.chat(c.ref!,'claude-fixture-B','hello')).toEqual({reply:'fixture reply'})
-  expect(outbound).toEqual([['fixture-private','claude-fixture-B','hello']])
+  expect(outbound).toEqual([['fixture-private','claude-fixture-B','hello',{shared:false,financeOnly:true}]])
   expect((await a.disconnect()).source).toBe('default')
 })

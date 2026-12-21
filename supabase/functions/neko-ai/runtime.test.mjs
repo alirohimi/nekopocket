@@ -43,7 +43,7 @@ const fixture=()=>{
     return Response.json({models:[{name:'models/gemini-2.5-flash',supportedGenerationMethods:['generateContent']}]})
   }
   if(u.pathname==='/v1/models')return Response.json({data:[{id:'gpt-4o'}]})
-  if(u.pathname==='/v1/responses')return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'mock reply'}]}]})
+  if(u.pathname==='/v1/responses')return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'NEKO_FINANCE\nmock reply'}]}]})
   throw Error('Unexpected mock route')
  }
  const use=(path,opts={},env=e)=>handleNekoAi(new Request(origin+'/api/neko-ai/'+path,{
