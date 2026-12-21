@@ -31,7 +31,7 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     disconnect:()=>request<NekoConnection>('/connection','DELETE'),
     models:()=>request<{ref:string,models:{id:string}[]}>('/models'),
     test:(ref:string)=>request<{modelCount:number}>('/test','POST',{ref}),
-    chat:(ref:string,model:string,text:string)=>request<{reply:string}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1'}),
+    chat:(ref:string,model:string,text:string,vaultTools=false)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',...(vaultTools?{toolPolicy:'local-vault-v1'}:{})}),
   }
 }
 const supabaseConfig=cloudEndpoints()

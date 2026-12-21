@@ -131,13 +131,16 @@ export async function handleNekoAi(request,env,fetcher=fetch,readEnvelope=()=>en
    }
    if(path==='chat'){
      const value=await body(request)
-     if(!exact(value,['ref','model','text','allowSend','policy'])||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
+     const fields=['ref','model','text','allowSend','policy']
+     const toolRequest=exact(value,[...fields,'toolPolicy'])&&value.toolPolicy==='local-vault-v1'
+     if((!exact(value,fields)&&!toolRequest)||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
         ||!value.text.trim()||value.text.length>4000)err(400,'invalid_message')
      if(value.allowSend!==true||value.policy!=='text-only-v1')err(428,'consent_required')
      const connection=await broker.metadata(subject)
      if(connection.ref!==value.ref)err(409,'connection_changed')
      await db.charge(subject,2,connection.source==='default')
-     return json({reply:await broker.chat(subject,value)})
+     const response=await broker.chat(subject,value)
+     return json(typeof response==='string'?{reply:response}:{lookup:response})
    }
    const connection=await broker.metadata(subject)
    if(!connection.ref)err(409,'connection_changed')

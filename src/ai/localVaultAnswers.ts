@@ -63,3 +63,32 @@ export function answerVaultQuestion(question: string, data: CoachContext, now: n
     .map((row,i)=>`- ${row.name.replace(/[\r\n]/g,' ').slice(0,90)||`#${i+1}`}: **${money(row.funded)} / ${money(row.target)}**`).join('\n')+
     (goals.length>8 ? (id ? '\n\nMenampilkan 8 target pertama.' : '\n\nShowing the first 8 goals.') : '');
 }
+
+const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+
+/** Accept only the tool contract, never a customer ID, path, SQL, or raw code.
+ *  The renderer receives only the current unlocked vault and returns local text. */
+export function answerVaultTool(lookup: unknown, question: string, data: CoachContext, now: number): string | null {
+  if (!lookup || typeof lookup !== 'object' || Object.keys(lookup).length !== 2 ||
+      !hasOwn(lookup, 'name') || !hasOwn(lookup, 'args')) return null;
+  const call = lookup as { name?: unknown; args?: unknown };
+  if (call.name !== 'read_vault_fact' || !call.args || typeof call.args !== 'object' || Array.isArray(call.args) ||
+      Object.keys(call.args).length !== 2 || !hasOwn(call.args,'metric') || !hasOwn(call.args,'period')) return null;
+  const { metric, period } = call.args as { metric: unknown; period: unknown };
+  if (typeof metric !== 'string' || typeof period !== 'string') return null;
+  const id = /\b(?:saya|aku|gue|gw|berapa|kapan|hari|kemarin|pengeluaran|tabungan|portofolio|utang)\b/i.test(question);
+  const templates = {
+    highest_daily_spend: ['Berapa pengeluaran terbesar saya dalam sehari?', 'What was my highest daily spending?'],
+    total_spend: ['Berapa total pengeluaran saya?', 'How much was my total spending?'],
+    portfolio_value: ['Berapa nilai portofolio saya?', 'What is my portfolio worth?'],
+    portfolio_allocation: ['Berapa alokasi portofolio saya?', 'What is my portfolio allocation?'],
+    recorded_debt: ['Berapa total utang saya?', 'How much debt do I have?'],
+    savings_goals: ['Berapa progres target tabungan saya?', 'What is my savings goals progress?'],
+  } as const;
+  const periods = {all:'',today:' today',yesterday:' yesterday',this_month:' this month',last_month:' last month',unsupported:''} as const;
+  if (!hasOwn(templates,metric) || !hasOwn(periods,period)) return null;
+  const isSpend = metric === 'total_spend' || metric === 'highest_daily_spend';
+  if (!isSpend && period !== 'all' && period !== 'unsupported') return null;
+  if (period === 'unsupported') return id?'Aku belum bisa menghitung periode atau filter itu di chat.':'I can’t calculate that period or filter in chat yet.';
+  return answerVaultQuestion(templates[metric as keyof typeof templates][id ? 0 : 1]+periods[period as keyof typeof periods],data,now);
+}

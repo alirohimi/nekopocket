@@ -1,3 +1,4 @@
+import { validVaultTool } from './vaultTool.mjs'
 const exact=(value,fields)=>value && typeof value==='object' && !Array.isArray(value)
   && Object.keys(value).length===fields.length && fields.every(f=>Object.hasOwn(value,f))
 const fail=(code)=>{throw new Error(code)}
@@ -67,9 +68,10 @@ export function makeBroker({store,defaultConnection,adapters}) {
       return {modelCount:c.source==='default'?Number(c.model?list.some(m=>m.id===c.model):list.length>0):list.length}
     },
     async chat(subject,body){
-      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy'].includes(f))
+      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
+      if(Object.hasOwn(body,'toolPolicy')&&body.toolPolicy!=='local-vault-v1')fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       let c=await checked(subject,body.ref)
       const shared=c.source==='default'
@@ -86,7 +88,13 @@ export function makeBroker({store,defaultConnection,adapters}) {
       }
       try {
         const adapter=adapters[c.provider]
-        const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true})
+        const allowTools=body.toolPolicy==='local-vault-v1'
+        const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true}:{})})
+        if(typeof reply!=='string'){
+          const lookup=allowTools?validVaultTool(reply):null
+          if(!lookup)fail('provider_unavailable')
+          return lookup
+        }
         // Never show off-topic, malformed, or unclassified model output.
         const accepted=/^NEKO_FINANCE[ \t]*\r?\n([\s\S]+)$/.exec(reply)?.[1].trim()
         if(!accepted)return financeOnlyReply(body.text)

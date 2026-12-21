@@ -9,7 +9,7 @@ const e={
  NEKO_AI_ENVELOPE_KEY:btoa('x'.repeat(32)), NEKO_AI_DEFAULT_PROVIDER:'openai',
  NEKO_AI_DEFAULT_KEY:'fixture-admin',NEKO_AI_DEFAULT_REVISION:'default-r1'
 }
-const fixture=()=>{
+const fixture=(nativeTool=false)=>{
  const events=[],store=new Map(),outbound=[]
  let allowed=true
  const fetcher=async(url,input)=>{
@@ -43,6 +43,7 @@ const fixture=()=>{
     return Response.json({models:[{name:'models/gemini-2.5-flash',supportedGenerationMethods:['generateContent']}]})
   }
   if(u.pathname==='/v1/models')return Response.json({data:[{id:'gpt-4o'}]})
+  if(u.pathname==='/v1/responses'&&nativeTool)return Response.json({output:[{type:'function_call',name:'read_vault_fact',arguments:JSON.stringify({metric:'highest_daily_spend',period:'this_month'})}]})
   if(u.pathname==='/v1/responses')return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'NEKO_FINANCE\nmock reply'}]}]})
   throw Error('Unexpected mock route')
  }
@@ -108,4 +109,22 @@ test('existing Gemini is server-only and only used when there is no personal pro
  f.events.length=0
  assert.equal((await f.use('connection',{},{...e,NEKO_AI_USE_EXISTING_GEMINI:'true'})).status,503)
  assert.deepEqual(f.events,[])
+})
+
+test('authenticated opt-in receives only a lookup descriptor, without accepting vault data',async()=>{
+ const f=fixture(true)
+ const q='What was my priciest day this month?'
+ const request={ref:'default-r1',model:'nekopocket-default',text:q,policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v1'}
+ const requestWithVault={...request,vault:[]}
+ assert.equal((await f.use('chat',{method:'POST',body:requestWithVault})).status,400)
+ assert.equal(f.outbound.length,0)
+ const r=await f.use('chat',{method:'POST',body:request})
+ assert.equal(r.status,200)
+ assert.deepEqual(await r.json(),{lookup:{name:'read_vault_fact',args:{metric:'highest_daily_spend',period:'this_month'}}})
+ const providerRequests=f.outbound.filter(x=>x.url.endsWith('/responses'))
+ assert.equal(providerRequests.length,1)
+ const sent=JSON.parse(providerRequests[0].body)
+ assert.equal(sent.input,q)
+ assert.equal(sent.tools.length,1)
+ assert.ok(!Object.hasOwn(sent,'vault'))
 })

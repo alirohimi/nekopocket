@@ -17,7 +17,7 @@
 //     intercepted — the app layers handle their failures with cached/manual
 //     fallbacks.
 
-const CACHE = 'nekopocket-shell-v21'; // bump on deploy so old caches get cleared.
+const CACHE = 'nekopocket-shell-v22'; // bump on deploy so old caches get cleared.
 const RELATIVE_SHELL = [
   './',
   './manifest.webmanifest',

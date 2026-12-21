@@ -1,4 +1,4 @@
-import { answerVaultQuestion, localVaultIntent } from '../ai/localVaultAnswers';
+import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
 import { nekoAiClient, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
@@ -487,6 +487,14 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     };
   }, [vault, live.quotes, live.portfolio, live.valuation, live.fx, store.categories]);
 
+  // Cloud can propose one lookup, but neither requests nor results may use
+  // a different or no-longer-open vault after an asynchronous response.
+  const activeVaultContext = useRef<{subject: string | undefined; context: CoachContext | null} | null>(null);
+  useEffect(() => {
+    activeVaultContext.current = {subject: accountId, context: ctx};
+    return () => { activeVaultContext.current = null; };
+  }, [accountId, ctx]);
+
   // Scroll feed to bottom on new messages / thread switch / pending state.
   useEffect(() => {
     const el = scrollRef.current;
@@ -550,7 +558,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     if ((!q && !img) || !ctx || pending) return;
     // Read only the active, unlocked vault. Never send this answer, its
     // underlying rows, or its question to a provider.
-    const vaultAnswer = img ? null : answerVaultQuestion(q, ctx, Date.now());
+    const vaultAnswer = img || !privateNekoAi ? null : answerVaultQuestion(q, ctx, Date.now());
     if(privateNekoAi && vaultAnswer === null){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
@@ -594,9 +602,16 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           }
         };
         try {
-          const answer = await nekoAiClient.chat(ref, selectedModel, q);
+          const answer = await nekoAiClient.chat(ref, selectedModel, q, true);
+          const active = activeVaultContext.current;
+          if (active?.subject !== subject || !active.context) return;
+          const toolRequested = answer.lookup !== undefined;
+          const reply = toolRequested
+            ? answerVaultTool(answer.lookup, q, active.context, Date.now())
+            : typeof answer.reply === 'string' ? answer.reply : null;
+          if (!reply) throw new Error('Unsupported response');
           recordPrivate('verified');
-          store.pushCoachMessageTo(threadId,{role:'coach',text:answer.reply,source:'system',at:Date.now()});
+          store.pushCoachMessageTo(threadId,{role:'coach',text:reply,source:toolRequested?'rules':'system',at:Date.now()});
         } catch (error) {
           recordPrivate('failed');
           throw error;

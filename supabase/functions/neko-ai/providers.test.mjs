@@ -89,3 +89,29 @@ test('shared Gemini uses NekoPocket identity without modifying the typed payload
  }).gemini
  assert.equal(await a.chat('fixture-token','gemini-2.5-flash','Model apa ini?',{shared:true}),'Saya NekoPocket AI.')
 })
+
+test('optional native tool calling normalizes one valid read-only request across providers',async()=>{
+ const expected={name:'read_vault_fact',args:{metric:'highest_daily_spend',period:'this_month'}}
+ const fixtures=[
+  ['openai','gpt-4o',{output:[{type:'function_call',name:expected.name,arguments:JSON.stringify(expected.args)}]}],
+  ['claude','claude-sonnet-4-6',{stop_reason:'tool_use',content:[{type:'tool_use',name:expected.name,input:expected.args}]}],
+  ['gemini','gemini-2.5-flash',{candidates:[{content:{parts:[{functionCall:{name:expected.name,args:expected.args}}]}}]}],
+ ]
+ for(const [provider,model,wire] of fixtures){
+  const a=makeProviderAdapters(async(_url,init)=>{
+   const body=JSON.parse(init.body)
+   assert.ok(Array.isArray(body.tools))
+   assert.match(JSON.stringify(body.tools),/read_vault_fact/)
+   assert.doesNotMatch(init.body,/accountId|vaultRows/)
+   return Response.json(wire)
+  })
+  assert.deepEqual(await a[provider].chat('fixture-token',model,'What was my priciest day this month?',{shared:true,financeOnly:true,vaultTools:true}),expected)
+ }
+})
+test('tool call rejects unknown names, invalid periods, extra arguments and multiple requests',async()=>{
+ const args={metric:'total_spend',period:'all'}
+ const invoke=parts=>makeProviderAdapters(async()=>Response.json({candidates:[{content:{parts}}]})).gemini.chat('fixture-token','gemini-2.5-flash','my spend',{vaultTools:true})
+ const call=(name,a)=>({functionCall:{name,args:a}})
+ for(const parts of [[call('write_vault',args)],[call('read_vault_fact',{...args,period:'free text'})],[call('read_vault_fact',{...args,accountId:'other'})],[call('read_vault_fact',args),call('read_vault_fact',args)]])
+  await assert.rejects(()=>invoke(parts),/provider_unavailable/)
+})

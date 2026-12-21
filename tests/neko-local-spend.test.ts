@@ -46,3 +46,13 @@ it('answers only supported fact questions and reports missing data as missing',(
  expect(answerVaultQuestion('What is my portfolio allocation?',data,now)).toContain('No allocation');
  expect(answerVaultQuestion('What is my actual income according to this screenshot?',data,now)).toBeNull();
 });
+
+import { answerVaultTool } from '../src/ai/localVaultAnswers';
+it('executes one validated lookup locally and rejects account selectors and write tools',()=>{
+ const data={expenses:[row(18,date(12,19)),row(90,date(11,22))],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultTool>[2];
+ const lookup={name:'read_vault_fact',args:{metric:'highest_daily_spend',period:'this_month'}};
+ expect(answerVaultTool(lookup,'Tanggal mana uang saya keluar paling banyak?',data,now)).toMatch(/18,00/);
+ expect(answerVaultTool({...lookup,args:{...lookup.args,accountId:'different'}},'saya',data,now)).toBeNull();
+ expect(answerVaultTool({...lookup,name:'delete_expense'},'saya',data,now)).toBeNull();
+ expect(answerVaultTool({...lookup,args:{...lookup.args,period:'unsupported'}},'saya',data,now)).toContain('periode');
+});
