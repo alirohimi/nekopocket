@@ -20,7 +20,7 @@ export type Inline =
 export type Block =
   | { t: 'p'; inls: Inline[] }
   | { t: 'h'; level: number; inls: Inline[] }
-  | { t: 'list'; ordered: boolean; items: { ind: number; inls: Inline[] }[] }
+  | { t: 'list'; ordered: boolean; start?: number; items: { ind: number; inls: Inline[] }[] }
   | { t: 'code'; lang: string; lines: string[] }
   | { t: 'quote'; inls: Inline[] };
 
@@ -69,7 +69,10 @@ export function parseBlocks(src: string): Block[] {
     const isItem =
       /^[-*+]\s/.test(trimmed) || /^\d+\.\s/.test(trimmed) || /^\d+\)\s/.test(trimmed);
     if (isItem) {
-      const ordered = /^\d/.test(trimmed);
+      const marker = /^(\d+)[.)]\s/.exec(trimmed);
+      const ordered = marker !== null;
+      const number = marker ? Number(marker[1]) : 1;
+      const start = Number.isSafeInteger(number) && number <= 2_147_483_647 ? number : 1;
       const items: { ind: number; inls: Inline[] }[] = [];
       while (i < lines.length) {
         const l2 = lines[i];
@@ -88,7 +91,7 @@ export function parseBlocks(src: string): Block[] {
         items.push({ ind, inls: parseInline(m2[2]) });
         i++;
       }
-      blocks.push({ t: 'list', ordered, items });
+      blocks.push({ t: 'list', ordered, items, ...(ordered ? { start } : {}) });
       continue;
     }
 

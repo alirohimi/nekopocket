@@ -52,12 +52,11 @@ function renderItems(run: ListItem[]): ReactNode[] {
   return lis;
 }
 
-function renderList(items: ListItem[], ordered: boolean): ReactNode {
-  const Tag = ordered ? 'ol' : 'ul';
-  return <Tag>{renderItems(items)}</Tag>;
+function renderList(items: ListItem[], ordered: boolean, start: number): ReactNode {
+  return ordered ? <ol start={start === 1 ? undefined : start}>{renderItems(items)}</ol> : <ul>{renderItems(items)}</ul>;
 }
 
-function renderBlock(b: Block, key: string): ReactNode {
+function renderBlock(b: Block, key: string, start = 1): ReactNode {
   switch (b.t) {
     case 'p':
       return <p key={key}>{inls(b.inls)}</p>;
@@ -74,7 +73,7 @@ function renderBlock(b: Block, key: string): ReactNode {
     case 'code':
       return <pre key={key}><code>{b.lines.join('\n')}</code></pre>;
     case 'list':
-      return <div key={key} className="md-list">{renderList(b.items, b.ordered)}</div>;
+      return <div key={key} className="md-list">{renderList(b.items, b.ordered, start)}</div>;
   }
 }
 
@@ -84,14 +83,30 @@ export function Markdown({
   text,
   as: Comp = 'div',
   className = '',
+  continueOrderedLists = false,
 }: {
   text: string;
   as?: 'div' | 'p' | 'span';
   className?: string;
+  continueOrderedLists?: boolean;
 }) {
   if (!text || !text.trim()) return null;
   const blocks = parseBlocks(text);
-  const body = blocks.map((b, i) => renderBlock(b, nextKey()));
+  let next = 1;
+  const body = blocks.map((b) => {
+    if (b.t === 'list' && b.ordered) {
+      const explicit = b.start ?? 1;
+      const start = continueOrderedLists && explicit === 1 ? next : explicit;
+      const depth = b.items.reduce((min, item) => Math.min(min, item.ind), Infinity);
+      const topLevelCount = b.items.filter((item) => item.ind === depth).length;
+      next = Math.min(2_147_483_647, start + topLevelCount);
+      return renderBlock(b, nextKey(), start);
+    }
+    // In a chat answer, a paragraph may explain the previous step. Clear
+    // numbering at structural boundaries such as headings or bullet lists.
+    if (b.t !== 'p') next = 1;
+    return renderBlock(b, nextKey());
+  });
   const C = Comp as React.ElementType;
   return <C className={className}>{body}</C>;
 }

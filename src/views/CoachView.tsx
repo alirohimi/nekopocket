@@ -952,7 +952,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
                           const { answer } = splitThinking(text);
                           return answer ? (
                             <div className="gem-ai-prose">
-                              <Markdown text={answer} className="md" />
+                              <Markdown text={answer} className="md" continueOrderedLists />
                               {sources.length > 0 && (
                                 <details className="gem-reading">
                                   <summary>{/\b(aku|saya|kamu|tolong|pengeluaran|belanja|mulai)\b/i.test(answer) ? 'Referensi' : 'Further reading'}</summary>
