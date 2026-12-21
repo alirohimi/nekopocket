@@ -9,7 +9,7 @@ const providerNames={
  openai:['openai','chatgpt','gpt-4','gpt-5','api.openai.com'],
  claude:['claude','anthropic'],
 }
-const indonesia=text=>/\b(apa|siapa|kamu|anda|ini|pakai|guna|yang|dibuat|tolong|saya|aku|gimana|berapa|bagaimana)\b/i.test(text)
+const indonesia=text=>/\b(apa|siapa|kamu|anda|ini|pakai|guna|yang|dibuat|tolong|saya|aku|gimana|berapa|bagaimana|paling|dikit|sedikit)\b/i.test(text)
 const financeOnlyReply=question=>indonesia(question)
   ? 'Saya NekoPocket AI. Saya hanya bisa membantu pertanyaan seputar keuangan.'
   : 'I’m NekoPocket AI. I can only help with finance questions.'
@@ -91,10 +91,13 @@ export function makeBroker({store,defaultConnection,adapters}) {
         const allowTools=body.toolPolicy==='local-vault-v1'
         const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true}:{})})
         if(typeof reply!=='string'){
-          const lookup=allowTools?validVaultTool(reply):null
+          const lookup=allowTools?validVaultTool(reply,body.text):null
           if(!lookup)fail('provider_unavailable')
           return lookup
         }
+        if(reply==='NEKO_CLARIFY')return indonesia(body.text)
+          ? 'Maksudmu pengeluaran harian, satu transaksi, atau angka lain? Kalau ada periode tertentu, sebutkan juga.'
+          : 'Do you mean daily spending, one transaction, or another figure? Include the period if it matters.'
         // Never show off-topic, malformed, or unclassified model output.
         const accepted=/^NEKO_FINANCE[ \t]*\r?\n([\s\S]+)$/.exec(reply)?.[1].trim()
         if(!accepted)return financeOnlyReply(body.text)

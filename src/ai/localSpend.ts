@@ -10,8 +10,20 @@ const self = /\b(?:my|i|saya|aku|gue|gw)\b/;
 const recommendation = /\b(?:should|sebaiknya|ideal|maksimal|insight|forecast|prediksi|boleh|recommend(?:ation)?|advice|saran|anggaran|budget)\b/;
 const asDate = (d: Date, offset = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime();
 
-export function localSpendIntent(question: string) {
+function normalizeExpenseShorthand(question: string): string {
   const q = question.toLowerCase();
+  if (!/\b(?:exp|e[\s.\-]+x[\s.\-]+p)\b/.test(q) ||
+      !self.test(q) || /\b(?:game|gaming|xp farming|level up|experience points?)\b/.test(q)) return q;
+  if (!/\b(?:check|cek|review|lihat|show|berapa|how much|total|terbesar|terkecil)\b/.test(q)) return q;
+  const id = /\b(?:saya|aku|gue|gw|cek|berapa|lihat)\b/.test(q);
+  const normalized=q.replace(/\b(?:exp|e[\s.\-]+x[\s.\-]+p)\b/g,id?'pengeluaran':'expenses');
+  return /\b(?:check|cek|review|lihat|show)\b/.test(q) && !ranked.test(q) && !lowest.test(q)
+    ? 'total '+normalized+(spendPeriod(q)==='all' && !/\b(?:all time|semua periode|sepanjang riwayat)\b/.test(q) ? ' this month' : '')
+    : normalized;
+}
+
+export function localSpendIntent(question: string) {
+  const q = normalizeExpenseShorthand(question);
   const colloquialDay = /\bhari (?:apa|mana)\b/.test(q) && /\bpaling (?:boros|hemat)\b/.test(q);
   if ((!spend.test(q) || !self.test(q)) && !colloquialDay) return null;
   if (recommendation.test(q)) return null;
@@ -27,7 +39,7 @@ export function localSpendIntent(question: string) {
 export function answerLocalSpend(question: string, rows: readonly Expense[], currency: string, now: number): string | null {
   const intent = localSpendIntent(question);
   if (!intent) return null;
-  const q = question.toLowerCase();
+  const q = normalizeExpenseShorthand(question);
   const id = /\b(?:saya|aku|gue|gw|berapa|pengeluaran|terbesar|paling|hari)\b/.test(q);
   const locale = id ? 'id-ID' : 'en-US';
   const d = new Date(now);
@@ -141,7 +153,7 @@ export function resolveSpendFollowup(question: string, history: readonly Turn[])
     if (!base || (base === 'total' && mode)) break;
     const language = current.id || /\b(?:saya|berapa|pengeluaran|paling|harian)\b/i.test(turn.text);
     const resolved = mode ?? base;
-    const target = period ?? spendPeriod(turn.text.toLowerCase());
+    const target = period ?? spendPeriod(normalizeExpenseShorthand(turn.text));
     if (target === 'unsupported') return { clarify: language ? 'Periode sebelumnya belum bisa dihitung. Coba sebut hari ini, kemarin, bulan ini, atau bulan lalu.' : 'I can’t calculate the previous period. Try today, yesterday, this month, or last month.' };
     const variants = language
       ? { peak: 'Berapa pengeluaran harian terbesar saya?', low: 'Berapa pengeluaran harian terkecil saya?', total: 'Berapa total pengeluaran saya?' }

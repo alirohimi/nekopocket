@@ -125,6 +125,6 @@ test('authenticated opt-in receives only a lookup descriptor, without accepting 
  assert.equal(providerRequests.length,1)
  const sent=JSON.parse(providerRequests[0].body)
  assert.equal(sent.input,q)
- assert.equal(sent.tools.length,1)
+ assert.equal(sent.tools.length,2)
  assert.ok(!Object.hasOwn(sent,'vault'))
 })

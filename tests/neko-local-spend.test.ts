@@ -78,3 +78,36 @@ it('supports standalone lowest questions and never borrows context across unrela
  const history=[{role:'user',text:'Berapa pengeluaran harian terbesar saya?'},{role:'user',text:'Berapa total utang saya?'}] as const;
  expect(answerVaultQuestion('Paling dikit?',data,now,history)).toMatch(/maksud/i);
 });
+
+it('reads EXP as expenses in personal finance context, but not game experience',()=>{
+ const data={expenses:[row(24,date(12,10)),row(80,date(11,10))],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ const answer=answerVaultQuestion('Tolong cek E-X-P saya',data,now);
+ expect(answer).toContain('bulan ini');
+ expect(answer).toContain('24,00');
+ expect(answerVaultQuestion('Cek EXP saya bulan lalu',data,now)).toContain('80,00');
+ expect(answerVaultQuestion('How do I farm EXP in this game?',data,now)).toBeNull();
+});
+
+
+
+it('searches merchant/category in the active ledger, without showing private note fields',()=>{
+ const data={expenses:[row(36,date(11,18),{merchant:'GrabFood',note:'private memo',receiptText:'private receipt'}),row(15,date(12,8),{merchant:'GrabFood'}),row(99,date(11,19),{merchant:'Unrelated'})],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ const q='Cari transaksi GrabFood bulan lalu';
+ const answer=answerVaultQuestion(q,data,now);
+ expect(answer).toMatch(/GrabFood/);
+ expect(answer).toContain('36,00');
+ expect(answer).not.toMatch(/15,00|99,00|private memo|private receipt/);
+ const lookup={name:'search_vault_activity',args:{query:'GrabFood',period:'last_month'}};
+ expect(answerVaultTool(lookup,q,data,now)).toBe(answer);
+ expect(answerVaultTool({...lookup,args:{...lookup.args,query:'Unrelated'}},q,data,now)).toBeNull();
+ expect(answerVaultTool({...lookup,args:{...lookup.args,accountId:'other'}},q,data,now)).toBeNull();
+});
+
+it('uses a dated net-worth snapshot and the existing tracked budget engine',()=>{
+ const data={prefs:{baseCurrency:'MYR'},expenses:[row(25,date(12,20))],portfolio:null,
+  netWorthHistory:[{at:date(12,21),net:3000},{at:date(11,28),net:10},{at:date(12,24),net:9000}],
+  budgets:[{id:'b',category:'Food',cap:100,period:'monthly',rollover:false,createdAt:date(12,1)}]} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ expect(answerVaultQuestion('Berapa kekayaan bersih saya?',data,now)).toMatch(/21 Des 2026.*3\.000,00/);
+ expect(answerVaultQuestion('Berapa status anggaran saya?',data,now)).toMatch(/25,00.*100,00/);
+ expect(answerVaultQuestion('Berapa dana darurat saya?',data,now)).toContain('Belum ada');
+});

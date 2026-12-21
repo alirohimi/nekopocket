@@ -1,16 +1,27 @@
 export const vaultToolName='read_vault_fact'
-const metrics=['highest_daily_spend','total_spend','portfolio_value','portfolio_allocation','recorded_debt','savings_goals']
+export const activityToolName='search_vault_activity'
+const spending=['highest_daily_spend','lowest_daily_spend','total_spend']
+const metrics=[...spending,'portfolio_value','portfolio_allocation','recorded_debt','savings_goals','net_worth','budget_progress','emergency_reserve']
 const periods=['all','today','yesterday','this_month','last_month','unsupported']
-export const vaultToolDescription='Read one fact from the current user’s NekoPocket vault. Use only when the user asks about their own tracked data. Match the metric exactly. For spending use all only when no period is stated, and unsupported for any unsupported date, range, category, merchant or comparison. For non-spending metrics use all for the current snapshot and unsupported for a historical or filtered lookup. Do not call for advice or other topics.'
+export const vaultToolDescription='Read one fact from the current user’s NekoPocket vault. Use only for their own tracked data. For spending use all only when no period is stated, or unsupported for an unsupported date, range, category, merchant or comparison. For other metrics use all for the current snapshot or unsupported for a filtered or historical lookup. Do not call for advice.'
 export const vaultToolSchema={type:'object',properties:{
  metric:{type:'string',enum:metrics},period:{type:'string',enum:periods}
 },required:['metric','period'],additionalProperties:false}
-export function validVaultTool(call){
- if(!call||call.name!==vaultToolName)return null
- const a=call.args
+export const activityToolDescription='Find up to five recent recorded transactions for the current user by a merchant or category name copied verbatim from their typed question. Never infer a name from other data and never search receipts, notes, account IDs, other accounts, or the web. If no name is specified, ask one clarification.'
+export const activityToolSchema={type:'object',properties:{
+ query:{type:'string'},period:{type:'string',enum:periods}
+},required:['query','period'],additionalProperties:false}
+const key=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+export function validVaultTool(call,question=''){
+ const a=call?.args
  if(!a||typeof a!=='object'||Array.isArray(a)||Object.keys(a).length!==2
-    ||!Object.hasOwn(a,'metric')||!Object.hasOwn(a,'period')
-    ||!metrics.includes(a.metric)||!periods.includes(a.period)
-    ||(!['highest_daily_spend','total_spend'].includes(a.metric)&&!['all','unsupported'].includes(a.period)))return null
+    ||!Object.hasOwn(a,'period')||!periods.includes(a.period))return null
+ if(call.name===activityToolName){
+   if(!Object.hasOwn(a,'query')||typeof a.query!=='string'||a.query.length>64||!/^[\p{L}\p{N}][\p{L}\p{N} .'’&-]*$/u.test(a.query))return null
+   const term=key(a.query)
+   return term.length>=2&&(' '+key(question)+' ').includes(' '+term+' ') ? {name:activityToolName,args:{query:a.query,period:a.period}}:null
+ }
+ if(call.name!==vaultToolName||!Object.hasOwn(a,'metric')||!metrics.includes(a.metric)
+    ||(!spending.includes(a.metric)&&!['all','unsupported'].includes(a.period)))return null
  return {name:vaultToolName,args:{metric:a.metric,period:a.period}}
 }

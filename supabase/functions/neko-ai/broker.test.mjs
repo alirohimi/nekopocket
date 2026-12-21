@@ -76,3 +76,13 @@ test('finance-only server boundary discards off-topic and unclassified replies f
  assert.equal(await broker.chat('shared',{...args,text:'Help with monthly budgeting'}),'Make a spending plan.')
  assert.ok(calls.every(args=>args[3]?.financeOnly===true))
 })
+
+test('a structured clarification is not treated as out-of-scope and never echoes provider output',async()=>{
+ const broker=makeBroker({store:{get:async()=>null},
+  defaultConnection:{provider:'gemini',model:'gemini-private',key:'fixture-default',ref:'fixture-rev'},
+  adapters:{gemini:{chat:async()=> 'NEKO_CLARIFY'}}})
+ const q={ref:'fixture-rev',model:'nekopocket-default',text:'Paling dikit?',allowSend:true,policy:'text-only-v1'}
+ const reply=await broker.chat('shared',q)
+ assert.match(reply,/pengeluaran harian/i)
+ assert.doesNotMatch(reply,/NEKO_CLARIFY|gemini|only help/)
+})

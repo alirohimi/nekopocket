@@ -485,6 +485,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       recurring: vault.recurring,
       liabilities: vault.liabilities,
       goals: vault.savingsGoals,
+      netWorthHistory: vault.netWorthHistory,
     };
   }, [vault, live.quotes, live.portfolio, live.valuation, live.fx, store.categories]);
 

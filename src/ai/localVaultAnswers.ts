@@ -1,3 +1,6 @@
+import { budgetReport } from '../insights/budgets';
+import { computeEmergency } from '../insights/emergency';
+import { activitySearchRequest, renderActivitySearch } from './vaultActivitySearch';
 import { formatMoney } from '../domain/enums';
 import type { AssetClass } from '../domain/types';
 import type { CoachContext } from './coach';
@@ -9,6 +12,7 @@ const classes: Record<AssetClass,[string,string]> = {
 };
 
 export function localVaultIntent(question: string) {
+  if (activitySearchRequest(question)) return 'activitySearch';
   const spend = localSpendIntent(question);
   if (spend) return 'spending';
   const q = question.trim().toLowerCase();
@@ -19,6 +23,10 @@ export function localVaultIntent(question: string) {
     if (/\b(?:allocation|allocated|alokasi|komposisi|breakdown|mix)\b/.test(q)) return 'allocation';
     if (/\b(?:worth|value|nilai|berapa|total)\b/.test(q)) return 'portfolio';
   }
+  if (/\b(?:net worth|kekayaan bersih|aset bersih)\b/.test(q)) return 'netWorth';
+  if (/\b(?:status anggaran|progres anggaran|sisa anggaran|budget progress|budget status|budget left)\b/.test(q)) return 'budget';
+  if (/\b(?:dana darurat|emergency fund|emergency reserve)\b/.test(q) &&
+      /\b(?:berapa|saldo|nilai|total|how much|balance|amount)\b/.test(q)) return 'emergency';
   if (/\b(?:total utang|total hutang|total debt|how much debt|utang saya|hutang saya)\b/.test(q)) return 'debts';
   if (/\b(?:savings goals|target tabungan|tujuan tabungan)\b/.test(q) &&
       /\b(?:progress|status|how much|berapa|progres|total)\b/.test(q)) return 'goals';
@@ -26,6 +34,8 @@ export function localVaultIntent(question: string) {
 }
 
 export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string}[] = []): string | null {
+  const search=activitySearchRequest(question);
+  if (search) return renderActivitySearch(search.query,search.period,question,data.expenses,now);
   const followup = resolveSpendFollowup(question, history);
   if (followup?.clarify) return followup.clarify;
   if (followup?.question) return answerLocalSpend(followup.question, data.expenses, data.prefs.baseCurrency, now);
@@ -59,6 +69,31 @@ export function answerVaultQuestion(question: string, data: CoachContext, now: n
     return id ? `Sisa pokok utang yang tercatat: **${money(total)}** dari ${debts.length} catatan.`
       : `Total outstanding principal recorded in NekoPocket: **${money(total)}** across ${debts.length} records.`;
   }
+  if (intent === 'netWorth') {
+    const point=(data.netWorthHistory??[]).reduce<{at:number;net:number}|null>((best,p)=>
+      Number.isFinite(p.at)&&p.at<=now&&Number.isFinite(p.net)&&(!best||p.at>best.at)?p:best,null);
+    if(!point)return id?'Belum ada snapshot kekayaan bersih yang tercatat.':'No net worth snapshot has been recorded yet.';
+    const when=new Intl.DateTimeFormat(locale,{day:'numeric',month:'short',year:'numeric'}).format(point.at);
+    return id?`Kekayaan bersih di snapshot NekoPocket pada ${when}: **${money(point.net)}**.`
+      :`Net worth in the NekoPocket snapshot dated ${when}: **${money(point.net)}**.`;
+  }
+  if (intent === 'budget') {
+    const comparable=data.expenses.filter(row=>row.baseCurrency===currency&&row.timestamp<=now);
+    const omitted=data.expenses.some(row=>row.baseCurrency!==currency&&row.timestamp<=now&&row.timestamp>=now-30*86_400_000);
+    const budgets=budgetReport(data.budgets??[],comparable,now).filter(row=>Number.isFinite(row.cap)&&Number.isFinite(row.spent)&&row.cap>0);
+    if(!budgets.length)return id?'Belum ada anggaran kategori yang tercatat.':'No category budgets are recorded.';
+    const head=id?'Anggaran per kategori, berdasarkan pengeluaran 30 hari terakhir:':'Category budgets based on the last 30 days of spending:';
+    return head+'\n\n'+budgets.slice(0,8).map(row=>`- ${row.category.replace(/[\r\n*#<>]/g,' ').slice(0,70)}: **${money(row.spent)} / ${money(row.cap)}**`).join('\n')+
+      (budgets.length>8?(id?'\n\nMenampilkan 8 kategori pertama.':'\n\nShowing the first 8 categories.'):'')+
+      (omitted?(id?'\n\nTransaksi dengan mata uang dasar lain belum dihitung.':'\n\nTransactions with a different base currency were not counted.'):'');
+  }
+  if(intent==='emergency'){
+    if(!data.emergency?.items.length)return id?'Belum ada dana darurat yang tercatat.':'No emergency reserve is recorded.';
+    const emergency=computeEmergency({emergency:data.emergency,expenses:data.expenses,accounts:data.accounts,portfolio:data.portfolio,fx:data.fx??null,base:currency,now});
+    if(!Number.isFinite(emergency.reserve)||emergency.lines.some(line=>(line.kind==='account'&&!line.live)||(line.kind==='manual'&&line.valueLocal>0&&line.valueBase<=0)))return id?'Sebagian nilai dana darurat belum tersedia. Aku tidak bisa memastikan totalnya.':'Some emergency reserve values are unavailable. I can’t confirm the full total.';
+    return id?`Dana darurat yang tercatat di NekoPocket: **${money(emergency.reserve)}**.`
+      :`Your emergency reserve recorded in NekoPocket is **${money(emergency.reserve)}**.`;
+  }
   const goals=(data.goals??[]).filter(row=>Number.isFinite(row.funded)&&row.funded>=0&&Number.isFinite(row.target)&&row.target>0);
   if (!goals.length) return id?'Belum ada target tabungan yang bisa ditampilkan.':'No savings goals are available yet.';
   // User labels remain inside the encrypted vault; do not interpret them as instructions.
@@ -75,22 +110,31 @@ export function answerVaultTool(lookup: unknown, question: string, data: CoachCo
   if (!lookup || typeof lookup !== 'object' || Object.keys(lookup).length !== 2 ||
       !hasOwn(lookup, 'name') || !hasOwn(lookup, 'args')) return null;
   const call = lookup as { name?: unknown; args?: unknown };
-  if (call.name !== 'read_vault_fact' || !call.args || typeof call.args !== 'object' || Array.isArray(call.args) ||
-      Object.keys(call.args).length !== 2 || !hasOwn(call.args,'metric') || !hasOwn(call.args,'period')) return null;
+  if (!call.args || typeof call.args !== 'object' || Array.isArray(call.args) ||
+      Object.keys(call.args).length !== 2 || !hasOwn(call.args,'period')) return null;
+  if(call.name==='search_vault_activity' && hasOwn(call.args,'query')){
+    const {query,period}=call.args as {query:unknown;period:unknown};
+    return renderActivitySearch(query,period,question,data.expenses,now);
+  }
+  if(call.name!=='read_vault_fact'||!hasOwn(call.args,'metric'))return null;
   const { metric, period } = call.args as { metric: unknown; period: unknown };
   if (typeof metric !== 'string' || typeof period !== 'string') return null;
   const id = /\b(?:saya|aku|gue|gw|berapa|kapan|hari|kemarin|pengeluaran|tabungan|portofolio|utang)\b/i.test(question);
   const templates = {
+    lowest_daily_spend: ['Berapa pengeluaran harian terkecil saya?', 'What was my lowest daily spending?'],
     highest_daily_spend: ['Berapa pengeluaran terbesar saya dalam sehari?', 'What was my highest daily spending?'],
     total_spend: ['Berapa total pengeluaran saya?', 'How much was my total spending?'],
     portfolio_value: ['Berapa nilai portofolio saya?', 'What is my portfolio worth?'],
     portfolio_allocation: ['Berapa alokasi portofolio saya?', 'What is my portfolio allocation?'],
     recorded_debt: ['Berapa total utang saya?', 'How much debt do I have?'],
+    net_worth: ['Berapa kekayaan bersih saya?', 'What is my net worth?'],
+    budget_progress: ['Berapa status anggaran saya?', 'What is my budget status?'],
+    emergency_reserve: ['Berapa dana darurat saya?', 'How much is my emergency reserve?'],
     savings_goals: ['Berapa progres target tabungan saya?', 'What is my savings goals progress?'],
   } as const;
   const periods = {all:'',today:' today',yesterday:' yesterday',this_month:' this month',last_month:' last month',unsupported:''} as const;
   if (!hasOwn(templates,metric) || !hasOwn(periods,period)) return null;
-  const isSpend = metric === 'total_spend' || metric === 'highest_daily_spend';
+  const isSpend = ['total_spend','highest_daily_spend','lowest_daily_spend'].includes(metric);
   if (!isSpend && period !== 'all' && period !== 'unsupported') return null;
   if (period === 'unsupported') return id?'Aku belum bisa menghitung periode atau filter itu di chat.':'I can’t calculate that period or filter in chat yet.';
   return answerVaultQuestion(templates[metric as keyof typeof templates][id ? 0 : 1]+periods[period as keyof typeof periods],data,now);

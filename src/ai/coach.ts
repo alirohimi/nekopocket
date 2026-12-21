@@ -89,6 +89,8 @@ export interface CoachContext {
   liabilities?: Liability[];
   /** Savings goals in base currency. */
   goals?: SavingsGoal[];
+  /** Existing dashboard snapshots; exposed only to on-device vault lookups. */
+  netWorthHistory?: { at: number; net: number }[];
 }
 
 /** Derived, LLM-safe brief. This — and ONLY this — is what a BYOK call may
