@@ -20,7 +20,7 @@ export function NekoAiConnection() {
   }
   return <section className="card neko-ai-card" aria-label="AI connection">
     <h2>AI connection</h2>
-    <p>{connection?.provider ? (connection.source==='personal'?'Your connection: ':'NekoPocket default: ')+providerLabel[connection.provider] : 'No active cloud AI connection.'}</p>
+    <p>{connection?.provider ? (connection.source==='personal'?'Your connection: '+providerLabel[connection.provider]:'Using NekoPocket AI') : 'No active cloud AI connection.'}</p>
     <p className="small muted">Connect an API key for your NekoPocket account only. A ChatGPT or Claude subscription isn’t an API key. Choose your model in chat.</p>
     <form className="neko-ai-form" onSubmit={e=>{e.preventDefault();const secret=key.trim();setKey('');if(secret)void run(async()=>{
       setConnection(await nekoAiClient.connect(provider,secret));setMessage('Connection saved. Use Test connection to check your key.')

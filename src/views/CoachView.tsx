@@ -1,3 +1,4 @@
+import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
 import { nekoAiClient, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
 // ============================================================================
@@ -365,7 +366,7 @@ function ThreadSidebar({
 // Main CoachView
 // ---------------------------------------------------------------------------
 
-export function CoachView({ initialDraft = '', compact = false }: { initialDraft?: string; compact?: boolean }) {
+export function CoachView({ initialDraft = '', compact = false, onPresenceChange }: { initialDraft?: string; compact?: boolean; onPresenceChange?: (status: NekoPresence) => void }) {
   const store = useVaultStore();
   const accountId=useOptionalAuthStore()?.user?.id;
   const [privateModel,setPrivateModel]=useState('');
@@ -428,7 +429,17 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     state: 'verified' | 'failed';
     at: number;
   } | null>(null);
+  const [privatePresence, setPrivatePresence] = useState<{
+    subject: string; ref: string; model: string; state: 'verified' | 'failed'; at: number;
+  } | null>(null);
   const networkEpoch = useRef(0);
+  useEffect(() => {
+    if (privatePresence?.state !== 'verified') return;
+    const timer = window.setTimeout(() => {
+      setPrivatePresence(current => current === privatePresence ? null : current);
+    }, Math.max(0, privatePresence.at + 60_000 - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [privatePresence]);
   useEffect(() => {
     if (presence?.state !== 'verified') return;
     const timer = window.setTimeout(() => {
@@ -441,6 +452,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     const connectionChanged = () => {
       networkEpoch.current += 1;
       setPresence(null);
+      setPrivatePresence(null);
       update();
     };
     window.addEventListener('online', connectionChanged);
@@ -565,8 +577,21 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     try {
       if (privateNekoAi) {
         setConsent(null);
-        const answer=await nekoAiClient.chat(privateCurrent!.connection.ref!,selectedModel,q);
-        store.pushCoachMessageTo(threadId,{role:'coach',text:answer.reply,source:'system',at:Date.now()});
+        const ref = privateCurrent!.connection.ref!;
+        const subject = accountId!;
+        const recordPrivate = (state: 'verified' | 'failed') => {
+          if (networkEpoch.current === requestEpoch && navigator.onLine !== false) {
+            setPrivatePresence({ subject, ref, model: selectedModel, state, at: Date.now() });
+          }
+        };
+        try {
+          const answer = await nekoAiClient.chat(ref, selectedModel, q);
+          recordPrivate('verified');
+          store.pushCoachMessageTo(threadId,{role:'coach',text:answer.reply,source:'system',at:Date.now()});
+        } catch (error) {
+          recordPrivate('failed');
+          throw error;
+        }
         return;
       }
       if (expenseImage) {
@@ -700,27 +725,35 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     }
   };
 
-  if (!vault) return null;
-
-  const hasMessages = coachMessages.length > 0;
-  const activeThread = coachThreads.find((t) => t.id === activeCoachThread);
-  const rawName = (vault.prefs.displayName ?? '').trim();
-  const greetingName = !rawName || rawName.toLowerCase() === 'you' ? 'there' : rawName;
-  const providerConfigured = hasLLM && llmAllowed;
-  const currentPresence = providerConfigured && presence?.config === store.llmConfig ? presence : null;
+  const providerConfigured = privateNekoAi
+    ? Boolean(accountId && privateCurrent?.connection.ref && selectedModel)
+    : hasLLM && llmAllowed;
+  const currentPresence = privateNekoAi
+    ? (providerConfigured && privatePresence && privatePresence.subject === accountId
+      && privatePresence.ref === privateCurrent?.connection.ref && privatePresence.model === selectedModel
+      ? privatePresence : null)
+    : (providerConfigured && presence?.config === store.llmConfig ? presence : null);
+  const status = resolveNekoPresence(online, providerConfigured, currentPresence, Date.now());
   const degraded = currentPresence?.state === 'failed';
-  // A green dot indicates a recent real reply, not a health probe or uptime promise.
-  const aiOnline = online && currentPresence?.state === 'verified' && Date.now() - currentPresence.at < 60_000;
-  const engineStatus = aiOnline ? 'AI online' : online && providerConfigured && !degraded ? 'AI assistant' : 'Basic mode';
+  const aiOnline = status === 'live';
+  const engineStatus = aiOnline ? 'AI Live' : status === 'offline' ? 'Offline' : status === 'ready' ? 'AI assistant' : 'Basic mode';
   const engineLabel = !online
-    ? 'Offline · On-device answers still available'
+    ? (privateNekoAi ? 'Offline · Reconnect to use cloud AI' : 'Offline · On-device answers still available')
     : degraded
       ? 'Last AI request failed. Send another message to try again.'
       : aiOnline
         ? 'AI replied in the last minute'
         : providerConfigured
           ? 'Send a message to start chatting with AI'
-          : 'On-device answers';
+          : (privateNekoAi ? 'Cloud AI unavailable' : 'On-device answers');
+  useEffect(() => { onPresenceChange?.(status); }, [onPresenceChange, status]);
+
+  if (!vault) return null;
+
+  const hasMessages = coachMessages.length > 0;
+  const activeThread = coachThreads.find((t) => t.id === activeCoachThread);
+  const rawName = (vault.prefs.displayName ?? '').trim();
+  const greetingName = !rawName || rawName.toLowerCase() === 'there' ? 'there' : rawName;
 
   const confirmationCard = pendingAction ? (
     <div className="gem-action-card">
@@ -829,8 +862,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
           </div>
 
           <div className="gem-head-right">
-            {privateNekoAi && usingAdminModel ? <span className="chip sm" title={selectedModel}>Default AI</span> :
-              privateNekoAi ? <select aria-label="Chat model" style={{maxWidth:'min(30vw, 12rem)'}} disabled={!privateCurrent?.models.length}
+            {privateNekoAi && !usingAdminModel ? <select aria-label="Chat model" style={{maxWidth:'min(30vw, 12rem)'}} disabled={!privateCurrent?.models.length}
               value={privateCurrent?.models.includes(privateModel)?privateModel:''} onChange={e=>setPrivateModel(e.target.value)}>
               {!privateCurrent?.models.length && <option value="">AI unavailable</option>}
               {privateCurrent?.models.map(id=><option key={id} value={id}>{id}</option>)}
@@ -1062,7 +1094,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
               {privateNekoAi ? (usingAdminModel && privateCurrent.connection.provider
-                ? 'Send shares only this typed message with ' + providerLabel[privateCurrent.connection.provider] + ', the NekoPocket default AI. No vault data or attachments are sent.'
+                ? 'Only this typed message is sent to NekoPocket AI. No vault data or attachments are sent.'
                 : 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.') : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>
           </div>

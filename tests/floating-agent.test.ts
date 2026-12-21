@@ -156,7 +156,9 @@ it('shows local chat honestly and updates availability as the network changes', 
       online = false;
       window.dispatchEvent(new Event('offline'));
     });
-    expect(status()).toBe('Basic mode');
+    expect(status()).toBe('Offline');
+    expect(launch()?.textContent).toContain('Offline');
+    expect(launch()?.querySelector('.agent-launcher-live')).toBeNull();
     expect(panel()?.textContent).toContain('Offline · On-device answers still available');
     expect(panel()?.querySelector('textarea')?.disabled).toBe(false);
     await act(async () => {

@@ -89,7 +89,7 @@ it('shows limited availability after a failed provider call and recovers on the 
     });
     vi.useFakeTimers();
     await act(async () => send());
-    expect(status()).toBe('AI online');
+    expect(status()).toBe('AI Live');
     expect(el.querySelector('[data-agent-status]')?.getAttribute('data-ai-online')).toBe('true');
     await act(async () => vi.advanceTimersByTime(60_000));
     expect(status()).toBe('AI assistant');

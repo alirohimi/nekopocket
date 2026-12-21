@@ -11,7 +11,9 @@
   text-align: start;
 }
 .agent-launcher[aria-expanded] .agent-launcher-label { display: grid; line-height: 1.2; }
-.agent-launcher-label strong { font-size: 13px; }
+.agent-launcher-label strong { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.agent-launcher-live { display: inline-flex; align-items: center; gap: 3px; padding: 1px 4px; border-radius: 999px; background: #163832; color: #ddfff2; font-weight: 700; font-size: 9px; }
+.agent-launcher-live .agent-ai-dot { width: 4px; height: 4px; flex-basis: 4px; }
 .agent-launcher-label small { color: #f1eaff; font-size: 10px; }
 .agent-ai-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #34d399; }
 [data-agent-status] { white-space: nowrap; }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import './floating-agent-presence.css';
+import type { NekoPresence } from './nekoPresence';
 import { IClose, IPlus, IScan } from '../icons';
 import { CoachView } from '../views/CoachView';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -8,6 +9,7 @@ import type { ExpenseShortcut } from '../views/ExpensesView';
 
 export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut['mode']) => void }) {
   const [visited, setVisited] = useState(false);
+  const [presence, setPresence] = useState<NekoPresence>('limited');
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -67,7 +69,7 @@ export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut
         onClick={launch}
       >
         <img src={`${import.meta.env.BASE_URL}nekopocket-chat-cat.svg`} width="38" height="38" alt="" />
-        <span className="agent-launcher-label"><strong>Ask Neko</strong><small>Chat anytime</small></span>
+        <span className="agent-launcher-label"><strong>Ask Neko {presence === 'live' && <span className="agent-launcher-live" title="AI replied in the last minute"><span className="agent-ai-dot" aria-hidden="true" />Live</span>}</strong><small>{presence === 'offline' ? 'Offline' : 'Chat anytime'}</small></span>
       </button>
       <dialog
         ref={dialog}
@@ -100,7 +102,7 @@ export function FloatingAgent({ onCapture }: { onCapture: (mode: ExpenseShortcut
           </button>
         </div>
         {visited && (
-          <ToastProvider><ErrorBoundary context="NekoPocket Agent" className="agent-dialog-body"><CoachView compact /></ErrorBoundary></ToastProvider>
+          <ToastProvider><ErrorBoundary context="NekoPocket Agent" className="agent-dialog-body"><CoachView compact onPresenceChange={setPresence} /></ErrorBoundary></ToastProvider>
         )}
       </dialog>
     </>
