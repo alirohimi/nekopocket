@@ -132,7 +132,7 @@ export async function handleNekoAi(request,env,fetcher=fetch,readEnvelope=()=>en
    if(path==='chat'){
      const value=await body(request)
      const fields=['ref','model','text','allowSend','policy']
-     const toolRequest=exact(value,[...fields,'toolPolicy'])&&value.toolPolicy==='local-vault-v1'
+     const toolRequest=exact(value,[...fields,'toolPolicy'])&&['local-vault-v1','local-vault-v2'].includes(value.toolPolicy)
      if((!exact(value,fields)&&!toolRequest)||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
         ||!value.text.trim()||value.text.length>4000)err(400,'invalid_message')
      if(value.allowSend!==true||value.policy!=='text-only-v1')err(428,'consent_required')

@@ -114,7 +114,7 @@ test('existing Gemini is server-only and only used when there is no personal pro
 test('authenticated opt-in receives only a lookup descriptor, without accepting vault data',async()=>{
  const f=fixture(true)
  const q='What was my priciest day this month?'
- const request={ref:'default-r1',model:'nekopocket-default',text:q,policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v1'}
+ const request={ref:'default-r1',model:'nekopocket-default',text:q,policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v2'}
  const requestWithVault={...request,vault:[]}
  assert.equal((await f.use('chat',{method:'POST',body:requestWithVault})).status,400)
  assert.equal(f.outbound.length,0)
@@ -127,4 +127,13 @@ test('authenticated opt-in receives only a lookup descriptor, without accepting 
  assert.equal(sent.input,q)
  assert.equal(sent.tools.length,2)
  assert.ok(!Object.hasOwn(sent,'vault'))
+})
+
+test('cached v1 clients are not offered expanded tools',async()=>{
+ const f=fixture(true)
+ const r=await f.use('chat',{method:'POST',body:{ref:'default-r1',model:'nekopocket-default',text:'cheapest day?',policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v1'}})
+ assert.equal(r.status,200)
+ const req=JSON.parse(f.outbound.find(x=>x.url.endsWith('/responses')).body)
+ assert.equal(req.tools.length,1)
+ assert.ok(!req.tools[0].parameters.properties.metric.enum.includes('lowest_daily_spend'))
 })

@@ -71,7 +71,7 @@ export function makeBroker({store,defaultConnection,adapters}) {
       if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
-      if(Object.hasOwn(body,'toolPolicy')&&body.toolPolicy!=='local-vault-v1')fail('invalid_message')
+      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2'].includes(body.toolPolicy))fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       let c=await checked(subject,body.ref)
       const shared=c.source==='default'
@@ -88,10 +88,11 @@ export function makeBroker({store,defaultConnection,adapters}) {
       }
       try {
         const adapter=adapters[c.provider]
-        const allowTools=body.toolPolicy==='local-vault-v1'
-        const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true}:{})})
+        const allowTools=['local-vault-v1','local-vault-v2'].includes(body.toolPolicy)
+        const expanded=body.toolPolicy==='local-vault-v2'
+        const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true,expandedVaultTools:expanded}:{})})
         if(typeof reply!=='string'){
-          const lookup=allowTools?validVaultTool(reply,body.text):null
+          const lookup=allowTools?validVaultTool(reply,body.text,expanded):null
           if(!lookup)fail('provider_unavailable')
           return lookup
         }
