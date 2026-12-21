@@ -204,174 +204,176 @@ export function SettingsView() {
         <h1 className="page-title">Settings</h1>
       </div>
 
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          <div className="card">
-            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Preferences</h2>
-            <label className="field"><span>Display name</span>
-              <input value={prefs.displayName} onChange={(e) => store.setPrefs({ displayName: e.target.value })} />
-            </label>
-            <label className="field"><span>Base currency (all totals convert to this)</span>
-              <ThemedSelect
-                value={prefs.baseCurrency}
-                onChange={(v: string) => store.setPrefs({ baseCurrency: v })}
-                options={CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))}
-                aria-label="Base currency"
-              />
-            </label>
-            <div className="list" style={{ marginTop: 12 }}>
-              <label className="row">
-                <span>Suggest categories for new expenses</span>
-                <span className="switch">
-                  <input type="checkbox" checked={prefs.autoCategorize} onChange={(e) => store.setPrefs({ autoCategorize: e.target.checked })} />
-                  <span className="track" aria-hidden="true" />
-                </span>
+      <div className="stack-col">
+        <div className="grid-2" style={{ alignItems: 'start' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+            <div className="card">
+              <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Preferences</h2>
+              <label className="field"><span>Display name</span>
+                <input value={prefs.displayName} onChange={(e) => store.setPrefs({ displayName: e.target.value })} />
               </label>
-              <label className="row">
-                <span>Show spending and portfolio insights</span>
-                <span className="switch">
-                  <input type="checkbox" checked={prefs.advisorRules} onChange={(e) => store.setPrefs({ advisorRules: e.target.checked })} />
-                  <span className="track" aria-hidden="true" />
-                </span>
+              <label className="field"><span>Base currency (all totals convert to this)</span>
+                <ThemedSelect
+                  value={prefs.baseCurrency}
+                  onChange={(v: string) => store.setPrefs({ baseCurrency: v })}
+                  options={CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))}
+                  aria-label="Base currency"
+                />
               </label>
+              <div className="list" style={{ marginTop: 12 }}>
+                <label className="row">
+                  <span>Suggest categories for new expenses</span>
+                  <span className="switch">
+                    <input type="checkbox" checked={prefs.autoCategorize} onChange={(e) => store.setPrefs({ autoCategorize: e.target.checked })} />
+                    <span className="track" aria-hidden="true" />
+                  </span>
+                </label>
+                <label className="row">
+                  <span>Show spending and portfolio insights</span>
+                  <span className="switch">
+                    <input type="checkbox" checked={prefs.advisorRules} onChange={(e) => store.setPrefs({ advisorRules: e.target.checked })} />
+                    <span className="track" aria-hidden="true" />
+                  </span>
+                </label>
+              </div>
             </div>
-          </div>
 
-          <div className="card">
-            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Account &amp; Sync</h2>
-            {auth.cloudAvailable ? (
-              auth.user ? (
-                <>
-                  <div className="list">
-                    <div className="row">
-                      <span>Signed in</span>
-                      <span className="muted small">{auth.user.email}</span>
+            <div className="card">
+              <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Account &amp; Sync</h2>
+              {auth.cloudAvailable ? (
+                auth.user ? (
+                  <>
+                    <div className="list">
+                      <div className="row">
+                        <span>Signed in</span>
+                        <span className="muted small">{auth.user.email}</span>
+                      </div>
+                      <div className="row">
+                        <span>Vault sync</span>
+                        <span className="badge">
+                          {store.syncState === 'synced' ? 'synced' : store.syncState === 'error' ? 'error' : store.syncState}
+                        </span>
+                      </div>
                     </div>
-                    <div className="row">
-                      <span>Vault sync</span>
-                      <span className="badge">
-                        {store.syncState === 'synced' ? 'synced' : store.syncState === 'error' ? 'error' : store.syncState}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="muted small" style={{ marginTop: 8 }}>
-                    Your encrypted vault is stored in the database under this
-                    {auth.user.user_metadata?.display_name
-                      ? ` ${auth.user.user_metadata.display_name}'s`
-                      : ''}{' '}
-                    account ({auth.user.email}). Only ciphertext is stored.
+                    <p className="muted small" style={{ marginTop: 8 }}>
+                      Your encrypted vault is stored in the database under this
+                      {auth.user.user_metadata?.display_name
+                        ? ` ${auth.user.user_metadata.display_name}'s`
+                        : ''}{' '}
+                      account ({auth.user.email}). Only ciphertext is stored.
+                    </p>
+                  </>
+                ) : (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    Not signed in. Sign in or create an account at the top of the
+                    app to load your vault from the database.
                   </p>
-                </>
+                )
               ) : (
                 <p className="muted small" style={{ margin: 0 }}>
-                  Not signed in. Sign in or create an account at the top of the
-                  app to load your vault from the database.
+                  You’re in a temporary session. Refreshing or closing this tab clears your entries.
+                  Export your transactions above to keep a copy.
                 </p>
-              )
-            ) : (
-              <p className="muted small" style={{ margin: 0 }}>
-                You’re in a temporary session. Refreshing or closing this tab clears your entries.
-                Export your transactions above to keep a copy.
-              </p>
-            )}
-          </div>
-
-          <div className="card">
-            <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Data &amp; Export</h2>
-            <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-              {auth.cloudAvailable && <button className="btn ghost sm" onClick={() => store.lock()}>Lock vault now</button>}
-              <button
-                className="btn ghost sm"
-                onClick={() => downloadCsv('nekopocket-expenses.csv', expensesToCsv(vault.expenses))}
-              >
-                Export transactions CSV
-              </button>
-              <button
-                className="btn ghost sm"
-                onClick={() => downloadCsv('nekopocket-investments.csv', holdingsToCsv(vault.holdings, vault.accounts))}
-              >
-                Export investments CSV
-              </button>
-              {vault.disposals && vault.disposals.length > 0 && store.entitlements.has('csv-export-pnl') && (
-                <button
-                  className="btn ghost sm"
-                  onClick={() => {
-                    const base = vault.prefs.baseCurrency;
-                    const disposals = vault.disposals ?? [];
-                    const toBase: ToBase = (amt, from) => {
-                      if (from === base) return amt;
-                      if (!live.fx) return amt;
-                      try { return fxService.toBase(amt, from, live.fx); }
-                      catch { return amt; }
-                    };
-                    downloadCsv('nekopocket-pnl.csv', pnlToCsv(disposals, toBase, base));
-                  }}
-                >
-                  Export P&amp;L CSV
-                </button>
               )}
             </div>
-            <p className="muted small" style={{ marginTop: 10, marginBottom: 0 }}>
-              {vault.expenses.length} expenses · {vault.holdings.length} holdings · {vault.accounts.length} accounts · updated {new Date(vault.updatedAt).toLocaleString()}
-            </p>
-          </div>
 
-          <div className="card">
-            <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Plan</h2>
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div className="title">
-                  {store.tier === 'pro' ? 'Pro' : 'Free'}
-                  {store.tier === 'pro' ? <span className="chip sm ok" style={{ marginLeft: 8 }}>Active</span> : null}
-                </div>
-                <div className="meta muted small">
-                  {store.tier === 'pro'
-                    ? 'All Pro features unlocked.'
-                    : 'Upgrade for LLM coach, P&L export, rebalance alerts, and more.'}
-                </div>
-              </div>
-              {store.tier !== 'pro' ? (
-                <span className="muted small">Paid upgrades are not available during the beta.</span>
-              ) : null}
-            </div>
-          </div>
-
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          {auth.cloudAvailable && auth.user && (
             <div className="card">
-              <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Change Password</h2>
-              <p className="muted small">
-                Your password is the vault key. Changing it re-encrypts the whole
-                vault under the new key, so the two can never get out of sync.
-                At least 6 characters, must differ from the current one.
+              <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Data &amp; Export</h2>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                {auth.cloudAvailable && <button className="btn ghost sm" onClick={() => store.lock()}>Lock vault now</button>}
+                <button
+                  className="btn ghost sm"
+                  onClick={() => downloadCsv('nekopocket-expenses.csv', expensesToCsv(vault.expenses))}
+                >
+                  Export transactions CSV
+                </button>
+                <button
+                  className="btn ghost sm"
+                  onClick={() => downloadCsv('nekopocket-investments.csv', holdingsToCsv(vault.holdings, vault.accounts))}
+                >
+                  Export investments CSV
+                </button>
+                {vault.disposals && vault.disposals.length > 0 && store.entitlements.has('csv-export-pnl') && (
+                  <button
+                    className="btn ghost sm"
+                    onClick={() => {
+                      const base = vault.prefs.baseCurrency;
+                      const disposals = vault.disposals ?? [];
+                      const toBase: ToBase = (amt, from) => {
+                        if (from === base) return amt;
+                        if (!live.fx) return amt;
+                        try { return fxService.toBase(amt, from, live.fx); }
+                        catch { return amt; }
+                      };
+                      downloadCsv('nekopocket-pnl.csv', pnlToCsv(disposals, toBase, base));
+                    }}
+                  >
+                    Export P&amp;L CSV
+                  </button>
+                )}
+              </div>
+              <p className="muted small" style={{ marginTop: 10, marginBottom: 0 }}>
+                {vault.expenses.length} expenses · {vault.holdings.length} holdings · {vault.accounts.length} accounts · updated {new Date(vault.updatedAt).toLocaleString()}
               </p>
-              <label className="field"><span>Current password</span>
-                <input type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
-              </label>
-              <label className="field"><span>New password</span>
-                <input type="password" value={pwNext} onChange={(e) => setPwNext(e.target.value)} placeholder="min 6 characters" autoComplete="new-password" />
-              </label>
-              <label className="field"><span>Confirm new password</span>
-                <input type="password" value={pwNext2} onChange={(e) => setPwNext2(e.target.value)} placeholder="repeat new password" autoComplete="new-password" />
-              </label>
-              <button
-                className="btn sm"
-                style={{ marginTop: 10 }}
-                disabled={pwBusy || !pwCurrent || !pwNext || !pwNext2}
-                onClick={() => void changePw()}
-              >
-                {pwBusy ? 'Re-encrypting…' : 'Change password'}
-              </button>
-              {pwMsg && <div className="small muted" style={{ marginTop: 8 }}>{pwMsg}</div>}
             </div>
-          )}
 
+            <div className="card">
+              <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Plan</h2>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div className="title">
+                    {store.tier === 'pro' ? 'Pro' : 'Free'}
+                    {store.tier === 'pro' ? <span className="chip sm ok" style={{ marginLeft: 8 }}>Active</span> : null}
+                  </div>
+                  <div className="meta muted small">
+                    {store.tier === 'pro'
+                      ? 'All Pro features unlocked.'
+                      : 'Upgrade for LLM coach, P&L export, rebalance alerts, and more.'}
+                  </div>
+                </div>
+                {store.tier !== 'pro' ? (
+                  <span className="muted small">Paid upgrades are not available during the beta.</span>
+                ) : null}
+              </div>
+            </div>
+
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+            {auth.cloudAvailable && auth.user && (
+              <div className="card">
+                <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Change Password</h2>
+                <p className="muted small">
+                  Your password is the vault key. Changing it re-encrypts the whole
+                  vault under the new key, so the two can never get out of sync.
+                  At least 6 characters, must differ from the current one.
+                </p>
+                <label className="field"><span>Current password</span>
+                  <input type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
+                </label>
+                <label className="field"><span>New password</span>
+                  <input type="password" value={pwNext} onChange={(e) => setPwNext(e.target.value)} placeholder="min 6 characters" autoComplete="new-password" />
+                </label>
+                <label className="field"><span>Confirm new password</span>
+                  <input type="password" value={pwNext2} onChange={(e) => setPwNext2(e.target.value)} placeholder="repeat new password" autoComplete="new-password" />
+                </label>
+                <button
+                  className="btn sm"
+                  style={{ marginTop: 10 }}
+                  disabled={pwBusy || !pwCurrent || !pwNext || !pwNext2}
+                  onClick={() => void changePw()}
+                >
+                  {pwBusy ? 'Re-encrypting…' : 'Change password'}
+                </button>
+                {pwMsg && <div className="small muted" style={{ marginTop: 8 }}>{pwMsg}</div>}
+              </div>
+            )}
+
+          </div>
         </div>
-      </div>
 
-      {privateNekoAi && auth.user && <NekoAiConnection key={auth.user.id} />}
+        {privateNekoAi && auth.user && <NekoAiConnection key={auth.user.id} />}
+      </div>
       <details className="card settings-advanced">
         <summary>Advanced settings</summary>
         <div className="grid-2">
