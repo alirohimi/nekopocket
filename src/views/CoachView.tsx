@@ -1,3 +1,4 @@
+import { resolveSpendFollowup } from '../ai/localSpend';
 import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
 import { nekoAiClient, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
@@ -558,7 +559,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     if ((!q && !img) || !ctx || pending) return;
     // Read only the active, unlocked vault. Never send this answer, its
     // underlying rows, or its question to a provider.
-    const vaultAnswer = img || !privateNekoAi ? null : answerVaultQuestion(q, ctx, Date.now());
+    const vaultAnswer = img || !privateNekoAi ? null : answerVaultQuestion(q, ctx, Date.now(), coachMessages);
     if(privateNekoAi && vaultAnswer === null){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
@@ -907,7 +908,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             </button>
           </div>
         </header>
-        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || !localVaultIntent(draft)) &&
+        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (!localVaultIntent(draft) && !resolveSpendFollowup(draft, coachMessages))) &&
           <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
             Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.

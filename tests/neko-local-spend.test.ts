@@ -56,3 +56,25 @@ it('executes one validated lookup locally and rejects account selectors and writ
  expect(answerVaultTool({...lookup,name:'delete_expense'},'saya',data,now)).toBeNull();
  expect(answerVaultTool({...lookup,args:{...lookup.args,period:'unsupported'}},'saya',data,now)).toContain('periode');
 });
+
+it('answers the exact lowest follow-up locally in the same thread and period',()=>{
+ const data={expenses:[row(8,date(11,5)),row(7,date(11,5,13)),row(28,date(11,12)),row(2,date(12,20)),row(1,date(11,7),{category:'Income'})],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ const history=[{role:'user',text:'Berapa expenses saya terbesar dalam sehari bulan lalu?'},{role:'coach',text:'Some private prior answer'}] as const;
+ const answer=answerVaultQuestion('Paling dikit?',data,now,history);
+ expect(answer).toContain('bulan lalu');
+ expect(answer).toContain('15,00');
+ expect(answer).toContain('5 Nov 2026');
+ expect(answer).toContain('hari yang ada transaksi pengeluaran');
+ expect(answer).not.toContain('Some private prior answer');
+ const retried=[...history,{role:'user',text:'Paling dikit?'},{role:'coach',text:'I can only help with finance questions.'}] as const;
+ expect(answerVaultQuestion('Paling dikit?',data,now,retried)).toBe(answer);
+ expect(answerVaultQuestion('Paling dikit bulan ini?',data,now,history)).toContain('2,00');
+});
+
+it('supports standalone lowest questions and never borrows context across unrelated turns',()=>{
+ const data={expenses:[row(8,date(11,5)),row(20,date(11,12))],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ expect(answerVaultQuestion('Berapa pengeluaran harian terkecil saya?',data,now)).toContain('8,00');
+ expect(answerVaultQuestion('Paling dikit?',data,now)).toMatch(/maksud/i);
+ const history=[{role:'user',text:'Berapa pengeluaran harian terbesar saya?'},{role:'user',text:'Berapa total utang saya?'}] as const;
+ expect(answerVaultQuestion('Paling dikit?',data,now,history)).toMatch(/maksud/i);
+});

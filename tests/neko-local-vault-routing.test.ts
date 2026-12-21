@@ -32,6 +32,15 @@ it('answers the reported personal spending question in private cloud mode withou
     });
     await act(async()=>button('Send message')!.click());
     expect(host.querySelector('dialog .gem-ai-bubble')?.textContent).toContain('Belum ada pengeluaran yang bisa dihitung');
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(tab,'Paling dikit?');
+      tab.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await act(async()=>button('Send message')!.click());
+    const replies=host.querySelectorAll('dialog .gem-ai-bubble');
+    expect(replies.length).toBe(2);
+    expect(replies[1].textContent).toContain('Belum ada pengeluaran yang bisa dihitung');
+    expect(replies[1].textContent).not.toContain('Maksudnya');
     expect(nekoAiClient.chat).not.toHaveBeenCalled();
   } finally {
     await act(async()=>root.unmount());

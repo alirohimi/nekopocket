@@ -1,7 +1,7 @@
 import { formatMoney } from '../domain/enums';
 import type { AssetClass } from '../domain/types';
 import type { CoachContext } from './coach';
-import { answerLocalSpend, localSpendIntent } from './localSpend';
+import { answerLocalSpend, localSpendIntent, resolveSpendFollowup } from './localSpend';
 
 const classes: Record<AssetClass,[string,string]> = {
   cash:['Kas','Cash'], mmf:['Pasar uang','Money market'], gold:['Emas','Gold'], crypto:['Kripto','Crypto'],
@@ -25,7 +25,10 @@ export function localVaultIntent(question: string) {
   return null;
 }
 
-export function answerVaultQuestion(question: string, data: CoachContext, now: number): string | null {
+export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string}[] = []): string | null {
+  const followup = resolveSpendFollowup(question, history);
+  if (followup?.clarify) return followup.clarify;
+  if (followup?.question) return answerLocalSpend(followup.question, data.expenses, data.prefs.baseCurrency, now);
   const intent = localVaultIntent(question);
   if (!intent) return null;
   const currency=data.prefs.baseCurrency;
