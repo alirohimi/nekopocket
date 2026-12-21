@@ -79,3 +79,13 @@ test('an ordinary complete Gemini reply is unchanged',async()=>{
  const a=makeProviderAdapters(async()=>Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'Complete answer.'}]}}]})).gemini
  assert.equal(await a.chat('fixture-token','gemini-2.5-flash','hello'),'Complete answer.')
 })
+
+test('shared Gemini uses NekoPocket identity without modifying the typed payload',async()=>{
+ const a=makeProviderAdapters(async(url,init)=>{
+  const payload=JSON.parse(init.body)
+  assert.match(payload.systemInstruction.parts[0].text,/You are NekoPocket AI/)
+  assert.deepEqual(payload.contents,[{role:'user',parts:[{text:'Model apa ini?'}]}])
+  return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'Saya NekoPocket AI.'}]}}]})
+ }).gemini
+ assert.equal(await a.chat('fixture-token','gemini-2.5-flash','Model apa ini?',{shared:true}),'Saya NekoPocket AI.')
+})

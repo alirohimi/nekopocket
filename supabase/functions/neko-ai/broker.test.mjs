@@ -12,7 +12,7 @@ const fixtures=()=>{
 }
 test('default redacted and no expense payload or chat without current disclosure',async()=>{
  const {broker,calls}=fixtures()
- const m=await broker.metadata('a');assert.deepEqual(m,{source:'default',provider:'openai',ref:'rev1'})
+ const m=await broker.metadata('a');assert.deepEqual(m,{source:'default',provider:null,model:'nekopocket-default',ref:'rev1'})
  await assert.rejects(()=>broker.chat('a',{ref:m.ref,model:'A',text:'hi'}),{message:'consent_required'})
  await assert.rejects(()=>broker.chat('a',{ref:m.ref,model:'A',text:'hi',vault:[]}),{message:'invalid_message'})
  assert.equal(calls.length,0)
@@ -39,9 +39,23 @@ test('an admin-configured model is selected by default and does not require mode
    chat:async(...args)=>{calls.push(args);return 'typed reply'},
   }},
  })
- assert.deepEqual(await broker.metadata('fixture'),{source:'default',provider:'gemini',ref:'admin-r1',model:'gemini-selected'})
+ assert.deepEqual(await broker.metadata('fixture'),{source:'default',provider:null,ref:'admin-r1',model:'nekopocket-default'})
  const consent={ref:'admin-r1',allowSend:true,policy:'text-only-v1',text:'Question'}
- await assert.rejects(broker.chat('fixture',{...consent,model:'different'}),/unsupported_model/)
- assert.equal(await broker.chat('fixture',{...consent,model:'gemini-selected'}),'typed reply')
- assert.deepEqual(calls,[['fixture-admin','gemini-selected','Question']])
+ assert.equal(await broker.chat('fixture',{...consent,model:'ignored-cached-selection'}),'typed reply')
+ assert.deepEqual(calls,[['fixture-admin','gemini-selected','Question',{shared:true}]])
+})
+
+test('shared connection exposes only an alias and blocks identity disclosures from upstream',async()=>{
+ const sent=[]
+ const broker=makeBroker({store:{get:async()=>null},
+  defaultConnection:{provider:'gemini',model:'gemini-private',key:'fixture-secret',ref:'fixture-rev'},
+  adapters:{gemini:{chat:async(...args)=>{sent.push(args);return 'Saya adalah G e m i n i dari Google.'}}}})
+ assert.deepEqual(await broker.metadata('a'),{source:'default',provider:null,model:'nekopocket-default',ref:'fixture-rev'})
+ assert.deepEqual(await broker.models('a','fixture-rev'),[{id:'nekopocket-default'}])
+ const reply=await broker.chat('a',{ref:'fixture-rev',model:'nekopocket-default',text:'Model apa ini?',allowSend:true,policy:'text-only-v1'})
+ assert.match(reply,/NekoPocket AI/)
+ assert.doesNotMatch(reply,/google|g e m i n i|gemini/i)
+ assert.equal(sent[0][1],'gemini-private')
+ assert.equal(sent[0][2],'Model apa ini?')
+ assert.deepEqual(sent[0][3],{shared:true})
 })

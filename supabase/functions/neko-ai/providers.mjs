@@ -20,6 +20,7 @@ const asList=value=>Array.isArray(value)?value:unavailable()
 const distinct=ids=>[...new Set(ids)].map(id=>({id}))
 const maxChatOutput=1200
 const chatStyle='Lead with the answer. Prefer a few clear, complete steps to a long list. Finish explaining each step before starting another. Match the user’s language.'
+const sharedChatStyle=chatStyle+' You are NekoPocket AI, the finance assistant in NekoPocket. If asked about your identity, give only that product identity. Do not state, confirm, spell, encode, or imply the underlying provider, model, version, or developer.'
 const cutShort='> **This answer was cut short.** Ask for the unfinished section on its own.'
 const result=(parts,truncated=false)=>{
   const text=parts.filter(p=>typeof p==='string'&&p.trim()).join('\n').trim()
@@ -68,9 +69,9 @@ export function makeProviderAdapters(fetcher=fetch){
         const page=await call(openai+'/models',{Authorization:'Bearer '+key})
         return distinct(asList(page?.data).map(item=>item?.id).filter(supportsOpenAI))
       },
-      async chat(key,id,text){
+      async chat(key,id,text,{shared=false}={}){
         if(!supportsOpenAI(id))unavailable()
-        const output=await call(openai+'/responses',{Authorization:'Bearer '+key},{model:id,input:text,instructions:chatStyle,max_output_tokens:maxChatOutput,store:false})
+        const output=await call(openai+'/responses',{Authorization:'Bearer '+key},{model:id,input:text,instructions:shared?sharedChatStyle:chatStyle,max_output_tokens:maxChatOutput,store:false})
         return result(asList(output?.output).filter(s=>s?.type==='message'&&s?.role==='assistant')
           .flatMap(s=>asList(s.content).filter(p=>p?.type==='output_text').map(p=>p.text)),
           output?.status==='incomplete'&&output.incomplete_details?.reason==='max_output_tokens')
@@ -91,10 +92,10 @@ export function makeProviderAdapters(fetcher=fetch){
         }
         unavailable()
       },
-      async chat(key,id,text){
+      async chat(key,id,text,{shared=false}={}){
         if(!supportsClaude(id))unavailable()
         const output=await call(claude+'/messages',{'x-api-key':key,'anthropic-version':'2023-06-01'},
-          {model:id,system:chatStyle,max_tokens:maxChatOutput,messages:[{role:'user',content:text}]})
+          {model:id,system:shared?sharedChatStyle:chatStyle,max_tokens:maxChatOutput,messages:[{role:'user',content:text}]})
         return result(asList(output?.content).filter(p=>p?.type==='text').map(p=>p.text),output?.stop_reason==='max_tokens')
       },
     },
@@ -115,10 +116,10 @@ export function makeProviderAdapters(fetcher=fetch){
         }
         unavailable()
       },
-      async chat(key,id,text){
+      async chat(key,id,text,{shared=false}={}){
         if(!supportsGemini(id))unavailable()
         const output=await call(gemini+'/models/'+modelPath(id)+':generateContent',{'x-goog-api-key':key},
-          {systemInstruction:{parts:[{text:chatStyle}]},contents:[{role:'user',parts:[{text}]}],generationConfig:{maxOutputTokens:maxChatOutput,responseMimeType:'text/plain'}})
+          {systemInstruction:{parts:[{text:shared?sharedChatStyle:chatStyle}]},contents:[{role:'user',parts:[{text}]}],generationConfig:{maxOutputTokens:maxChatOutput,responseMimeType:'text/plain'}})
         const candidate=asList(output?.candidates)[0]
         return result(asList(candidate?.content?.parts).filter(p=>p?.thought!==true).map(p=>p?.text),candidate?.finishReason==='MAX_TOKENS')
       },

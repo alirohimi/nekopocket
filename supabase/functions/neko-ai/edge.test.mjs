@@ -79,6 +79,6 @@ test('signed-in browser receives the configured admin model without a provider r
  }))
  assert.equal(r.status,200)
  assert.equal(r.headers.get('access-control-allow-origin'),origin)
- assert.deepEqual(await r.json(),{source:'default',provider:'gemini',model:'gemini-admin',ref:'admin-existing-1797818400000'})
+ assert.deepEqual(await r.json(),{source:'default',provider:null,model:'nekopocket-default',ref:'admin-existing-1797818400000'})
  assert.equal(paths.length,4)
 })

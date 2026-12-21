@@ -20,7 +20,7 @@ export function NekoAiConnection() {
   }
   return <section className="card neko-ai-card" aria-label="AI connection">
     <h2>AI connection</h2>
-    <p>{connection?.provider ? (connection.source==='personal'?'Your connection: '+providerLabel[connection.provider]:'Using NekoPocket AI') : 'No active cloud AI connection.'}</p>
+    <p>{connection?.source==='default' ? 'Using NekoPocket AI' : connection?.provider ? 'Your connection: '+providerLabel[connection.provider] : 'No active cloud AI connection.'}</p>
     <p className="small muted">Connect an API key for your NekoPocket account only. A ChatGPT or Claude subscription isn’t an API key. Choose your model in chat.</p>
     <form className="neko-ai-form" onSubmit={e=>{e.preventDefault();const secret=key.trim();setKey('');if(secret)void run(async()=>{
       setConnection(await nekoAiClient.connect(provider,secret));setMessage('Connection saved. Use Test connection to check your key.')
@@ -35,7 +35,7 @@ export function NekoAiConnection() {
       <button type="submit" className="btn" disabled={busy||!key.trim()}>Connect</button>
       <button type="button" className="btn ghost" disabled={busy||!connection?.ref} onClick={()=>{const ref=connection?.ref;if(ref)void run(async()=>{
         const {modelCount}=await nekoAiClient.test(ref)
-        setMessage(modelCount>0?'Connection verified. '+modelCount+' chat models available.':'Connected, but no supported chat models were found.')
+        setMessage(modelCount>0?(connection?.source==='default'?'NekoPocket AI connection verified.':'Connection verified. '+modelCount+' chat models available.'):'Connected, but no supported chat models were found.')
       })}}>Test connection</button>
       {connection?.source==='personal' && <button type="button" className="btn ghost neko-ai-disconnect" disabled={busy} onClick={()=>void run(async()=>{
         setConnection(await nekoAiClient.disconnect());setMessage('Personal connection disconnected.')

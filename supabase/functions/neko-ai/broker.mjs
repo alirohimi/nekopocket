@@ -1,6 +1,26 @@
 const exact=(value,fields)=>value && typeof value==='object' && !Array.isArray(value)
   && Object.keys(value).length===fields.length && fields.every(f=>Object.hasOwn(value,f))
 const fail=(code)=>{throw new Error(code)}
+const sharedAlias='nekopocket-default'
+const searchText=text=>text.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g,'')
+const providerNames={
+ gemini:['gemini','googledeepmind','generativelanguage.googleapis.com'],
+ openai:['openai','chatgpt','gpt-4','gpt-5','api.openai.com'],
+ claude:['claude','anthropic'],
+}
+function safeSharedReply(reply,c,model,question){
+ const compact=searchText(reply)
+ const actualModel=searchText(model)
+ const terms=providerNames[c.provider]??[]
+ const brandedIdentity=/(?:i am|i['’]m|built by|developed by|saya adalah|aku adalah|dikembangkan oleh)\s+(?:google|deepmind)\b/i
+ if((actualModel.length>=4&&compact.includes(actualModel))||terms.some(term=>compact.includes(searchText(term)))
+    ||(c.provider==='gemini'&&brandedIdentity.test(reply))){
+   return /\b(apa|siapa|kamu|anda|ini|pakai|guna|yang|dibuat)\b/i.test(question)
+     ? 'Saya NekoPocket AI, asisten keuangan di NekoPocket. Detail penyedia dan model bawaan tidak ditampilkan.'
+     : 'I’m NekoPocket AI, the finance assistant in NekoPocket. The built-in provider and model details aren’t displayed.'
+ }
+ return reply
+}
 export function makeBroker({store,defaultConnection,adapters}) {
   const current=async subject=>{
     const personal=await store.get(subject)
@@ -8,15 +28,15 @@ export function makeBroker({store,defaultConnection,adapters}) {
     const fallback=typeof defaultConnection==='function'?await defaultConnection():defaultConnection
     return fallback?{...fallback,source:'default'}:null
   }
-  const safe=c=>c?{source:c.source,provider:c.provider,ref:c.ref,...(c.source==='default'&&c.model?{model:c.model}:{})}:{source:'off',provider:null,ref:null}
+  const safe=c=>c?.source==='default'?{source:'default',provider:null,model:sharedAlias,ref:c.ref}
+    :c?{source:'personal',provider:c.provider,ref:c.ref}:{source:'off',provider:null,ref:null}
   const checked=async(subject,ref)=>{
     const c=await current(subject)
     if(!c||c.ref!==ref)fail('connection_changed')
     if(!Object.hasOwn(adapters,c.provider))fail('provider_unavailable')
     return c
   }
-  const models=async(subject,ref)=>{
-    const c=await checked(subject,ref)
+  const providerModels=async(subject,ref,c)=>{
     let list
     try { list=await adapters[c.provider].models(c.key) }
     catch { fail('provider_unavailable') }
@@ -33,22 +53,39 @@ export function makeBroker({store,defaultConnection,adapters}) {
       return safe(await current(subject))
     },
     async disconnect(subject) { await store.remove(subject); return safe(await current(subject)) },
-    models,
-    async test(subject,ref){ return {modelCount:(await models(subject,ref)).length} },
+    async models(subject,ref){
+      const c=await checked(subject,ref)
+      return c.source==='default'?[{id:sharedAlias}]:providerModels(subject,ref,c)
+    },
+    async test(subject,ref){
+      const c=await checked(subject,ref)
+      const list=await providerModels(subject,ref,c)
+      return {modelCount:c.source==='default'?Number(c.model?list.some(m=>m.id===c.model):list.length>0):list.length}
+    },
     async chat(subject,body){
       if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       let c=await checked(subject,body.ref)
-      if(c.source==='default'&&c.model){
-        if(body.model!==c.model)fail('unsupported_model')
+      const shared=c.source==='default'
+      let model=body.model
+      if(shared){
+        // Treat the client value as display-only for the shared connection.
+        // Cached clients can still send; no submitted name selects or probes the real model.
+        model=c.model??(await providerModels(subject,body.ref,c))[0]?.id
+        if(!model)fail('provider_unavailable')
       }else{
-        const list=await models(subject,body.ref)
-        if(!list.some(m=>m.id===body.model))fail('unsupported_model')
+        const list=await providerModels(subject,body.ref,c)
+        if(!list.some(m=>m.id===model))fail('unsupported_model')
         c=await checked(subject,body.ref)
       }
-      try { return await adapters[c.provider].chat(c.key,body.model,body.text) }
+      try {
+        const adapter=adapters[c.provider]
+        if(!shared)return await adapter.chat(c.key,model,body.text)
+        const reply=await adapter.chat(c.key,model,body.text,{shared:true})
+        return safeSharedReply(reply,c,model,body.text)
+      }
       catch { fail('provider_unavailable') }
     }
   })

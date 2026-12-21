@@ -33,7 +33,7 @@ it('keeps the inputs and all connection actions in separate spacing groups insid
 
 it('does not put the default provider name or model in the client connection summary', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.mocked(nekoAiClient.connection).mockResolvedValueOnce({source:'default',provider:'gemini',ref:'fixture',model:'gemini-admin'})
+  vi.mocked(nekoAiClient.connection).mockResolvedValueOnce({source:'default',provider:null,ref:'fixture',model:'nekopocket-default'})
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {

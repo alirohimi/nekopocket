@@ -1093,7 +1093,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
 
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
-              {privateNekoAi ? (usingAdminModel && privateCurrent.connection.provider
+              {privateNekoAi ? (usingAdminModel
                 ? 'Only this typed message is sent to NekoPocket AI. No vault data or attachments are sent.'
                 : 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.') : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>

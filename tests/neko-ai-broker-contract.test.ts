@@ -34,7 +34,7 @@ it('uses the same Settings and chat contracts to switch accounts and send only t
   }
   const a=makeNekoAiClient(async()=> 'fixture-a',fetcher)
   const b=makeNekoAiClient(async()=> 'fixture-b',fetcher)
-  expect(await a.connection()).toEqual({source:'default',provider:'openai',ref:'default-rev'})
+  expect(await a.connection()).toEqual({source:'default',provider:null,model:'nekopocket-default',ref:'default-rev'})
   const c=await a.connect('claude','fixture-private')
   expect(c).toEqual({source:'personal',provider:'claude',ref:expect.any(String)})
   expect((await b.connection()).source).toBe('default')

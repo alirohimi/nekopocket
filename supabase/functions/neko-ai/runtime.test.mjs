@@ -63,7 +63,7 @@ test('flag off, wrong origin, and missing verified auth fail closed before stora
 test('credentials stay server-side and quota gates provider calls',async()=>{
  const f=fixture()
  const c=await (await f.use('connection')).json()
- assert.deepEqual(c,{source:'default',provider:'openai',ref:'default-r1'})
+ assert.deepEqual(c,{source:'default',provider:null,model:'nekopocket-default',ref:'default-r1'})
  const r=await f.use('connection',{method:'PUT',body:{provider:'openai',key:'fixture-user'}})
  assert.equal(r.status,200)
  const p=await r.json()
@@ -92,7 +92,8 @@ test('existing Gemini is server-only and only used when there is no personal pro
  assert.equal((await f.use('connection',{token:'Bearer fixture-spoof'},legacy)).status,401)
  assert.ok(!f.events.includes('legacy-default'))
  const response=await (await f.use('connection',{},legacy)).json()
- assert.equal(response.provider,'gemini')
+ assert.equal(response.provider,null)
+ assert.equal(response.model,'nekopocket-default')
  assert.equal(response.source,'default')
  assert.ok(!JSON.stringify(response).includes('fixture-existing'))
  assert.equal(f.outbound.length,0)
