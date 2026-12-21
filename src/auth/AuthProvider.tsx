@@ -89,8 +89,12 @@ export interface AuthStore {
 
 const Ctx = createContext<AuthStore | null>(null);
 
+export function useOptionalAuthStore(): AuthStore | null {
+  return useContext(Ctx);
+}
+
 export function useAuthStore(): AuthStore {
-  const ctx = useContext(Ctx);
+  const ctx = useOptionalAuthStore();
   if (!ctx) throw new Error('useAuthStore must be used within <AuthProvider>');
   return ctx;
 }

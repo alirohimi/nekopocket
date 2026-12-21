@@ -1,0 +1,20 @@
+import { describe, expect, it, vi } from 'vitest'
+import { makeNekoAiClient } from '../src/services/nekoAiClient'
+describe('Neko chat client', () => {
+  it('only sends explicit text and consent to a same-origin route', async () => {
+    const fetcher = vi.fn(async (_: RequestInfo | URL, __?: RequestInit) => Response.json({reply:'ok'}))
+    const api = makeNekoAiClient(async () => 'fixture-token', fetcher)
+    await expect(api.chat('rev', 'model', 'hi')).resolves.toEqual({reply:'ok'})
+    const [path, init] = fetcher.mock.calls[0]
+    expect(path).toBe('/api/neko-ai/chat')
+    expect(init?.redirect).toBe('error')
+    expect(JSON.parse(String(init?.body))).toEqual({ref:'rev',model:'model',text:'hi',allowSend:true,policy:'text-only-v1'})
+  })
+  it('does not request as signed-out or retry via another provider', async () => {
+    const fetcher = vi.fn(async () => new Response('sensitive upstream', {status:502}))
+    await expect(makeNekoAiClient(async () => undefined, fetcher).connection()).rejects.toThrow('Sign in')
+    expect(fetcher).not.toHaveBeenCalled()
+    await expect(makeNekoAiClient(async () => 'fixture-token', fetcher).chat('rev','model','hi')).rejects.toThrow('not sent again')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})

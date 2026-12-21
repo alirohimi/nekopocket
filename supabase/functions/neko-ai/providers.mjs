@@ -1,0 +1,122 @@
+const openai='https://api.openai.com/v1'
+const claude='https://api.anthropic.com/v1'
+const gemini='https://generativelanguage.googleapis.com/v1beta'
+const name=/^[a-z0-9][a-z0-9._-]{1,119}$/
+const unavailable=()=>{throw new Error('provider_unavailable')}
+// OpenAI /models has no modality or endpoint capabilities. Deliberately
+// intersect with known Responses text models, rather than guess.
+const responseText=new Set([
+  'gpt-4o','gpt-4o-mini','gpt-4.1','gpt-4.1-mini','gpt-4.1-nano',
+  'gpt-5','gpt-5-mini','gpt-5-nano','gpt-5.1','gpt-5.2','gpt-5.4','gpt-5.4-mini','gpt-5.4-nano',
+  'o3','o3-mini','o4-mini',
+])
+const supportsOpenAI=id=>typeof id==='string' && name.test(id)
+  && responseText.has(id.replace(/-\d{4}-\d{2}-\d{2}$/,''))
+const supportsClaude=id=>typeof id==='string' && name.test(id) && /^claude-(opus|sonnet|haiku|3|4)(?:-|$)/.test(id)
+const supportsGemini=id=>typeof id==='string' && name.test(id) && id.startsWith('gemini-')
+  && !/(?:^|-)(?:image|tts|audio|live|robotics|embedding|computer-use)(?:-|$)/.test(id)
+const modelPath=id=>encodeURIComponent(id)
+const asList=value=>Array.isArray(value)?value:unavailable()
+const distinct=ids=>[...new Set(ids)].map(id=>({id}))
+const result=parts=>{
+  const text=parts.filter(p=>typeof p==='string'&&p.trim()).join('\n').trim()
+  if(!text||text.length>30000)unavailable()
+  return text
+}
+async function jsonBody(response) {
+  if(!response.ok || response.redirected || !response.body) unavailable()
+  if(Number(response.headers.get('content-length'))>1048576)unavailable()
+  const reader=response.body.getReader()
+  const decoder=new TextDecoder()
+  let size=0,text=''
+  try{
+    while(true){
+      const next=await reader.read()
+      if(next.done)break
+      size+=next.value.length
+      if(size>1048576){await reader.cancel();unavailable()}
+      text+=decoder.decode(next.value,{stream:true})
+    }
+    return JSON.parse(text+decoder.decode())
+  }finally{reader.releaseLock()}
+}
+function pageCursor(next,seen){
+  if(typeof next!=='string'||!next||next.length>1024||seen.has(next))unavailable()
+  seen.add(next)
+  return next
+}
+
+export function makeProviderAdapters(fetcher=fetch){
+  async function call(url,headers,body,signal){
+    try{
+      const response=await fetcher(url,{
+        method:body===undefined?'GET':'POST',
+        headers:{Accept:'application/json',...headers,...(body===undefined?{}:{'Content-Type':'application/json'})},
+        redirect:'error',
+        signal:signal??AbortSignal.timeout(12000),
+        ...(body===undefined?{}:{body:JSON.stringify(body)}),
+      })
+      return await jsonBody(response)
+    }catch{unavailable()}
+  }
+  return {
+    openai:{
+      async models(key){
+        const page=await call(openai+'/models',{Authorization:'Bearer '+key})
+        return distinct(asList(page?.data).map(item=>item?.id).filter(supportsOpenAI))
+      },
+      async chat(key,id,text){
+        if(!supportsOpenAI(id))unavailable()
+        const output=await call(openai+'/responses',{Authorization:'Bearer '+key},{model:id,input:text,max_output_tokens:600,store:false})
+        return result(asList(output?.output).filter(s=>s?.type==='message'&&s?.role==='assistant')
+          .flatMap(s=>asList(s.content).filter(p=>p?.type==='output_text').map(p=>p.text)))
+      },
+    },
+    claude:{
+      async models(key){
+        const signal=AbortSignal.timeout(12000),ids=[],seen=new Set()
+        let cursor=null
+        for(let i=0;i<16;i++){
+          const query=new URLSearchParams({limit:'100'})
+          if(cursor)query.set('after_id',cursor)
+          const page=await call(claude+'/models?'+query,{'x-api-key':key,'anthropic-version':'2023-06-01'},undefined,signal)
+          ids.push(...asList(page?.data).filter(m=>m?.lifecycle!=='retired').map(item=>item?.id).filter(supportsClaude))
+          if(page?.has_more===false)return distinct(ids)
+          if(page?.has_more!==true)unavailable()
+          cursor=pageCursor(page.last_id,seen)
+        }
+        unavailable()
+      },
+      async chat(key,id,text){
+        if(!supportsClaude(id))unavailable()
+        const output=await call(claude+'/messages',{'x-api-key':key,'anthropic-version':'2023-06-01'},
+          {model:id,max_tokens:600,messages:[{role:'user',content:text}]})
+        return result(asList(output?.content).filter(p=>p?.type==='text').map(p=>p.text))
+      },
+    },
+    gemini:{
+      async models(key){
+        const signal=AbortSignal.timeout(12000),ids=[],seen=new Set()
+        let cursor=null
+        for(let i=0;i<16;i++){
+          const query=new URLSearchParams({pageSize:'100'})
+          if(cursor)query.set('pageToken',cursor)
+          const page=await call(gemini+'/models?'+query,{'x-goog-api-key':key},undefined,signal)
+          for(const m of asList(page?.models)){
+            const id=typeof m?.name==='string'&&m.name.startsWith('models/')?m.name.slice(7):'';
+            if(supportsGemini(id)&&Array.isArray(m.supportedGenerationMethods)&&m.supportedGenerationMethods.includes('generateContent')) ids.push(id)
+          }
+          if(page.nextPageToken===undefined||page.nextPageToken==='')return distinct(ids)
+          cursor=pageCursor(page.nextPageToken,seen)
+        }
+        unavailable()
+      },
+      async chat(key,id,text){
+        if(!supportsGemini(id))unavailable()
+        const output=await call(gemini+'/models/'+modelPath(id)+':generateContent',{'x-goog-api-key':key},
+          {contents:[{role:'user',parts:[{text}]}],generationConfig:{maxOutputTokens:600,responseMimeType:'text/plain'}})
+        return result(asList(asList(output?.candidates)[0]?.content?.parts).filter(p=>p?.thought!==true).map(p=>p?.text))
+      },
+    },
+  }
+}

@@ -1,3 +1,5 @@
+import { nekoAiClient, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
+import { useOptionalAuthStore } from '../auth/AuthProvider';
 // ============================================================================
 // Coach — Gemini-style conversational financial advisor.
 //
@@ -365,6 +367,36 @@ function ThreadSidebar({
 
 export function CoachView({ initialDraft = '', compact = false }: { initialDraft?: string; compact?: boolean }) {
   const store = useVaultStore();
+  const accountId=useOptionalAuthStore()?.user?.id;
+  const [privateModel,setPrivateModel]=useState('');
+  const [privateState,setPrivateState]=useState<{subject:string; connection:NekoConnection; models:string[]}|null>(null);
+  const [consent,setConsent]=useState<{subject:string;ref:string;model:string;text:string}|null>(null);
+  const privateCurrent=privateState?.subject===accountId?privateState:null;
+  useEffect(()=>{
+    if(!privateNekoAi || !accountId)return;
+    let alive=true;
+    let request=0;
+    const refresh=()=>{
+      const stamp=++request;
+      void (async()=>{
+        try {
+          const connection=await nekoAiClient.connection();
+          const result=connection.ref?await nekoAiClient.models():null;
+          if(!alive||stamp!==request)return;
+          if(result&&result.ref!==connection.ref){setPrivateState(null);return}
+          const models=result?.models.map(m=>m.id)??[];
+          setPrivateState({subject:accountId,connection,models});
+          setPrivateModel(current=>models.includes(current)?current:models[0]??'');
+        }catch{
+          if(alive&&stamp===request)setPrivateState(null);
+        }
+      })();
+    };
+    refresh();
+    window.addEventListener('focus',refresh);
+    return()=>{alive=false;window.removeEventListener('focus',refresh)};
+  },[accountId]);
+
   const live = useLiveData();
   const { toast } = useToast();
   const { vault, coachMessages, activeCoachThread, coachThreads } = store;
@@ -500,6 +532,10 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
     const img = image ?? attach;
     const expenseImage = batchExpenseImage(q, img ?? undefined, coachMessages);
     if ((!q && !img) || !ctx || pending) return;
+    if (privateNekoAi && (!privateCurrent?.connection.ref || !privateModel || !accountId || consent?.subject!==accountId || consent.ref!==privateCurrent.connection.ref || consent.model!==privateModel || consent.text!==q || img)) {
+      toast(img?'This private chat accepts typed text only. Remove the attachment first.':'Choose an available AI model and confirm that your typed message can be sent.','err');
+      return;
+    }
     // Lazy first-thread creation: a brand-new vault has no coach thread, so
     // sending would otherwise silently no-op. Both updaters are functional
     // (add → push), so the queued order guarantees the thread exists when the
@@ -520,6 +556,12 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
       }
     };
     try {
+      if (privateNekoAi) {
+        setConsent(null);
+        const answer=await nekoAiClient.chat(privateCurrent!.connection.ref!,privateModel,q);
+        store.pushCoachMessageTo(threadId,{role:'coach',text:answer.reply,source:'system',at:Date.now()});
+        return;
+      }
       if (expenseImage) {
         let reply: string;
         if (!activeLlm) {
@@ -780,10 +822,16 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
           </div>
 
           <div className="gem-head-right">
+            {privateNekoAi ? <select aria-label="Chat model" style={{maxWidth:'min(30vw, 12rem)'}} disabled={!privateCurrent?.models.length}
+              value={privateCurrent?.models.includes(privateModel)?privateModel:''} onChange={e=>setPrivateModel(e.target.value)}>
+              {!privateCurrent?.models.length && <option value="">AI unavailable</option>}
+              {privateCurrent?.models.map(id=><option key={id} value={id}>{id}</option>)}
+            </select> : (
             <span data-agent-status data-ai-online={aiOnline || undefined} role="status" className="chip sm" title={engineLabel}>
               {aiOnline && <span className="agent-ai-dot" aria-hidden="true" />}
               {engineStatus}
             </span>
+            )}
             <button
               type="button"
               className="gem-icon-btn"
@@ -795,6 +843,11 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
             </button>
           </div>
         </header>
+        {privateNekoAi && privateCurrent?.connection.provider && privateCurrent.models.length>0 &&
+          <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
+            <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
+            Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.
+          </label>}
 
         {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
         <div className="gem-scroll-wrap">
@@ -809,17 +862,20 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                 </div>
                 <h1 className="gem-hello">Hello, {greetingName}</h1>
                 <p className="gem-sub">
-                  {compact ? 'I’m Neko, your AI assistant. Ask about your money, log an expense, or attach a receipt.' : 'How can I help with your portfolio, spending, or runway today?'}
+                  {privateNekoAi ? 'Ask a general money question. Your selected AI only sees the message you choose to share.' : compact ? 'I’m Neko, your AI assistant. Ask about your money, log an expense, or attach a receipt.' : 'How can I help with your portfolio, spending, or runway today?'}
                 </p>
 
                 {vault && <ValuationDetails valuation={live.valuation} currency={vault.prefs.baseCurrency} />}
                 <div className="gem-suggestions">
-                  {SUGGESTIONS.map((s) => (
+                  {(privateNekoAi ? [
+                    { title: 'Build a simple budget', prompt: 'How do I start a monthly budget?', tag: 'BUDGET' },
+                    { title: 'Understand emergency savings', prompt: 'What is an emergency fund and how do I decide how much to save?', tag: 'SAVINGS' },
+                  ] : SUGGESTIONS).map((s) => (
                     <button
                       key={s.prompt}
                       type="button"
                       className="gem-sug-card"
-                      onClick={() => void send(s.prompt)}
+                      onClick={() => { if (privateNekoAi) { setDraft(s.prompt); textareaRef.current?.focus(); } else { void send(s.prompt); } }}
                     >
                       <span className="gem-sug-tag">{s.tag}</span>
                       <span className="gem-sug-title">{s.title}</span>
@@ -831,7 +887,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                 <button
                   type="button"
                   className="gem-extra-chip"
-                  onClick={() => void send(EXTRA_PROMPT)}
+                  onClick={() => { if (privateNekoAi) { setDraft(EXTRA_PROMPT); textareaRef.current?.focus(); } else { void send(EXTRA_PROMPT); } }}
                 >
                   <ISparkle size={13} />
                   <span>{EXTRA_PROMPT}</span>
@@ -976,8 +1032,8 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
                     type="button"
                     className="gem-tool-btn"
                     aria-label="Attach image"
-                    title="Attach receipt or screenshot"
-                    onClick={() => fileRef.current?.click()}
+                    title={privateNekoAi ? "Scan receipts in Activity" : "Attach receipt or screenshot"}
+                    onClick={() => privateNekoAi ? toast('Use Scan receipt or Log expense to save a receipt. Images are not sent to your selected AI.', 'err') : fileRef.current?.click()}
                     disabled={pending}
                   >
                     <IImage size={16} />
@@ -997,7 +1053,7 @@ export function CoachView({ initialDraft = '', compact = false }: { initialDraft
 
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
-              NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.
+              {privateNekoAi ? 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.' : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>
           </div>
         </div>

@@ -1,3 +1,5 @@
+import { NekoAiConnection } from '../components/NekoAiConnection';
+import { privateNekoAi } from '../services/nekoAiClient';
 // ============================================================================
 // Settings — preferences, BYOK LLM keys, security and data exports.
 // ============================================================================
@@ -369,6 +371,7 @@ export function SettingsView() {
         </div>
       </div>
 
+      {privateNekoAi && auth.user && <NekoAiConnection key={auth.user.id} />}
       <details className="card settings-advanced">
         <summary>Advanced settings</summary>
         <div className="grid-2">
