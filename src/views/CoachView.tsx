@@ -1,7 +1,7 @@
 import { resolveSpendFollowup } from '../ai/localSpend';
 import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
-import { nekoAiClient, NekoAiQuotaError, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
+import { nekoAiClient, NekoAiQuotaError, NekoAiProviderError, privateNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
 // ============================================================================
 // Coach — Gemini-style conversational financial advisor.
@@ -400,7 +400,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     };
     refresh();
     window.addEventListener('focus',refresh);
-    return()=>{alive=false;window.removeEventListener('focus',refresh)};
+    window.addEventListener('neko-ai-config-changed',refresh);
+    return()=>{alive=false;window.removeEventListener('focus',refresh);window.removeEventListener('neko-ai-config-changed',refresh)};
   },[accountId]);
 
   const live = useLiveData();
@@ -615,6 +616,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           recordPrivate('verified');
           store.pushCoachMessageTo(threadId,{role:'coach',text:reply,source:toolRequested?'rules':'system',at:Date.now()});
         } catch (error) {
+          if(error instanceof NekoAiProviderError && error.code==='connection_changed')window.dispatchEvent(new Event('neko-ai-config-changed'));
           recordPrivate('failed', error instanceof NekoAiQuotaError);
           throw error;
         }
@@ -666,7 +668,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       store.pushCoachMessageTo(threadId, {
         role: 'coach',
         text: quota ? (id ? 'Batas pemakaian AI cloud tercapai. Pertanyaan tentang vault yang didukung tetap bisa dijawab di perangkat.' : error.message)
-          : 'I couldn’t answer just now. Try sending your message again in a moment.',
+          : error instanceof NekoAiProviderError ? error.message : 'I couldn’t answer just now. Try sending your message again in a moment.',
         source: 'system',
         at: Date.now(),
       });

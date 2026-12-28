@@ -1,5 +1,17 @@
 import { handleNekoAi } from './runtime.mjs'
 
+export function edgeDeploymentConfig(url,stageEnabled,stageOrigin){
+ const prod='https://tewaulkfcrakeyedxunj.supabase.co',stage='https://xhrggxsbugsjglsyqngx.supabase.co'
+ const productionOrigin='https://nekopocket.pages.dev'
+ if(url===prod||url===prod+'/')return {enabled:true,origin:productionOrigin,reuseGemini:true}
+ // Staging is opt-in with an exact Pages preview origin and its own project.
+ // It cannot accept production's browser origin or another Supabase account.
+ if((url===stage||url===stage+'/')&&stageEnabled===true&&typeof stageOrigin==='string'
+     && /^https:\/\/(?:[a-z0-9-]+\.)+pages\.dev$/.test(stageOrigin)&&stageOrigin!==productionOrigin)
+   return {enabled:true,origin:stageOrigin,reuseGemini:true}
+ return {enabled:false,origin:productionOrigin,reuseGemini:false}
+}
+
 // Supabase injects its privileged API key into the Edge runtime; it never
 // needs to be transmitted to Cloudflare or delivered in a client response.
 export function makeEdgeHandler({ origin, url, publishableKey, serviceKey, enabled, reuseGemini }, fetcher=fetch) {
@@ -31,7 +43,7 @@ export function makeEdgeHandler({ origin, url, publishableKey, serviceKey, enabl
   return async request=>{
     if(!enabled)return fail(404,'not_found')
     const incoming=new URL(request.url)
-    const route=/^\/(?:functions\/v1\/)?neko-ai\/(connection|models|test|chat)$/.exec(incoming.pathname)
+    const route=/^\/(?:functions\/v1\/)?neko-ai\/(connection|models|test|chat|admin-test)$/.exec(incoming.pathname)
     if(!route||incoming.search)return fail(404,'not_found')
     if(request.headers.get('origin')!==origin)return fail(403,'forbidden')
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors})

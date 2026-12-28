@@ -161,6 +161,7 @@ export async function categorizeByLLM(
 // public/adacode-relay.json (deploy-time editable, no rebuild) with fallbacks
 // to VITE_ADACODE_RELAY_URL, then a hardcoded default. See adacodeRelay.ts.
 import { getRelayUrl } from './adacodeRelay';
+import { canonicalCompatBase, legacyCompatBase } from '../../supabase/functions/neko-ai/compat.mjs';
 
 async function apiErrorBody(res: Response): Promise<string> {
   try {
@@ -304,7 +305,7 @@ export async function callLLM(
     return parts2[0].text ?? '';
   }
 
-  if (cfg.provider === 'adacode') {
+  if (cfg.provider === 'adacode' || (cfg.provider === 'openai-compat' && canonicalCompatBase(cfg.baseUrl) === legacyCompatBase)) {
     // adaCode — OpenAI-compatible gateway (Bearer key, /v1/chat/completions,
     // OpenAI-shaped request/response incl. response_format json_mode and
     // image_url blocks). The gateway sends CORS headers on the OPTIONS
@@ -717,7 +718,7 @@ export async function callLLMChat(
   let headers: Record<string, string>;
   let model: string;
   let extra: Record<string, unknown> = {};
-  if (cfg.provider === 'adacode') {
+  if (cfg.provider === 'adacode' || (cfg.provider === 'openai-compat' && canonicalCompatBase(cfg.baseUrl) === legacyCompatBase)) {
     model = cfg.model ?? 'claude-opus-4-6';
     url = await getRelayUrl();
     headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` };

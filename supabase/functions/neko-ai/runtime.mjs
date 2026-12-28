@@ -1,5 +1,6 @@
 import { verifySubject, makeConnectionStore } from './boundary.mjs'
-import { makeBroker } from './broker.mjs'
+import { makeBroker, verifyChatConnection } from './broker.mjs'
+import { normalizePlatformRoute, sameCredentialRoute, compatibleModel } from './compat.mjs'
 import { makeProviderAdapters } from './providers.mjs'
 
 const supported=new Set(['openai','claude','gemini'])
@@ -9,6 +10,7 @@ const paths=new Map([
   ['models',new Set(['GET'])],
   ['test',new Set(['POST'])],
   ['chat',new Set(['POST'])],
+  ['admin-test',new Set(['POST'])],
 ])
 const sensitiveHeaders={
  'Cache-Control':'private, no-store, max-age=0','Content-Type':'application/json',
@@ -24,6 +26,8 @@ const exact=(x,fields)=>x && typeof x==='object' && !Array.isArray(x) && Object.
 const brokerErrors=new Map([
   ['invalid_connection',400],['invalid_message',400],['unsupported_model',400],
   ['consent_required',428],['connection_changed',409],['provider_unavailable',502],
+  ['provider_rate_limited',429],['provider_auth_failed',502],['provider_bad_request',400],
+  ['provider_response_invalid',502],['provider_unconfirmed',502],
 ])
 async function body(request){
  const type=request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
@@ -68,21 +72,23 @@ function config(env) {
 function database(settings,fetcher){
  const serverHeaders={apikey:settings.serviceKey,Authorization:'Bearer '+settings.serviceKey}
  let legacyLookup
- const existingGemini=()=>legacyLookup??=(async()=>{
+ const existingDefault=()=>legacyLookup??=(async()=>{
    const url=new URL('/rest/v1/omniflow_llm_default',settings.url)
-   url.searchParams.set('select','provider,api_key,model,updated_at')
+   url.searchParams.set('select','provider,api_key,model,base_url,updated_at')
    url.searchParams.set('row_id','eq.default')
    const r=await fetcher(url.href,{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000),headers:serverHeaders})
    if(!r.ok||r.redirected)err(503,'unavailable')
    const rows=await r.json()
    if(!Array.isArray(rows)||rows.length>1)err(503,'unavailable')
    const row=rows[0]
-   if(!row||!supported.has(row.provider)||!row.api_key)return null
+   const route=row?normalizePlatformRoute(row.provider,row.base_url):null
+    if(!route||!row.api_key)return null
    const revision=Date.parse(row.updated_at)
    if(typeof row.api_key!=='string'||!/^[!-~]{8,512}$/.test(row.api_key)||!Number.isFinite(revision))err(503,'unavailable')
    const model=typeof row.model==='string'?row.model.trim().replace(/^models\//,''):''
-   return {provider:row.provider,key:row.api_key,ref:'admin-existing-'+revision,
-      ...(/^[A-Za-z0-9_.:-]{1,150}$/.test(model)?{model}:{})}
+   if(route.provider==='openai-compat'&&!compatibleModel(model))return null
+    return {...route,key:row.api_key,ref:'admin-existing-'+revision,
+      ...(compatibleModel(model)?{model}:{})}
  })()
  const rpc=async(action,record)=>{
    if(!rpcAliases.has(action))err(503,'unavailable')
@@ -95,7 +101,16 @@ function database(settings,fetcher){
    return r.status===204?null:r.json()
  }
  return {
-   existingGemini,
+   existingDefault,
+   async isAdmin(subject){
+     const url=new URL('/rest/v1/omniflow_admins',settings.url)
+     url.searchParams.set('select','user_id')
+     url.searchParams.set('user_id','eq.'+subject)
+     const r=await fetcher(url.href,{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000),headers:serverHeaders})
+     if(!r.ok||r.redirected)err(503,'unavailable')
+     const rows=await r.json()
+     return Array.isArray(rows)&&rows.length===1&&rows[0]?.user_id===subject
+   },
    rows:{
      get:id=>rpc('get',{p_user:id}),
      put:(id,row)=>rpc('put',{p_user:id,p_version:row.version,p_nonce:row.nonce,p_ciphertext:row.ciphertext}),
@@ -120,10 +135,31 @@ export async function handleNekoAi(request,env,fetcher=fetch,readEnvelope=()=>en
    const auth=/^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(request.headers.get('authorization')??'')
    const subject=auth?await verifySubject(auth[1],settings,fetcher):null
    if(!subject)err(401,'unauthorized')
+   const db=database(settings,fetcher)
+   const adapters=makeProviderAdapters(fetcher)
+   if(path==='admin-test'){
+     if(!await db.isAdmin(subject))err(403,'forbidden')
+     const value=await body(request)
+     if(!exact(value,['provider','baseUrl','model','key','expectedRef'])
+         ||!['openai','claude','anthropic','gemini','openai-compat'].includes(value.provider)
+         ||!compatibleModel(value.model)
+         ||(value.baseUrl!==null&&typeof value.baseUrl!=='string')
+         ||(value.key!==null&&(typeof value.key!=='string'||!/^[!-~]{8,512}$/.test(value.key)))
+         ||(value.expectedRef!==null&&typeof value.expectedRef!=='string'))err(400,'invalid_connection')
+     const route=normalizePlatformRoute(value.provider,value.baseUrl)
+     if(!route)err(400,'provider_bad_request')
+     let key=value.key
+     if(key===null){
+       const current=await db.existingDefault()
+       if(!current||current.ref!==value.expectedRef||!sameCredentialRoute(current,route))err(409,'connection_changed')
+       key=current.key
+     }
+     await db.charge(subject,2,true)
+     return json(await verifyChatConnection({...route,key,model:value.model},adapters))
+   }
    const key=Uint8Array.from(atob(await readEnvelope()),c=>c.charCodeAt(0))
    if(key.byteLength!==32)err(503,'unavailable')
-   const db=database(settings,fetcher)
-   const broker=makeBroker({store:makeConnectionStore(key,db.rows),defaultConnection:settings.legacyGemini?db.existingGemini:settings.defaultConnection,adapters:makeProviderAdapters(fetcher)})
+   const broker=makeBroker({store:makeConnectionStore(key,db.rows),defaultConnection:settings.legacyGemini?db.existingDefault:settings.defaultConnection,adapters})
    if(path==='connection'){
      if(method==='GET')return json(await broker.metadata(subject))
      if(method==='DELETE')return json(await broker.disconnect(subject))

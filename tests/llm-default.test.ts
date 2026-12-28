@@ -57,7 +57,8 @@ describe('resolveLlmConfig — admin-only AI config', () => {
       llmPolicy: undefined,
       defaultLlm: platform('adacode', 'sk-ada', 'ada-x'),
     });
-    expect(cfg?.provider).toBe('adacode');
+    expect(cfg?.provider).toBe('openai-compat');
+    expect(cfg?.baseUrl).toBe('https://api.adacode.ai/v1');
     expect(cfg?.model).toBe('ada-x');
   });
 

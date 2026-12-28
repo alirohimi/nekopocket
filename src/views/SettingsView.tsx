@@ -1,16 +1,16 @@
 import { NekoAiConnection } from '../components/NekoAiConnection';
-import { privateNekoAi } from '../services/nekoAiClient';
+import { privateNekoAi, nekoAiClient } from '../services/nekoAiClient';
 // ============================================================================
 // Settings — preferences, BYOK LLM keys, security and data exports.
 // ============================================================================
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { useAuthStore } from '../auth/AuthProvider';
 import { CURRENCIES } from '../domain/enums';
 import { ThemedSelect } from '../components/ThemedSelect';
-import type { LLMProvider } from '../domain/types';
+import { displayPlatformConfig, canReusePlatformKey, makeAdminProbe, platformBaseForSave, validPlatformConfig, type PlatformAiProvider } from '../lib/platformAiConfig';
 import type { MemberRow, VaultSyncRow } from '../services/admin';
 import { downloadCsv, expensesToCsv, holdingsToCsv } from '../services/exportCsv';
 import { pnlToCsv, type ToBase } from '../insights';
@@ -18,10 +18,6 @@ import { fxService } from '../services';
 import { fingerprintSecret } from '../security/vault';
 import { probeLlm, type ProbeResult } from '../lib/llmProbe';
 
-/** Retired provider id (migration 0008) — stored rows may still carry it. */
-function sanitizeProvider(p: string | undefined): LLMProvider {
-  return p === 'freellmapi' || !p ? 'none' : (p as LLMProvider);
-}
 
 export function SettingsView() {
   const store = useVaultStore();
@@ -47,18 +43,19 @@ export function SettingsView() {
   const [adminIds, setAdminIds] = useState<string[]>([]);
   const [adminMsg, setAdminMsg] = useState<string | null>(null);
   // Platform-default LLM (0003 migration) — the one and only AI config.
-  const [defProvider, setDefProvider] = useState<LLMProvider>(
-    sanitizeProvider(store.defaultLlm?.provider),
+  const [defProvider, setDefProvider] = useState<PlatformAiProvider>(
+    displayPlatformConfig(store.defaultLlm).provider,
   );
   const [defKey, setDefKey] = useState('');
-  const [defModel, setDefModel] = useState('');
+  const [defModel, setDefModel] = useState(displayPlatformConfig(store.defaultLlm).model);
   // 'openai-compat' only: the endpoint's base URL (e.g. https://openrouter.ai/api/v1).
-  const [defBaseUrl, setDefBaseUrl] = useState('');
+  const [defBaseUrl, setDefBaseUrl] = useState(displayPlatformConfig(store.defaultLlm).baseUrl);
   // Platform-level reasoning effort — the coach + all AI surfaces follow it.
   const [defThinking, setDefThinking] = useState<'low' | 'medium' | 'high'>('medium');
   // A key already sits in the platform-default row; show it masked so the
   // admin does not re-type it and can read the active model.
-  const [defKeyMasked, setDefKeyMasked] = useState(false);
+  const defKeyMasked = canReusePlatformKey(store.defaultLlm,defProvider,defBaseUrl);
+  const validSelection = validPlatformConfig(defProvider,defBaseUrl,defModel);
   const [defKeyVisible, setDefKeyVisible] = useState(false);
   const [defBusy, setDefBusy] = useState(false);
   // "Test key" probe — pings the active LLM config (typed values, or the
@@ -68,6 +65,10 @@ export function SettingsView() {
   // on-device rule engine.
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProbeResult | null>(null);
+  // Clear a success as soon as the operator edits any part of the request;
+  // an earlier async response cannot mark a changed selection ready.
+  const testGeneration=useRef(0);
+  useEffect(()=>{testGeneration.current++;setTestResult(null);},[defProvider,defModel,defBaseUrl,defKey,defThinking,store.defaultLlm?.updated_at]);
 
   // Re-sync the provider/model inputs when the saved row changes (e.g. right
   // after a successful save, or on first mount when a default already exists).
@@ -76,34 +77,38 @@ export function SettingsView() {
   useEffect(() => {
     const def = store.defaultLlm;
     if (!def) return;
-    const provider = sanitizeProvider(def.provider);
-    setDefProvider(provider);
-    setDefModel(def.model ?? '');
-    setDefBaseUrl(def.base_url ?? '');
+    const config=displayPlatformConfig(def);
+    setDefProvider(config.provider);
+    setDefModel(config.model);
+    setDefBaseUrl(config.baseUrl);
     setDefThinking(def.thinking === 'low' || def.thinking === 'high' ? def.thinking : 'medium');
-    setDefKeyMasked(provider !== 'none' && !!def.api_key);
   }, [store.defaultLlm]);
 
   const runKeyTest = async () => {
-    // Resolve the config to test: typed values win; a blank key falls back
-    // to the stored platform-default key so the probe always tests what the
-    // coach would actually use.
-    const keySource = defKey.trim() || (store.defaultLlm && store.defaultLlm.provider !== 'none' ? store.defaultLlm.api_key : '');
-    if (defProvider === 'none' || !keySource) {
-      setTestResult({ ok: false, detail: defProvider === 'none' ? 'Provider is set to None (on-device rules) — nothing to test.' : 'Enter an API key (or set one as the platform default) to test.' });
+    const input=makeAdminProbe(store.defaultLlm,defProvider,defBaseUrl,defModel,defKey);
+    if(!input){
+      setTestResult({ok:false,detail:'Choose a valid endpoint and model, and enter a new key if the provider or endpoint changed.'});
       return;
     }
+    const version=++testGeneration.current;
     setTesting(true);
     setTestResult(null);
-    const result = await probeLlm({
-      provider: defProvider,
-      apiKey: keySource,
-      model: defModel.trim() || undefined,
-      baseUrl: defBaseUrl.trim() || (store.defaultLlm?.base_url || undefined),
-      thinking: defThinking,
-    });
-    setTestResult(result);
-    setTesting(false);
+    let result:ProbeResult;
+    try{
+      if(privateNekoAi){
+        const verified=await nekoAiClient.adminTest(input);
+        result=verified.ok?{ok:true,detail:'Synthetic chat verified through the live AI adapter.'}:{ok:false,detail:'Chat verification failed.'};
+      }else{
+        // Local-only/legacy application path. Do not reuse a stored key for a
+        // different destination, and never report provider error bodies.
+        const keySource=input.key??(defKeyMasked?store.defaultLlm?.api_key:'');
+        if(!keySource)throw Error('Enter an API key.');
+        const tested=await probeLlm({provider:defProvider,apiKey:keySource,model:input.model,baseUrl:input.baseUrl??undefined,thinking:defThinking});
+        result=tested.ok?{ok:true,detail:'Local connection verified.'}:{ok:false,detail:'Could not verify the local AI connection.'};
+      }
+    }catch(e){result={ok:false,detail:e instanceof Error?e.message:'Could not verify the AI connection.'};}
+    finally{setTesting(false);}
+    if(testGeneration.current===version)setTestResult(result);
   };
 
   const myUserId = auth.user?.id ?? '';
@@ -126,6 +131,11 @@ export function SettingsView() {
   }, [store.isAdminUser, auth.cloudAvailable, auth.user?.id]);
 
   const saveDefaultLlm = async () => {
+    if(!validSelection || (defProvider!=='none'&&!defKey.trim()&&!defKeyMasked)){
+      setAdminMsg('Choose a valid model and approved endpoint. Enter a new key if the provider or endpoint changed.');
+      return;
+    }
+    const safeBase=platformBaseForSave(defProvider,defBaseUrl);
     setDefBusy(true);
     setAdminMsg(null);
     const k = defKey.trim();
@@ -134,6 +144,7 @@ export function SettingsView() {
       setDefBusy(false);
       if (ok) {
         setAdminMsg('Admin AI model cleared. Coach will use on-device rules.');
+        window.dispatchEvent(new Event('neko-ai-config-changed'));
         void refreshAdmin();
       } else setAdminMsg('Could not update - you may not be an admin, or the 0003 migration has not been applied yet.');
       return;
@@ -141,7 +152,7 @@ export function SettingsView() {
     if (!k) {
       // No key typed: fall back to the already-stored key (if any) so the
       // admin can edit the model without re-entering the secret.
-      const existing = store.defaultLlm && store.defaultLlm.provider !== 'none' ? store.defaultLlm.api_key : '';
+      const existing = defKeyMasked ? store.defaultLlm?.api_key : '';
       if (!existing) {
         setDefBusy(false);
         setAdminMsg('An API key is required to set the AI model.');
@@ -149,29 +160,29 @@ export function SettingsView() {
       }
       // Re-save with the existing key unchanged (fingerprint it, keep it verbatim).
       const existingFinger = store.defaultLlm!.key_finger || (await fingerprintSecret(existing).catch(() => ''));
-      const okReuse = await store.adminSetLlmDefault(defProvider, existing, defModel.trim(), existingFinger, defBaseUrl.trim(), defThinking);
+      const okReuse = await store.adminSetLlmDefault(defProvider, existing, defModel.trim(), existingFinger, safeBase, defThinking);
       setDefBusy(false);
       if (okReuse) {
         setAdminMsg(
           `AI model saved (${defProvider}) - kept the existing stored key (key …${existingFinger}). ` +
-          'The model is available to admins only.',
+          (privateNekoAi ? 'The default is available to signed-in chat users without a personal connection.' : 'The model is available to admins only.'),
         );
         setDefKey('');
-        setDefKeyMasked(false);
+        window.dispatchEvent(new Event('neko-ai-config-changed'));
         void refreshAdmin();
       } else setAdminMsg('Could not update - you may not be an admin, or the 0003 migration has not been applied yet.');
       return;
     }
     const finger = await fingerprintSecret(k);
-    const ok = await store.adminSetLlmDefault(defProvider, k, defModel.trim(), finger, defBaseUrl.trim(), defThinking);
+    const ok = await store.adminSetLlmDefault(defProvider, k, defModel.trim(), finger, safeBase, defThinking);
     setDefBusy(false);
     if (ok) {
       setAdminMsg(
         `AI model saved: ${defProvider}${defModel.trim() ? ' (' + defModel.trim() + ')' : ''} (key …${finger}). ` +
-        'The model is available to admins only.',
+        (privateNekoAi ? 'The default is available to signed-in chat users without a personal connection.' : 'The model is available to admins only.'),
       );
       setDefKey('');
-      setDefKeyMasked(false); // the re-sync effect will re-set it to true once store.defaultLlm refreshes
+      window.dispatchEvent(new Event('neko-ai-config-changed'));
       void refreshAdmin();
     } else setAdminMsg('Could not update - you may not be an admin, or the 0003 migration has not been applied yet.');
   };
@@ -438,12 +449,12 @@ export function SettingsView() {
                 </div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>AI Model Control</h2>
                 <p className="small muted" style={{ margin: '4px 0 0' }}>
-                  This model is available to admins only. Other users use on-device rules.
+                  {privateNekoAi ? 'Shared default for signed-in chat users without a personal connection. Vault lookups stay on-device.' : 'This model is available to admins only. Other users use on-device rules.'}
                 </p>
               </div>
               <span className={`chip sm${store.defaultLlm && store.defaultLlm.provider !== 'none' ? ' ok' : ''}`}>
                 {store.defaultLlm && store.defaultLlm.provider !== 'none'
-                  ? `Active: ${store.defaultLlm.provider}${store.defaultLlm.model ? ` · ${store.defaultLlm.model}` : ''}`
+                  ? `Active: ${displayPlatformConfig(store.defaultLlm).provider === 'openai-compat' ? 'OpenAI-compatible' : displayPlatformConfig(store.defaultLlm).provider}${store.defaultLlm.model ? ` · ${store.defaultLlm.model}` : ''}`
                   : 'On-Device Rules (free)'}
               </span>
             </div>
@@ -462,21 +473,20 @@ export function SettingsView() {
                   <ThemedSelect
                     value={defProvider}
                     onChange={(v: string) => {
-                      const next = v as LLMProvider;
+                      const next = v as PlatformAiProvider;
+                      if(next!==defProvider)setDefKey('');
                       setDefProvider(next);
                       setTestResult(null);
                       if (next === 'gemini' && !defModel.startsWith('gemini-')) setDefModel('gemini-2.5-flash');
                       else if (next === 'openai' && !defModel.startsWith('gpt-')) setDefModel('gpt-4o-mini');
                       else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
-                      else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
-                      else if (next === 'openai-compat') setTestResult(null);
+                      else if (next === 'openai-compat') {setDefBaseUrl('');setDefModel('');}
                     }}
                     options={[
                       { value: 'none', label: 'None (on-device rules)' },
                       { value: 'gemini', label: 'Google Gemini API (AI Studio)' },
                       { value: 'openai', label: 'OpenAI' },
                       { value: 'anthropic', label: 'Anthropic' },
-                      { value: 'adacode', label: 'adaCode' },
                       { value: 'openai-compat', label: 'OpenAI Compatible (custom endpoint)' },
                     ]}
                     aria-label="LLM provider"
@@ -490,14 +500,14 @@ export function SettingsView() {
                         <span>Base URL (OpenAI-compatible endpoint)</span>
                         <input
                           value={defBaseUrl}
-                          onChange={(e) => setDefBaseUrl(e.target.value)}
+                          onChange={(e) => {if(e.target.value!==defBaseUrl)setDefKey('');setDefBaseUrl(e.target.value);}}
                           placeholder="https://openrouter.ai/api/v1"
                           autoComplete="off"
                         />
                         <span className="muted small" style={{ marginTop: 4 }}>
-                          Works with OpenRouter, Groq, DeepSeek, LM Studio, Ollama, vLLM — any
-                          server exposing <code>/chat/completions</code>. A bare host gets
-                          <code> /v1</code> appended automatically.
+                          Enter an approved HTTPS API base, such as <code>https://api.adacode.ai/v1</code>,
+                          <code> https://api.deepseek.com/v1</code>, or <code>https://openrouter.ai/api/v1</code>.
+                          A new endpoint or provider requires its own key.
                         </span>
                       </label>
                     )}
@@ -545,8 +555,7 @@ export function SettingsView() {
                         aria-label="Thinking mode"
                       />
                       <span className="muted small" style={{ marginTop: 4 }}>
-                        Applies to every AI surface — the coach, auto-categorizer, and
-                        screenshot sync — mapped to each provider's native thinking control.
+                        Applies where supported by the provider. OpenAI-compatible live chat uses protocol defaults to avoid unsupported thinking parameters.
                       </span>
                     </label>
 
@@ -561,9 +570,7 @@ export function SettingsView() {
                               ? 'gpt-4o-mini'
                               : defProvider === 'anthropic'
                                 ? 'claude-sonnet-4-20250514'
-                                : defProvider === 'adacode'
-                                  ? 'adacode-3.0-flash'
-                                  : 'provider-specific, e.g. meta-llama/llama-3.3-70b-instruct'
+                                : 'provider-specific, e.g. deepseek-v4.1-flash'
                         }
                       />
                     </label>
@@ -583,9 +590,6 @@ export function SettingsView() {
                         anthropic: [
                           { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
                           { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
-                        ],
-                        adacode: [
-                          { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
                         ],
                       };
                       const list = presets[defProvider] ?? [];
@@ -612,7 +616,7 @@ export function SettingsView() {
                   <button
                     className="btn sm"
                     style={{ flex: 1 }}
-                    disabled={defBusy || (defProvider !== 'none' && !defKey.trim() && !defKeyMasked)}
+                    disabled={defBusy || testing || !validSelection || (defProvider !== 'none' && !defKey.trim() && !defKeyMasked)}
                     onClick={() => void saveDefaultLlm()}
                   >
                     {defBusy ? 'Saving…' : defProvider === 'none' ? 'Clear AI Model' : 'Save AI Model'}
@@ -620,7 +624,7 @@ export function SettingsView() {
                   {defProvider !== 'none' && (
                     <button
                       className="btn ghost sm"
-                      disabled={testing || (!defKey.trim() && !defKeyMasked)}
+                      disabled={testing || defBusy || !validSelection || (!defKey.trim() && !defKeyMasked)}
                       onClick={() => void runKeyTest()}
                     >
                       {testing ? 'Testing…' : 'Test Connection'}
@@ -647,7 +651,7 @@ export function SettingsView() {
                         }}
                       >
                         {testResult.ok
-                          ? 'Connection verified — AI Coach & auto-categorizer are ready.'
+                          ? (privateNekoAi ? 'Connection verified — live chat adapter responded.' : 'Local AI connection verified.')
                           : `Connection failed: ${testResult.detail}`}
                       </div>
                     )}

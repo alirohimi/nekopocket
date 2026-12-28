@@ -8,8 +8,10 @@ const providerNames={
  gemini:['gemini','googledeepmind','generativelanguage.googleapis.com'],
  openai:['openai','chatgpt','gpt-4','gpt-5','api.openai.com'],
  claude:['claude','anthropic'],
+ 'openai-compat':['adacode','deepseek','openai-compatible','api.adacode.ai'],
 }
 const indonesia=text=>/\b(apa|siapa|kamu|anda|ini|pakai|guna|yang|dibuat|tolong|saya|aku|gimana|berapa|bagaimana|paling|dikit|sedikit)\b/i.test(text)
+const financeText=reply=>typeof reply==='string'?/^NEKO_FINANCE[ \t]*\r?\n([\s\S]+)$/.exec(reply)?.[1].trim():undefined
 const financeOnlyReply=question=>indonesia(question)
   ? 'Saya NekoPocket AI. Saya hanya bisa membantu pertanyaan seputar keuangan.'
   : 'I’m NekoPocket AI. I can only help with finance questions.'
@@ -25,6 +27,21 @@ function safeSharedReply(reply,c,model,question){
      : 'I’m NekoPocket AI, the finance assistant in NekoPocket. The built-in provider and model details aren’t displayed.'
  }
  return reply
+}
+// Both live chat and admin/default connection checks use this same adapter.
+const routeOpts=c=>c.provider==='openai-compat'?{baseUrl:c.baseUrl}:{}
+const adapterModels=(c,adapters)=>c.provider==='openai-compat'
+  ?adapters[c.provider].models(c.key,routeOpts(c)):adapters[c.provider].models(c.key)
+const adapterChat=(c,adapters,model,text,opts)=>adapters[c.provider].chat(c.key,model,text,{...opts,...routeOpts(c)})
+const publicProviderErrors=new Set(['provider_rate_limited','provider_auth_failed','provider_bad_request','provider_unconfirmed','provider_response_invalid'])
+const providerFailure=e=>fail(publicProviderErrors.has(e?.message)?e.message:'provider_unavailable')
+export async function verifyChatConnection(c,adapters){
+ if(!c||!Object.hasOwn(adapters,c.provider)||!c.model)fail('provider_bad_request')
+ try{
+  const reply=await adapterChat(c,adapters,c.model,'What is a simple monthly budget?',{shared:true,financeOnly:true,vaultTools:true,expandedVaultTools:true})
+  if(!financeText(reply))fail('provider_response_invalid')
+  return {ok:true}
+ }catch(e){providerFailure(e)}
 }
 export function makeBroker({store,defaultConnection,adapters}) {
   const current=async subject=>{
@@ -43,15 +60,15 @@ export function makeBroker({store,defaultConnection,adapters}) {
   }
   const providerModels=async(subject,ref,c)=>{
     let list
-    try { list=await adapters[c.provider].models(c.key) }
-    catch { fail('provider_unavailable') }
+    try { list=await adapterModels(c,adapters) }
+    catch(e) { providerFailure(e) }
     await checked(subject,ref)
     return list.map(m=>({id:m.id}))
   }
   return Object.freeze({
     metadata:async subject=>safe(await current(subject)),
     async connect(subject,value) {
-      if(!exact(value,['provider','key']) || typeof value.provider!=='string' || !Object.hasOwn(adapters,value.provider)
+      if(!exact(value,['provider','key']) || typeof value.provider!=='string' || value.provider==='openai-compat' || !Object.hasOwn(adapters,value.provider)
           || typeof value.key!=='string' || !/^[\x21-\x7e]{8,512}$/.test(value.key))fail('invalid_connection')
       const connection={provider:value.provider,key:value.key,ref:crypto.randomUUID()}
       await store.put(subject,connection)
@@ -64,8 +81,13 @@ export function makeBroker({store,defaultConnection,adapters}) {
     },
     async test(subject,ref){
       const c=await checked(subject,ref)
+      if(c.source==='default'){
+        const model=c.model??(await providerModels(subject,ref,c))[0]?.id
+        await verifyChatConnection({...c,model},adapters)
+        return {modelCount:1}
+      }
       const list=await providerModels(subject,ref,c)
-      return {modelCount:c.source==='default'?Number(c.model?list.some(m=>m.id===c.model):list.length>0):list.length}
+      return {modelCount:list.length}
     },
     async chat(subject,body){
       if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy'].includes(f))
@@ -87,10 +109,9 @@ export function makeBroker({store,defaultConnection,adapters}) {
         c=await checked(subject,body.ref)
       }
       try {
-        const adapter=adapters[c.provider]
         const allowTools=['local-vault-v1','local-vault-v2'].includes(body.toolPolicy)
         const expanded=body.toolPolicy==='local-vault-v2'
-        const reply=await adapter.chat(c.key,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true,expandedVaultTools:expanded}:{})})
+        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true,expandedVaultTools:expanded}:{})})
         if(typeof reply!=='string'){
           const lookup=allowTools?validVaultTool(reply,body.text,expanded):null
           if(!lookup)fail('provider_unavailable')
@@ -100,11 +121,11 @@ export function makeBroker({store,defaultConnection,adapters}) {
           ? 'Maksudmu pengeluaran harian, satu transaksi, atau angka lain? Kalau ada periode tertentu, sebutkan juga.'
           : 'Do you mean daily spending, one transaction, or another figure? Include the period if it matters.'
         // Never show off-topic, malformed, or unclassified model output.
-        const accepted=/^NEKO_FINANCE[ \t]*\r?\n([\s\S]+)$/.exec(reply)?.[1].trim()
+        const accepted=financeText(reply)
         if(!accepted)return financeOnlyReply(body.text)
         return shared?safeSharedReply(accepted,c,model,body.text):accepted
       }
-      catch { fail('provider_unavailable') }
+      catch(e) { providerFailure(e) }
     }
   })
 }

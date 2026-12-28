@@ -1,0 +1,83 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { handleNekoAi } from './runtime.mjs'
+const origin='https://fixture.invalid', a='11111111-1111-4111-8111-111111111111', b='22222222-2222-4222-8222-222222222222'
+const base='https://api.adacode.ai/v1', savedModel='deepseek-v4.1-flash'
+const updated='2026-12-28T12:38:15.921Z', expectedRef='admin-existing-'+Date.parse(updated)
+const env={NEKO_AI_ENABLED:'true',NEKO_AI_ORIGIN:origin,NEKO_AI_SUPABASE_URL:'https://fixture.supabase.co',NEKO_AI_SUPABASE_PUBLIC_KEY:'fixture-public',NEKO_AI_SUPABASE_SERVICE_KEY:'fixture-service',NEKO_AI_ENVELOPE_KEY:btoa('x'.repeat(32)),NEKO_AI_USE_EXISTING_GEMINI:'true'}
+function fixture(row={}){
+ const upstream=[],events=[],personal=new Map()
+ let denyQuota=false,providerStatus=200
+ const fetcher=async(url,init)=>{
+  const u=new URL(url);const headers=new Headers(init.headers),auth=headers.get('authorization')
+  if(u.pathname==='/auth/v1/user')return Response.json({id:auth==='Bearer fixture-admin'?a:b,email_confirmed_at:'ok',is_anonymous:false})
+  if(u.pathname==='/rest/v1/omniflow_admins'){events.push('admin-check');assert.equal(auth,'Bearer fixture-service');return Response.json(u.searchParams.get('user_id')==='eq.'+a?[{user_id:a}]:[])}
+  if(u.pathname==='/rest/v1/omniflow_llm_default'){events.push('read-default');assert.equal(auth,'Bearer fixture-service');return Response.json([{provider:'adacode',api_key:'fixture-old-key',model:savedModel,base_url:'https://api.mistral.ai/v1',updated_at:updated,...row}])}
+  if(u.pathname.startsWith('/rest/v1/rpc/neko_ai_')){
+    const data=JSON.parse(init.body);const action=u.pathname.split('neko_ai_').at(-1);events.push(action)
+    if(action==='get')return Response.json(personal.get(data.p_user)??null)
+    if(action==='put'){personal.set(data.p_user,{version:data.p_version,nonce:data.p_nonce,ciphertext:data.p_ciphertext});return Response.json(null)}
+    if(action==='charge')return Response.json(!denyQuota)
+  }
+  upstream.push({url,authorization:auth,body:JSON.parse(init.body??'{}')})
+  if(providerStatus!==200)return new Response('private error and fixture-old-key',{status:providerStatus,headers:{'Retry-After':'60'}})
+  return Response.json({choices:[{message:{content:'NEKO_FINANCE\nBuild an emergency fund.'},finish_reason:'stop'}]})
+ }
+ const use=(path,body,token='fixture-admin')=>handleNekoAi(new Request(origin+'/api/neko-ai/'+path,{
+  method:body===undefined?'GET':path==='connection'?'PUT':'POST',
+  headers:{authorization:'Bearer '+token,origin,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})
+ }),env,fetcher)
+ return {use,upstream,events,setStatus:n=>providerStatus=n,deny:()=>denyQuota=true}
+}
+const chat={ref:expectedRef,model:'nekopocket-default',text:'How do I build a budget?',policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v2'}
+const adminProbe={provider:'openai-compat',baseUrl:base,model:savedModel,key:null,expectedRef}
+test('legacy admin default exposes only alias and live chat calls the intended gateway',async()=>{
+ const f=fixture()
+ const meta=await(await f.use('connection')).json()
+ assert.deepEqual(meta,{source:'default',provider:null,model:'nekopocket-default',ref:expectedRef})
+ const c=await f.use('chat',chat)
+ assert.equal(c.status,200)
+ assert.deepEqual(await c.json(),{reply:'Build an emergency fund.'})
+ assert.equal(f.upstream.length,1)
+ assert.equal(f.upstream[0].url,base+'/chat/completions')
+ assert.equal(f.upstream[0].authorization,'Bearer fixture-old-key')
+ assert.equal(f.upstream[0].body.model,savedModel)
+ assert.equal(f.upstream[0].body.tools.length,2)
+})
+test('admin test uses same adapter, exact credential route, synthetic question and no output leakage',async()=>{
+ const f=fixture()
+ const r=await f.use('admin-test',adminProbe)
+ assert.equal(r.status,200)
+ assert.deepEqual(await r.json(),{ok:true})
+ assert.equal(f.upstream.length,1)
+ assert.equal(f.upstream[0].url,base+'/chat/completions')
+ assert.equal(f.upstream[0].body.model,savedModel)
+ assert.match(f.upstream[0].body.messages[1].content,/budget/i)
+ assert.equal(f.upstream[0].body.tools.length,2)
+ for(const bad of [{...adminProbe,baseUrl:'https://api.mistral.ai/v1'},{...adminProbe,expectedRef:'old'}]){
+   const rejected=await f.use('admin-test',bad);assert.ok([400,409].includes(rejected.status),rejected.status)
+ }
+ assert.equal(f.upstream.length,1)
+ const denied=await f.use('admin-test',{...adminProbe,key:'fixture-new-key'},'fixture-member')
+ assert.equal(denied.status,403);assert.equal(f.upstream.length,1)
+ const changed=await f.use('admin-test',{...adminProbe,baseUrl:'https://api.mistral.ai/v1',key:'fixture-new-key'})
+ assert.equal(changed.status,200);assert.equal(f.upstream.at(-1).authorization,'Bearer fixture-new-key')
+})
+test('invalid stored compatibility route fails closed; quota and provider errors stay distinct',async()=>{
+ const f=fixture({provider:'openai-compat',base_url:'https://127.0.0.1/v1'})
+ assert.equal((await(await f.use('connection')).json()).source,'off')
+ assert.equal(f.upstream.length,0)
+ const g=fixture();g.setStatus(429)
+ const r=await g.use('chat',chat)
+ assert.equal(r.status,429);assert.deepEqual(await r.json(),{error:'provider_rate_limited'})
+ assert.equal(g.upstream.length,1)
+ g.deny()
+ const result=await g.use('chat',chat)
+ assert.equal(result.status,429);assert.deepEqual(await result.json(),{error:'quota_reached'})
+ assert.equal(g.upstream.length,1)
+})
+test('personal provider API never accepts a platform compatibility credential',async()=>{
+ const f=fixture()
+ const r=await f.use('connection',{provider:'openai-compat',key:'fixture-personal'})
+ assert.equal(r.status,400);assert.equal(f.upstream.length,0)
+})

@@ -82,3 +82,36 @@ test('signed-in browser receives the configured admin model without a provider r
  assert.deepEqual(await r.json(),{source:'default',provider:null,model:'nekopocket-default',ref:'admin-existing-1797818400000'})
  assert.equal(paths.length,4)
 })
+
+test('admin test traverses same-origin proxy and exact edge CORS without returning keys',async()=>{
+ const paths=[]
+ const handler=makeEdgeHandler({origin,url:endpoint,publishableKey:'fixture-public',serviceKey:'fixture-service',enabled:true,reuseGemini:true},async(url,init)=>{
+  const u=new URL(url);paths.push(u.pathname)
+  if(u.pathname==='/auth/v1/user')return Response.json(identity)
+  if(u.pathname==='/rest/v1/omniflow_admins')return Response.json([{user_id:identity.id}])
+  if(u.pathname==='/rest/v1/omniflow_llm_default')return Response.json([{provider:'adacode',api_key:'fixture-key',base_url:'https://api.mistral.ai/v1',model:'deepseek-v4.1-flash',updated_at:'2026-12-21T02:00:00Z'}])
+  if(u.pathname==='/rest/v1/rpc/neko_ai_charge')return Response.json(true)
+  if(u.href==='https://api.adacode.ai/v1/chat/completions'){
+   assert.equal(init.headers.Authorization,'Bearer fixture-key')
+   assert.equal(JSON.parse(init.body).model,'deepseek-v4.1-flash')
+   return Response.json({choices:[{message:{content:'NEKO_FINANCE\nA budget plans spending.'}}]})
+  }
+  throw Error('Unexpected network request')
+ })
+ const input={provider:'openai-compat',baseUrl:'https://api.adacode.ai/v1',model:'deepseek-v4.1-flash',key:null,expectedRef:'admin-existing-1797818400000'}
+ const req=new Request(origin+'/api/neko-ai/admin-test',{method:'POST',headers:{origin,authorization:'Bearer fixture-account','content-type':'application/json'},body:JSON.stringify(input)})
+ const r=await proxyNekoAi(req,base,(url,init)=>handler(new Request(url,init)))
+ assert.equal(r.status,200)
+ assert.deepEqual(await r.json(),{ok:true})
+ assert.deepEqual(paths,['/auth/v1/user','/rest/v1/omniflow_admins','/rest/v1/omniflow_llm_default','/rest/v1/rpc/neko_ai_charge','/v1/chat/completions'])
+})
+
+test('explicit staging opts into its own default row and never production origin',async()=>{
+ const {edgeDeploymentConfig}=await import('./edge.mjs')
+ const stage='https://xhrggxsbugsjglsyqngx.supabase.co'
+ assert.deepEqual(edgeDeploymentConfig(endpoint,false,''),{enabled:true,origin,reuseGemini:true})
+ assert.deepEqual(edgeDeploymentConfig(stage,true,'https://qa-1.nekopocket-staging.pages.dev'),{enabled:true,origin:'https://qa-1.nekopocket-staging.pages.dev',reuseGemini:true})
+ for(const args of [[stage,false,'https://qa-1.nekopocket-staging.pages.dev'],[stage,true,origin],[stage,true,'https://evil.invalid'],['https://wrong.supabase.co',true,'https://qa-1.nekopocket-staging.pages.dev']]){
+   assert.equal(edgeDeploymentConfig(...args).enabled,false)
+ }
+})

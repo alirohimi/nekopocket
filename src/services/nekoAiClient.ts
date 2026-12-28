@@ -1,3 +1,4 @@
+import type { AdminAiProbe } from '../lib/platformAiConfig'
 import { cloudEndpoints, getSupabase } from './supabase'
 
 export type NekoProvider = 'openai' | 'claude' | 'gemini'
@@ -8,6 +9,19 @@ const route='/api/neko-ai'
 export class NekoAiQuotaError extends Error {
   readonly code = 'quota'
   constructor() { super('Cloud AI usage limit reached. On-device vault answers still work.'); this.name='NekoAiQuotaError' }
+}
+// Only locally defined messages, never arbitrary provider content.
+const providerErrors={
+  provider_rate_limited:'The AI provider rate limit was reached. Try again later.',
+  provider_auth_failed:'The AI provider rejected the API key. Check AI Configuration.',
+  provider_bad_request:'The AI model or endpoint configuration is unsupported. Check AI Configuration.',
+  provider_unconfirmed:'The AI request could not be confirmed. It was not sent again.',
+  provider_response_invalid:'The AI returned an unsupported response. Try again or check the model.',
+  provider_unavailable:'The AI provider is temporarily unavailable. Try again later.',
+  connection_changed:'The AI configuration changed. Refresh your connection and try again.',
+} as const
+export class NekoAiProviderError extends Error {
+  constructor(readonly code:keyof typeof providerErrors){super(providerErrors[code]);this.name='NekoAiProviderError'}
 }
 export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher:typeof fetch=fetch,
   gateway?:{url:string;publishableKey:string}) {
@@ -24,10 +38,16 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     }catch{
       throw new Error('The AI request could not be confirmed. It was not sent again.')
     }
-    if (response.status===429 && method==='POST' && path==='/chat') throw new NekoAiQuotaError()
-    if (!response.ok) throw new Error(method==='POST'&&path==='/chat'
-      ? 'The selected AI did not return an answer. Your message was not sent again.'
-      : 'The AI connection is unavailable. Try again or check Settings.')
+    if (!response.ok) {
+      let code:unknown
+      try{code=(await response.json() as {error?:unknown})?.error}catch{/* no raw body displayed */}
+      if(typeof code==='string'&&Object.prototype.hasOwnProperty.call(providerErrors,code))
+        throw new NekoAiProviderError(code as keyof typeof providerErrors)
+      if(response.status===429&&method==='POST')throw new NekoAiQuotaError()
+      throw new Error(method==='POST'&&path==='/chat'
+        ? 'The selected AI did not return an answer. Your message was not sent again.'
+        : 'The AI connection is unavailable. Try again or check Settings.')
+    }
     return await response.json() as T
   }
   return {
@@ -36,14 +56,17 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     disconnect:()=>request<NekoConnection>('/connection','DELETE'),
     models:()=>request<{ref:string,models:{id:string}[]}>('/models'),
     test:(ref:string)=>request<{modelCount:number}>('/test','POST',{ref}),
+    adminTest:(input:AdminAiProbe)=>request<{ok:boolean}>('/admin-test','POST',input),
     chat:(ref:string,model:string,text:string,vaultTools=false)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',...(vaultTools?{toolPolicy:'local-vault-v2'}:{})}),
   }
 }
 const supabaseConfig=cloudEndpoints()
-const officialProject='https://tewaulkfcrakeyedxunj.supabase.co'
-const officialGateway=supabaseConfig?.url.replace(/\/$/,'')===officialProject
-  ? {url:officialProject+'/functions/v1/neko-ai',publishableKey:supabaseConfig.anonKey}
-  : undefined
+export function officialNekoGateway(config?:{url:string;anonKey:string}|null){
+ const endpoint=config?.url.replace(/\/$/,'')
+ if(!config||!endpoint||!['https://tewaulkfcrakeyedxunj.supabase.co','https://xhrggxsbugsjglsyqngx.supabase.co'].includes(endpoint))return undefined
+ return {url:endpoint+'/functions/v1/neko-ai',publishableKey:config.anonKey}
+}
+const officialGateway=officialNekoGateway(supabaseConfig)
 
 export const nekoAiClient=makeNekoAiClient(async()=>{
   const supabase=getSupabase()

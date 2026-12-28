@@ -25,3 +25,10 @@ it('returns a safe typed quota error without retrying or exposing the upstream b
   await expect(api.chat('rev','model','Explain bonds')).rejects.toMatchObject({code:'quota',message:expect.stringContaining('usage limit')});
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('sends staging edge requests only to explicitly identified NekoPocket Supabase projects',async()=>{
+  const {officialNekoGateway}=await import('../src/services/nekoAiClient')
+  expect(officialNekoGateway({url:'https://xhrggxsbugsjglsyqngx.supabase.co',anonKey:'fixture-public'})).toEqual({url:'https://xhrggxsbugsjglsyqngx.supabase.co/functions/v1/neko-ai',publishableKey:'fixture-public'})
+  expect(officialNekoGateway({url:'https://tewaulkfcrakeyedxunj.supabase.co/',anonKey:'fixture-public'})?.url).toBe('https://tewaulkfcrakeyedxunj.supabase.co/functions/v1/neko-ai')
+  expect(officialNekoGateway({url:'https://other.supabase.co',anonKey:'fixture-public'})).toBeUndefined()
+})

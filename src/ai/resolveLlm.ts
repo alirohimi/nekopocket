@@ -2,6 +2,7 @@
 // Never fall back to a cloud model or restore a dormant vault key implicitly.
 
 import type { LLMConfig } from './categorize';
+import { displayPlatformConfig, validPlatformConfig } from '../lib/platformAiConfig';
 import type { LLMProvider } from '../domain/types';
 import type { LlmPolicyRow, DefaultLlmRow } from '../services/admin';
 
@@ -37,11 +38,14 @@ export function resolveLlmConfig(args: ResolveArgs): LLMConfig | null {
     const thinking = (['low', 'medium', 'high'] as const).includes(def.thinking as 'low')
       ? (def.thinking as 'low' | 'medium' | 'high')
       : 'medium';
+    const config=displayPlatformConfig(def);
+    if(config.provider==='none')return null;
+    if(config.provider==='openai-compat'&&!validPlatformConfig(config.provider,config.baseUrl,config.model))return null;
     return {
-      provider: def.provider,
+      provider: config.provider,
       apiKey: def.api_key,
       model: def.model?.trim() || undefined,
-      baseUrl: def.base_url?.trim() || undefined,
+      baseUrl: config.baseUrl || undefined,
       thinking,
     };
   }

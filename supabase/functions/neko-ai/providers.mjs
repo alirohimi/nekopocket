@@ -1,3 +1,4 @@
+import { canonicalCompatBase, compatibleModel } from './compat.mjs'
 import { financePrompt } from './prompt.mjs'
 import { vaultToolName, vaultToolDescription, vaultToolSchema, legacyVaultToolSchema, activityToolName, activityToolDescription, activityToolSchema, validVaultTool } from './vaultTool.mjs'
 
@@ -71,7 +72,43 @@ function pageCursor(next,seen){
   return next
 }
 
-export function makeProviderAdapters(fetcher=fetch){
+export function makeProviderAdapters(fetcher=fetch,{sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+  // Retry only an explicit transient status. Never retry a transport failure
+  // (the upstream may have accepted the POST), credential or validation error.
+  async function compatCall(base,path,key,body){
+    const url=canonicalCompatBase(base)
+    if(!url)throw Error('provider_bad_request')
+    const until=Date.now()+12000
+    for(let attempt=0;attempt<2;attempt++){
+      let response
+      try{
+        response=await fetcher(url+path,{
+          method:body===undefined?'GET':'POST',
+          headers:{Accept:'application/json',Authorization:'Bearer '+key,...(body===undefined?{}:{'Content-Type':'application/json'})},
+          redirect:'error',signal:AbortSignal.timeout(Math.max(1,until-Date.now())),
+          ...(body===undefined?{}:{body:JSON.stringify(body)}),
+        })
+      }catch{throw Error('provider_unconfirmed')}
+      if(response.redirected)throw Error('provider_bad_request')
+      if(response.ok){
+        try{return await jsonBody(response)}catch{throw Error('provider_response_invalid')}
+      }
+      const status=response.status
+      let wait=250+Math.floor(Math.random()*150)
+      const raw=response.headers.get('Retry-After')
+      if(raw!==null){
+        const ms=/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now()
+        if(Number.isFinite(ms))wait=Math.max(0,ms)
+      }
+      try{await response.body?.cancel()}catch{/* no upstream body is surfaced */}
+      if([429,502,503].includes(status)&&attempt===0&&wait<=2000&&Date.now()+wait+1000<until){await sleep(wait);continue}
+      if(status===429)throw Error('provider_rate_limited')
+      if(status===401||status===403)throw Error('provider_auth_failed')
+      if(status>=400&&status<500)throw Error('provider_bad_request')
+      throw Error('provider_unavailable')
+    }
+    unavailable()
+  }
   async function call(url,headers,body,signal){
     try{
       const response=await fetcher(url,{
@@ -85,6 +122,29 @@ export function makeProviderAdapters(fetcher=fetch){
     }catch{unavailable()}
   }
   return {
+    'openai-compat':{
+      async models(key,{baseUrl}={}){
+        const page=await compatCall(baseUrl,'/models',key)
+        return distinct(asList(page?.data).map(m=>m?.id).filter(compatibleModel))
+      },
+      async chat(key,id,text,{baseUrl,shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true}={}){
+        if(!compatibleModel(id))throw Error('provider_bad_request')
+        const output=await compatCall(baseUrl,'/chat/completions',key,{
+          model:id,max_tokens:maxChatOutput,
+          messages:[{role:'system',content:styles(shared,financeOnly)+(vaultTools?toolPrompt:'')},{role:'user',content:text}],
+          ...(vaultTools?{tools:toolDefinitions(expandedVaultTools).map(({schema,...tool})=>({type:'function',function:{...tool,parameters:schema}})),tool_choice:'auto'}:{})
+        })
+        const rows=output?.choices
+        if(!Array.isArray(rows)||rows.length!==1||!rows[0]?.message)throw Error('provider_response_invalid')
+        const message=rows[0].message
+        const calls=message.tool_calls??[]
+        if(!Array.isArray(calls)||calls.some(c=>c?.type!=='function'))throw Error('provider_response_invalid')
+        const tool=extractTool(calls.map(c=>({name:c?.function?.name,args:c?.function?.arguments})),vaultTools,text,expandedVaultTools)
+        if(tool)return tool
+        if(typeof message.content!=='string'||!message.content.trim())throw Error('provider_response_invalid')
+        return result([message.content],rows[0].finish_reason==='length')
+      },
+    },
     openai:{
       async models(key){
         const page=await call(openai+'/models',{Authorization:'Bearer '+key})
