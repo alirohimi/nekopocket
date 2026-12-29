@@ -76,3 +76,32 @@ it('executes only a validated model-selected ticker from the typed question',()=
  expect(marketPlanFromLookup(lookup,'How has CRWD performed?','MYR')?.assets).toEqual([{kind:'listed',symbol:'CRWD'}]);
  expect(marketPlanFromLookup(lookup,'How is my portfolio?','MYR')).toBeNull();
 });
+
+describe('contextual price-limit regression',()=>{
+ const first={role:'user',text:'I am planning to invest RM3000 in my monthly portfolio. How much to distribute, and should I buy BTC now or set a buy limit?'};
+ const follow={role:'user',text:'Whats the market price to set price limit?'};
+ const exact='I know but, i need exact price price to set';
+ it('keeps BTC and timing on the first elliptical price-limit question',()=>{
+  expect(resolveMarketPlan(follow.text,[first],'MYR')).toMatchObject({assets:[{kind:'crypto',symbol:'BTC',currency:'MYR'}],timing:true,history:true});
+ });
+ it('resolves a repeated clarification through previous follow-ups and provider errors',()=>{
+  const turns=[first,{role:'coach',text:'Market data: BTC price'},follow,{role:'coach',text:'Provider unavailable'},follow,{role:'coach',text:'What ticker?'},{role:'user',text:exact},{role:'coach',text:'I can only help with finance questions.'}];
+  const plan=resolveMarketPlan(exact,turns,'MYR');
+  expect(plan).toMatchObject({assets:[{kind:'crypto',symbol:'BTC',currency:'MYR'}],timing:true,history:true});
+ });
+ it('preserves explicit quote currency, but stops at a genuine new topic',()=>{
+  expect(resolveMarketPlan(follow.text,[{role:'user',text:'BTC price in USD'}],'MYR')?.assets[0]).toMatchObject({currency:'USD'});
+  expect(resolveMarketPlan(exact,[first,{role:'user',text:'How much did I spend on groceries?'},follow],'MYR')).toBeNull();
+  expect(resolveMarketPlan('I need the exact price of a laptop',[first],'MYR')).toBeNull();
+  expect(resolveMarketPlan(exact,[{role:'coach',text:'BTC price'}],'MYR')).toBeNull();
+ });
+ it('actually renders new numeric entry examples without inventing a quote',async()=>{
+  const p=resolveMarketPlan(exact,[first,follow],'MYR')!;
+  const results=await createMarketTools(async(url)=>url.includes('simple/price')?mockJson({bitcoin:{myr:200000,last_updated_at:now/1000}}):mockJson({prices:[]}),()=>now).run(p);
+  const answer=composeMarketAnswer(null,p,results);
+  expect(answer).toContain('196,000');
+  expect(answer).toContain('190,000');
+  expect(answer).toContain('CoinGecko');
+  expect(answer).toContain('not a forecast');
+ });
+});

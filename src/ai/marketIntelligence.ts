@@ -24,7 +24,13 @@ const marketCue=/\b(?:price|quote|market value|market price|market|trading|perfo
 const timingCue=/\b(?:buy|purchase|beli|entry|limit order|buy limit|market order|buy the dip|dca|market timing)\b/i;
 const entryCue=/\b(?:now|today|right away|immediately|limit|peak|dip|entry|market timing|when|sekarang|puncak|kapan|bertahap|dca)\b/i;
 const historicalCue=/\b(?:performance|trend|history|historical|drawdown|ath|all.time high|peak|dip|compare|return|7\s*(?:d|days?)|30\s*(?:d|days?)|month|week|last\s+\d+\s+days?|puncak|performa|riwayat|minggu|bulan|turun|naik)\b/i;
-const contextual=/^\s*(?:what(?:'s| is) |how much is |should I wait for |berapa |gimana )?(?:and |so |what about |how about |bagaimana dengan |kalau |kalo )?(?:the |its |it |that |this )?(?:last |next )?(?:price|quote|\d+\s*(?:days?|weeks?|months?)|past month|past week|30d|7d|performance|trend|drawdown|buy now|limit order|what price|at what price|how much|harga|kapan|sekarang|puncak)\b/i;
+// Only recognized, self-contained continuations may carry the preceding
+// market subject forward. Never scan through an unrelated user turn.
+const contextual=/^\s*(?:(?:what(?:['’]?s| is)|what about|how about|how much is|should I wait for|and|so|berapa|gimana|bagaimana dengan|kalau|kalo)\s+)?(?:the |its |it |that |this )?(?:last |next )?(?:market price|price|quote|\d+\s*(?:days?|weeks?|months?)|past month|past week|30d|7d|performance|trend|drawdown|buy now|limit order|what price|at what price|how much|harga|kapan|sekarang|puncak)(?:\s+(?:today|now|sekarang|hari ini|in (?:MYR|USD|IDR|SGD|EUR|GBP)))?\s*[?!.]*$/i;
+// Price-limit questions often omit both the instrument and the verb "buy".
+// Accept conversational repairs and common transcription/typing variants.
+const entryFollowup=/^\s*(?:i know(?:\s+but)?[,\s]+|but\s+|so\s+|okay[,\s]+)?(?:(?:what(?:['’]?s| is)|what|which|at what|i need|give me|tell me|berapa|tolong kasih)\s+)?(?:the |an )?(?:exact |current |market |buy |limit )*(?:price(?:\s+price)?|harga|buy limit|limit order|limit price|price limit)(?:\s+(?:should i|can i|to|for))?\s*(?:set(?:\s+(?:the\s+)?(?:buy\s+)?(?:price\s+limit|limit\s+price|limit(?:\s+order)?))?|pasang|untuk beli)(?:\s+(?:now|today|sekarang|in (?:MYR|USD|IDR|SGD|EUR|GBP)))?\s*[?!.]*$/i;
+const isContinuation=(q:string)=>contextual.test(q)||entryFollowup.test(q);
 const isId=(q:string)=>/\b(?:aku|saya|tolong|berapa|harga|gimana|bagaimana|sekarang|puncak|beli|rupiah|kurs)\b/i.test(q)&&!(/\b(?:what|how|should|my|i|price|buy)\b/i.test(q)&&!/\b(?:aku|saya|tolong|berapa|bagaimana|gimana)\b/i.test(q));
 const currencyFor=(q:string,base:string)=>{
  const explicit=/\b(?:in|to|dalam|ke|denominated in)\s+(MYR|IDR|USD|EUR|SGD|GBP|JPY|AUD|CAD|CHF|HKD|CNY|THB|PHP|INR|VND|KRW)\b/i.exec(q);
@@ -74,14 +80,26 @@ function assetsIn(q:string,base:string):Asset[]{
 }
 export function resolveMarketPlan(question:string,history:readonly Turn[]=[],base='USD'):MarketPlan|null{
  const q=question.trim();
- const timing=timingCue.test(q)&&entryCue.test(q);
+ const timing=(timingCue.test(q)&&entryCue.test(q))||entryFollowup.test(q);
  const historyWanted=timing||historicalCue.test(q);
- if(!marketCue.test(q)&&!timing&&!contextual.test(q))return null;
- // Read only the immediately preceding topic, not every old coin mentioned.
+ if(!marketCue.test(q)&&!timing&&!isContinuation(q))return null;
  let assets=assetsIn(q,base);
- if(!assets.length&&contextual.test(q)){
-  const last=[...history].reverse().find(t=>t.role==='user');
-  if(last&&marketCue.test(last.text))assets=assetsIn(last.text,base);
+ if(!assets.length&&isContinuation(q)){
+  // Resolve through a bounded chain of *user* continuations. A provider
+  // failure, generic reply, or model refusal cannot change the active topic.
+  const previous=history.filter(t=>t.role==='user').slice(-12).reverse();
+  for(const turn of previous){
+   const candidate=assetsIn(turn.text,base);
+   if(candidate.length){
+    if(marketCue.test(turn.text)||timingCue.test(turn.text)){
+     assets=candidate.map(asset=>asset.kind==='crypto'?{...asset,currency:currencyFor(q,asset.currency)}:asset);
+    }
+    break;
+   }
+   if(!isContinuation(turn.text))break;
+  }
+  // Do not guess which instrument a singular entry-level request means.
+  if(timing&&assets.length!==1)return null;
  }
  if(!assets.length)return null;
  return {assets:assets.slice(0,4),timing,history:historyWanted,id:isId(q),limited:assets.length>4};
