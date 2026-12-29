@@ -1,16 +1,15 @@
 // Read-only public market intelligence. The dispatcher accepts instruments and
 // currencies, not a user message or vault. Provider evidence is kept on-device.
 import type { EntryBudget } from './localCapitalDeployment';
+import { validMarketIntentTool } from '../../supabase/functions/neko-ai/marketIntentTool.mjs';
 import { validMarketTool } from '../../supabase/functions/neko-ai/marketTool.mjs';
 import { yahooChartUrl } from '../services/marketData';
+import { routeMarketConversation, type MarketAsset as Asset, type MarketPlan, type MarketTurn as Turn, type MarketDecision, type MarketSubject, type MarketOperation, type MarketReference } from './marketConversation';
+export type { MarketPlan,MarketSubject,MarketReference } from './marketConversation';
 
-type Turn = {role:string;text:string};
-type Asset = {kind:'crypto';symbol:string;id:string;currency:string}
- | {kind:'listed';symbol:string}
- | {kind:'fx';symbol:string;from:string;to:string};
-export type MarketPlan = {assets:Asset[]; timing:boolean; history:boolean; id:boolean; limited:boolean};
 type Quote = {price:number;currency:string;source:string;url:string;asOf:number;status:'recent'|'last-trade'|'stale'|'reference';change24h?:number;comparison?:'24h'|'previous close'};
-type History = {change7d?:number;change30d?:number;drawdown?:number;asOf:number;source:string};
+type ObservedRange={low:number;high:number;observations:number;from:number;to:number};
+type History = {change7d?:number;change30d?:number;drawdown?:number;range7d?:ObservedRange;range30d?:ObservedRange;asOf:number;source:string};
 export type MarketEvidence = {asset:Asset;quote?:Quote;history?:History};
 type Fetcher = (url:string,init?:RequestInit)=>Promise<Response>;
 const DAY=86_400_000;
@@ -20,17 +19,6 @@ const knownListed:Record<string,string>={CSPX:'CSPX.L',VWRA:'VWRA.L',VUAA:'VUAA.
 const historyListed=new Set([...Object.values(knownListed),'GC=F','^GSPC']);
 const currencySet=new Set(['USD','MYR','IDR','SGD','EUR','GBP','JPY','AUD','CAD','CHF','HKD','CNY','THB','PHP','INR','VND','KRW']);
 const names:Record<string,string>={'tesla':'TSLA','apple stock':'AAPL','apple shares':'AAPL','microsoft':'MSFT','nvidia':'NVDA','amazon stock':'AMZN','alphabet stock':'GOOGL','microstrategy':'MSTR','ishares core s&p 500':'CSPX.L'};
-const marketCue=/\b(?:price|quote|market value|market price|market|trading|performance|return|drawdown|all.time high|ath|peak|dip|limit order|buy limit|market order|buy now|buy it right away|buy right away|buy today|buy immediately|buy the dip|entry price|trend|change|up or down|how much|worth|live|current|today|latest|now|harga|pasar|puncak|turun|naik|sekarang|hari ini|kurs|nilai tukar|exchange rate|compare|bandingkan)\b/i;
-const timingCue=/\b(?:buy|purchase|beli|entry|limit order|buy limit|market order|buy the dip|dca|market timing)\b/i;
-const entryCue=/\b(?:now|today|right away|immediately|limit|peak|dip|entry|market timing|when|sekarang|puncak|kapan|bertahap|dca)\b/i;
-const historicalCue=/\b(?:performance|trend|history|historical|drawdown|ath|all.time high|peak|dip|compare|return|7\s*(?:d|days?)|30\s*(?:d|days?)|month|week|last\s+\d+\s+days?|puncak|performa|riwayat|minggu|bulan|turun|naik)\b/i;
-// Only recognized, self-contained continuations may carry the preceding
-// market subject forward. Never scan through an unrelated user turn.
-const contextual=/^\s*(?:(?:what(?:['’]?s| is)|what about|how about|how much is|should I wait for|and|so|berapa|gimana|bagaimana dengan|kalau|kalo)\s+)?(?:the |its |it |that |this )?(?:last |next )?(?:market price|price|quote|\d+\s*(?:days?|weeks?|months?)|past month|past week|30d|7d|performance|trend|drawdown|buy now|limit order|what price|at what price|how much|harga|kapan|sekarang|puncak)(?:\s+(?:today|now|sekarang|hari ini|in (?:MYR|USD|IDR|SGD|EUR|GBP)))?\s*[?!.]*$/i;
-// Price-limit questions often omit both the instrument and the verb "buy".
-// Accept conversational repairs and common transcription/typing variants.
-const entryFollowup=/^\s*(?:i know(?:\s+but)?[,\s]+|but\s+|so\s+|okay[,\s]+)?(?:(?:what(?:['’]?s| is)|what|which|at what|i need|give me|tell me|berapa|tolong kasih)\s+)?(?:the |an )?(?:exact |current |market |buy |limit )*(?:price(?:\s+price)?|harga|buy limit|limit order|limit price|price limit)(?:\s+(?:should i|can i|to|for))?\s*(?:set(?:\s+(?:the\s+)?(?:buy\s+)?(?:price\s+limit|limit\s+price|limit(?:\s+order)?))?|pasang|untuk beli)(?:\s+(?:now|today|sekarang|in (?:MYR|USD|IDR|SGD|EUR|GBP)))?\s*[?!.]*$/i;
-const isContinuation=(q:string)=>contextual.test(q)||entryFollowup.test(q);
 const isId=(q:string)=>/\b(?:aku|saya|tolong|berapa|harga|gimana|bagaimana|sekarang|puncak|beli|rupiah|kurs)\b/i.test(q)&&!(/\b(?:what|how|should|my|i|price|buy)\b/i.test(q)&&!/\b(?:aku|saya|tolong|berapa|bagaimana|gimana)\b/i.test(q));
 const currencyFor=(q:string,base:string)=>{
  const explicit=/\b(?:in|to|dalam|ke|denominated in)\s+(MYR|IDR|USD|EUR|SGD|GBP|JPY|AUD|CAD|CHF|HKD|CNY|THB|PHP|INR|VND|KRW)\b/i.exec(q);
@@ -67,6 +55,15 @@ function assetsIn(q:string,base:string):Asset[]{
   const symbol=/gold|emas|GC=F/i.test(m[0])?'GC=F':'^GSPC';
   matches.push({at:m.index!,asset:{kind:'listed',symbol}});
  }
+ // A typed ticker not in the curated registry can be safely queried
+ // only when the current text clearly identifies it as a market instrument.
+ // The feed must still return the exact same symbol. Never infer from holdings.
+ const unknown=[...q.matchAll(/\b[A-Z][A-Z0-9]{1,5}(?:\.(?:L|KL|SI|HK|TO|AX|DE|PA))?\b/g)]
+  .filter(m=>!matches.some(existing=>existing.at===m.index)&&!['US','UK','EU','MY','ID','GDP','CPI','PPI','PE','EPS','ROI','APR','APY','AI','API','DCA','ATH','ETF','ETFS','NASDAQ','NYSE','BUY','SELL','PRICE','MYR','USD','IDR','RM','RP','BTCMYR','BTCUSD'].includes(m[0])
+   &&!!validMarketTool({name:'read_public_market',args:{symbol:m[0],currency:'default',detail:'quote'}},q));
+ if(unknown.length===1&&/\b(?:stock|shares|ticker|saham|equity|etf|market price|quote|price|performance|performed|return)\b/i.test(q)){
+  const m=unknown[0];matches.push({at:m.index!,asset:{kind:'listed',symbol:m[0]}});
+ }
  // Prefer expressly named gold ETF over reference futures for same request.
  const hasNamedFund=matches.some(m=>m.asset.symbol==='CSPX.L');
  const hasMetalEtf=matches.some(m=>['GLD','GLDM'].includes(m.asset.symbol));
@@ -78,31 +75,30 @@ function assetsIn(q:string,base:string):Asset[]{
   if(seen.has(key))return false;seen.add(key);return true;
  }).map(m=>m.asset);
 }
+function subjectFromValidatedTool(subject:unknown,question:string,base:string):Asset|null {
+ const call=validMarketTool({name:'read_public_market',args:subject},question);
+ if(!call)return null;
+ const {symbol,currency}=call.args;
+ const cur=currency==='default'?base:currency;
+ return cryptos[symbol]?{kind:'crypto',symbol,id:cryptos[symbol],currency:currencySet.has(cur)?cur:'USD'}:{kind:'listed',symbol:knownListed[symbol]??symbol};
+}
+export function resolveMarketDecision(question:string,history:readonly Turn[]=[],base='USD',semantic?:MarketOperation):MarketDecision{
+ return routeMarketConversation(question,history,base,assetsIn,isId,subjectFromValidatedTool,semantic);
+}
+export function resolveMarketReferenceLookup(lookup:unknown,question:string,history:readonly Turn[],base='USD'):MarketDecision|null{
+ const intent=validMarketIntentTool(lookup);
+ if(!intent)return null;
+ return resolveMarketDecision(question,history,base,intent.args.operation);
+}
+export function marketReferenceFromLookup(lookup:unknown):MarketReference|undefined{
+ return validMarketIntentTool(lookup)?.args;
+}
+export function marketSubjectFromLookup(lookup:unknown,question:string):MarketSubject|undefined{
+ return validMarketTool(lookup,question)?.args;
+}
 export function resolveMarketPlan(question:string,history:readonly Turn[]=[],base='USD'):MarketPlan|null{
- const q=question.trim();
- const timing=(timingCue.test(q)&&entryCue.test(q))||entryFollowup.test(q);
- const historyWanted=timing||historicalCue.test(q);
- if(!marketCue.test(q)&&!timing&&!isContinuation(q))return null;
- let assets=assetsIn(q,base);
- if(!assets.length&&isContinuation(q)){
-  // Resolve through a bounded chain of *user* continuations. A provider
-  // failure, generic reply, or model refusal cannot change the active topic.
-  const previous=history.filter(t=>t.role==='user').slice(-12).reverse();
-  for(const turn of previous){
-   const candidate=assetsIn(turn.text,base);
-   if(candidate.length){
-    if(marketCue.test(turn.text)||timingCue.test(turn.text)){
-     assets=candidate.map(asset=>asset.kind==='crypto'?{...asset,currency:currencyFor(q,asset.currency)}:asset);
-    }
-    break;
-   }
-   if(!isContinuation(turn.text))break;
-  }
-  // Do not guess which instrument a singular entry-level request means.
-  if(timing&&assets.length!==1)return null;
- }
- if(!assets.length)return null;
- return {assets:assets.slice(0,4),timing,history:historyWanted,id:isId(q),limited:assets.length>4};
+ const result=resolveMarketDecision(question,history,base);
+ return result.kind==='market'?result.plan:null;
 }
 /** Validate the selected model tool locally too: only a public ticker taken
  * from the typed question is eligible; no model-chosen URL or private query. */
@@ -135,7 +131,14 @@ function priceHistory(value:unknown,q:Quote,now:number):History|undefined{
  const coverage=span.length>1&&span[0][0]<=at-(q.source==='Yahoo Finance'?27:29)*DAY;
  const last=points[points.length-1]!;
  if(last[0]<at-(q.source==='Yahoo Finance'?3*DAY:DAY))return;
- return {change7d:change(7),change30d:change(30),drawdown:coverage&&peak?100*(q.price/peak-1):undefined,asOf:at,source:q.source};
+ const observed=(days:number):ObservedRange|undefined=>{
+    const window=points.filter(p=>p[0]>=at-days*DAY&&p[0]<=at);
+    const tolerance=q.source==='Yahoo Finance'?3*DAY:DAY;
+    if(window.length<3||window[0][0]>at-days*DAY+tolerance||window[window.length-1][0]<at-tolerance)return undefined;
+    const values=window.map(p=>p[1]);
+    return {low:Math.min(q.price,...values),high:Math.max(q.price,...values),observations:window.length,from:window[0][0],to:at};
+  };
+  return {change7d:change(7),change30d:change(30),drawdown:coverage&&peak?100*(q.price/peak-1):undefined,range7d:observed(7),range30d:observed(30),asOf:at,source:q.source};
 }
 export function createMarketTools(fetcher:Fetcher=(u,i)=>fetch(u,i),clock=Date.now){
  const cache=new Map<string,{result:MarketEvidence;checked:number}>();
@@ -193,13 +196,13 @@ export function createMarketTools(fetcher:Fetcher=(u,i)=>fetch(u,i),clock=Date.n
   // never silently convert another currency or call it an exchange fill.
   try{
    const {quote}=await yahoo(a.symbol+'-'+a.currency,now);
-   if(quote?.currency===a.currency)return {asset:a,quote};
+   if(quote?.currency===a.currency)return {asset:a,quote:{...quote,status:statusFor(quote.asOf,now,'crypto')}};
   }catch{/* no alternative */}
   return {asset:a};
  };
  const execute=(a:Asset,history:boolean)=>{
   const key=JSON.stringify([a,history]),now=clock(),hit=cache.get(key);
-  if(hit&&now-hit.checked<30_000){const q=hit.result.quote;return Promise.resolve({...hit.result,quote:q?{...q,status:statusFor(q.asOf,now,q.source==='Yahoo Finance'?'listed':a.kind)}:undefined});}
+  if(hit&&now-hit.checked<30_000){const q=hit.result.quote;return Promise.resolve({...hit.result,quote:q?{...q,status:statusFor(q.asOf,now,a.kind)}:undefined});}
   const active=inflight.get(key);if(active)return active;
   const promise=load(a,history).then(result=>{
    if(cache.size>=64)cache.delete(cache.keys().next().value!);
@@ -230,6 +233,9 @@ export function renderMarketEvidence(plan:MarketPlan,results:readonly MarketEvid
   if(r.history&&q.status!=='stale'){
    const h=r.history;const parts=[h.change7d===undefined?'':'7d '+percent(h.change7d),h.change30d===undefined?'':'30d '+percent(h.change30d),h.drawdown===undefined?'':(id?'dari puncak 30 hari ':'from observed 30d high ')+percent(h.drawdown)].filter(Boolean);
    if(parts.length)s+='\n  '+parts.join(' · ')+'.';
+   for(const [days,range] of [[7,h.range7d],[30,h.range30d]] as const){
+    if(range)s+='\n  '+(id?'Rentang harga teramati ':'Observed sampled '+days+'-day range: ')+(id?days+' hari: ':'')+money(range.low,q.currency,id)+' – '+money(range.high,q.currency,id)+' ('+range.observations+' '+(id?'sampel':'samples')+').';
+   }
   }
   if(plan.history&&(!r.history||r.history.change30d===undefined))s+='\n  '+(id?'Riwayat 30 hari belum terverifikasi.':'30-day history not verified.');
   return s;
@@ -238,21 +244,31 @@ export function renderMarketEvidence(plan:MarketPlan,results:readonly MarketEvid
  return lines.join('\n\n');
 }
 function entryAnalysis(plan:MarketPlan,results:readonly MarketEvidence[],alreadyExplained=false,budget?:EntryBudget){
- const id=plan.id;const q=results.length===1?results[0].quote:undefined;
+ const id=plan.id;const selected=plan.entrySymbol?results.find(r=>r.asset.symbol===plan.entrySymbol):results.length===1?results[0]:undefined;const q=selected?.quote;
  if(!plan.timing)return '';
  const basic=alreadyExplained?'':id?'Tidak ada cara memastikan harga puncak: DCA mengurangi risiko satu titik masuk; limit order mengontrol harga maksimum tetapi mungkin tidak terisi.':'There is no reliable way to identify the peak in advance. DCA reduces reliance on one entry point; a limit order controls your maximum price but may not fill.';
  if(!q||q.status!=='recent')return [basic,(id?'Tanpa harga terkini yang terverifikasi, aku tidak akan menghitung level limit.':'Without a verified recent quote, I would not calculate limit levels.')].filter(Boolean).join(' ');
  // Explicitly hypothetical levels, not forecasts or price targets.
  const choices=[.02,.05].map(n=>q.price*(1-n));
- const btc=results[0]?.asset.kind==='crypto'&&results[0].asset.symbol==='BTC'&&budget?.currency===q.currency?budget.bitcoin:null;
+ const range=selected?.history?.range7d;
+ const measured=range&&range.low<q.price?range.low:undefined;
+ const further=selected?.history?.range30d?.low;
+ const deep=further!==undefined&&further<q.price&&further< (measured??choices[0])?further:undefined;
+ const observedLevels=measured===undefined?'':(id
+  ?'\n\nLevel berbasis data: harga terendah sampel 7 hari **'+money(measured,q.currency,id)+'**'+(deep!==undefined?'; terendah 30 hari **'+money(deep,q.currency,id)+'**':'')+'. Ini harga historis teramati, bukan jaminan support atau harga yang akan tercapai.'
+  :'\n\nData-based reference levels: observed 7-day low **'+money(measured,q.currency,id)+'**'+(deep!==undefined?'; observed 30-day low **'+money(deep,q.currency,id)+'**':'')+'. These are sampled historical prices, not verified future support or guaranteed fills.');
+
+ const btc=selected?.asset.kind==='crypto'&&selected.asset.symbol==='BTC'&&budget?.currency===q.currency?budget.bitcoin:null;
  const size=btc!=null&&btc>0?(id?'\n\nPada harga referensi, alokasi BTC '+money(btc,q.currency,id)+' setara sekitar **':'\n\nAt this reference price, your '+money(btc,q.currency,id)+' BTC allocation corresponds to approximately **')+new Intl.NumberFormat(id?'id-ID':'en-US',{maximumFractionDigits:8}).format(btc/q.price)+' BTC** '+(id?'sebelum biaya dan spread.':'before fees and spread.'):'';
- return (basic?basic+'\n\n':'')+(id?'Contoh simulasi (bukan prediksi): 2% di bawah referensi adalah **':'Illustrative scenario, not a forecast: 2% below the reference is **')+money(choices[0],q.currency,id)+'**; 5% '+(id?'di bawahnya adalah **':'below is **')+money(choices[1],q.currency,id)+'**. '+(id?'Harga mungkin naik tanpa order terisi. Tidak ada jaminan ini titik masuk yang lebih baik.':'Price may rise without either order filling. There is no guarantee these are better entry points.')+size;
+ return (id?'Contoh simulasi (bukan prediksi): 2% di bawah referensi adalah **':'Illustrative scenario, not a forecast: 2% below the reference is **')+money(choices[0],q.currency,id)+'**; 5% '+(id?'di bawahnya adalah **':'below is **')+money(choices[1],q.currency,id)+'**. '+(id?'Harga mungkin naik tanpa order terisi. Tidak ada jaminan ini titik masuk yang lebih baik.':'Price may rise without either order filling. There is no guarantee these are better entry points.')+observedLevels+size+(basic?'\n\n'+basic:'');
 }
 export function composeMarketAnswer(local:string|null,plan:MarketPlan,results:readonly MarketEvidence[],budget?:EntryBudget):string{
  const evidence=renderMarketEvidence(plan,results);
- const analysis=entryAnalysis(plan,results,!!local&&/market order|limit order/i.test(local),budget);
+ const genericEntry=/\*\*(?:Entry strategy: buy now or use a limit order\?|Strategi masuk: beli sekarang atau limit order\?)\*\*/i;
+ const retained=plan.timing?local?.split(genericEntry)[0]:local;
+ const analysis=entryAnalysis(plan,results,!!retained&&/market order|limit order/i.test(retained),budget);
  // Omit the obsolete "I do not have a live quote" line from the prior
  // deterministic timing renderer only when actual tool evidence replaces it.
- const base=local?.replace(/(?:Aku tidak punya harga pasar|I do not have a live)[^\n]*$/gm,'').trim()??'';
+ const base=retained?.replace(/(?:Aku tidak punya harga pasar|I do not have a live)[^\n]*$/gm,'').trim()??'';
  return [base,plan.id?'**Data pasar**':'**Market data**',evidence,analysis].filter(Boolean).join('\n\n');
 }

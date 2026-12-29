@@ -19,3 +19,14 @@ it('keeps default wire payload exactly text-only; only explicit opt in adds hist
  await c.chat('ref','model','Why?',true,{history:h,confirmed:true});
  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toMatchObject({policy:'text-only-v1',history:h,historyPolicy:'explicit-cloud-history-v1'});
 });
+
+it('semantic routing protocol has no implicit context fields and preserves older explicit consent',async()=>{
+ const f=vi.fn(async (_:RequestInfo|URL,__?:RequestInit)=>Response.json({reply:'ok'}));
+ const c=makeNekoAiClient(async()=> 'token',f);
+ await c.chat('ref','model','Where would you put it?',true,undefined,false,true);
+ const body=JSON.parse(String(f.mock.calls[0][1]?.body));
+ expect(body).toEqual({ref:'ref',model:'model',text:'Where would you put it?',allowSend:true,policy:'text-only-v1',toolPolicy:'local-vault-v4'});
+ const h=[{role:'user' as const,text:'Inflation?'},{role:'assistant' as const,text:'General answer'}];
+ await c.chat('ref','model','Why?',true,{history:h,confirmed:true},true,true);
+ expect(JSON.parse(String(f.mock.calls[1][1]?.body))).toMatchObject({toolPolicy:'local-vault-v3',history:h,historyPolicy:'explicit-cloud-history-v1'});
+});

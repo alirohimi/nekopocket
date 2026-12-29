@@ -7,7 +7,7 @@ const updated='2026-12-28T12:38:15.921Z', expectedRef='admin-existing-'+Date.par
 const env={NEKO_AI_ENABLED:'true',NEKO_AI_ORIGIN:origin,NEKO_AI_SUPABASE_URL:'https://fixture.supabase.co',NEKO_AI_SUPABASE_PUBLIC_KEY:'fixture-public',NEKO_AI_SUPABASE_SERVICE_KEY:'fixture-service',NEKO_AI_ENVELOPE_KEY:btoa('x'.repeat(32)),NEKO_AI_USE_EXISTING_GEMINI:'true'}
 function fixture(row={}){
  const upstream=[],events=[],personal=new Map()
- let denyQuota=false,providerStatus=200
+ let denyQuota=false,providerStatus=200,toolResponse=null
  const fetcher=async(url,init)=>{
   const u=new URL(url);const headers=new Headers(init.headers),auth=headers.get('authorization')
   if(u.pathname==='/auth/v1/user')return Response.json({id:auth==='Bearer fixture-admin'?a:b,email_confirmed_at:'ok',is_anonymous:false})
@@ -21,13 +21,14 @@ function fixture(row={}){
   }
   upstream.push({url,authorization:auth,body:JSON.parse(init.body??'{}')})
   if(providerStatus!==200)return new Response('private error and fixture-old-key',{status:providerStatus,headers:{'Retry-After':'60'}})
+  if(toolResponse)return Response.json({choices:[{message:{tool_calls:[{type:'function',function:{name:toolResponse.name,arguments:JSON.stringify(toolResponse.args)}}]},finish_reason:'tool_calls'}]})
   return Response.json({choices:[{message:{content:'NEKO_FINANCE\nBuild an emergency fund.'},finish_reason:'stop'}]})
  }
  const use=(path,body,token='fixture-admin')=>handleNekoAi(new Request(origin+'/api/neko-ai/'+path,{
   method:body===undefined?'GET':path==='connection'?'PUT':'POST',
   headers:{authorization:'Bearer '+token,origin,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})
  }),env,fetcher)
- return {use,upstream,events,setStatus:n=>providerStatus=n,deny:()=>denyQuota=true}
+ return {use,upstream,events,setStatus:n=>providerStatus=n,deny:()=>denyQuota=true,setTool:value=>toolResponse=value}
 }
 const chat={ref:expectedRef,model:'nekopocket-default',text:'How do I build a budget?',policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v2'}
 const adminProbe={provider:'openai-compat',baseUrl:base,model:savedModel,key:null,expectedRef}
@@ -91,4 +92,35 @@ test('v3 tool opt-in retains quota and text-only boundary',async()=>{
  assert.equal(f.upstream[0].body.messages.at(-1).content,'How has CRWD performed?')
  assert.equal((await f.use('chat',{...chat,toolPolicy:'local-vault-v3',portfolio:{amount:100}})).status,400)
  assert.equal(f.upstream.length,1)
+})
+
+test('v4 semantic routing sends current typed message only; rejects private context fields',async()=>{
+ const f=fixture()
+ const r=await f.use('chat',{...chat,text:'Where would you put it?',toolPolicy:'local-vault-v4'})
+ assert.equal(r.status,200)
+ assert.equal(f.upstream.length,1)
+ assert.equal(f.upstream[0].body.messages.length,2)
+ assert.equal(f.upstream[0].body.messages.at(-1).content,'Where would you put it?')
+ assert.equal(f.upstream[0].body.tools.length,4)
+ assert.ok(f.upstream[0].body.tools.some(t=>t.function.name==='resolve_market_reference'))
+ assert.equal((await f.use('chat',{...chat,toolPolicy:'local-vault-v4',marketSubject:{symbol:'BTC',balance:50}})).status,400)
+ assert.equal(f.upstream.length,1)
+})
+
+test('v4 authenticated runtime returns only the semantic descriptor and rejects it for old protocol or invalid payload',async()=>{
+ const f=fixture()
+ const descriptor={name:'resolve_market_reference',args:{reference:'active',operation:'entry'}}
+ f.setTool(descriptor)
+ const request={...chat,text:'Where would you put it?',toolPolicy:'local-vault-v4'}
+ const r=await f.use('chat',request)
+ assert.equal(r.status,200)
+ assert.deepEqual(await r.json(),{lookup:descriptor})
+ assert.equal(f.upstream[0].body.messages.length,2)
+ const old=await f.use('chat',{...request,toolPolicy:'local-vault-v3'})
+ assert.equal(old.status,502)
+ f.setTool({...descriptor,args:{...descriptor.args,asset:'BTC'}})
+ assert.equal((await f.use('chat',request)).status,502)
+ const before=f.upstream.length
+ assert.equal((await f.use('chat',{...request,historyPolicy:'explicit-cloud-history-v1',history:[{role:'user',text:'BTC'},{role:'assistant',text:'private details'}]})).status,400)
+ assert.equal(f.upstream.length,before)
 })

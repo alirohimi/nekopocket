@@ -58,7 +58,7 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     models:()=>request<{ref:string,models:{id:string}[]}>('/models'),
     test:(ref:string)=>request<{modelCount:number}>('/test','POST',{ref}),
     adminTest:(input:AdminAiProbe)=>request<{ok:boolean}>('/admin-test','POST',input),
-    chat:(ref:string,model:string,text:string,vaultTools=false,context?:{history:CloudTurn[];confirmed:true},marketTools=false)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',...(vaultTools?{toolPolicy:marketTools?'local-vault-v3':'local-vault-v2'}:{}),...(context?.confirmed===true&&context.history.length?{history:context.history,historyPolicy:'explicit-cloud-history-v1'}:{})}),
+    chat:(ref:string,model:string,text:string,vaultTools=false,context?:{history:CloudTurn[];confirmed:true},marketTools=false,semanticMarket=false)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',...(vaultTools?{toolPolicy:semanticMarket&&!context?.history.length?'local-vault-v4':marketTools?'local-vault-v3':'local-vault-v2'}:{}),...(context?.confirmed===true&&context.history.length?{history:context.history,historyPolicy:'explicit-cloud-history-v1'}:{})}),
   }
 }
 const supabaseConfig=cloudEndpoints()

@@ -637,6 +637,10 @@ export interface CoachMessage {
   source?: 'llm' | 'rules' | 'system';
   /** Only successful cloud-only message pairs are eligible for explicit, reviewed context sharing. */
   cloudConversationRef?: string;
+  /** Validated public lookup descriptors are local-only thread memory.
+   * Unlike cloudConversationRef, these never make a turn shareable. */
+  marketSubject?: {symbol:string;currency:string;detail:'quote'|'history'|'timing'};
+  marketIntent?: {reference:'active';operation:'quote'|'history'|'entry'};
   at: number;
 }
 

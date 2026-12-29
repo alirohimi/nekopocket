@@ -171,8 +171,8 @@ export async function handleNekoAi(request,env,fetcher=fetch,readEnvelope=()=>en
      const fields=['ref','model','text','allowSend','policy']
      const history=value&&validatedCloudHistory(value)
      const knownFields=[...fields,...(Object.hasOwn(value??{},'toolPolicy')?['toolPolicy']:[]),...(history?.length?['history','historyPolicy']:[])]
-     const toolRequest=!Object.hasOwn(value??{},'toolPolicy')||['local-vault-v1','local-vault-v2','local-vault-v3'].includes(value.toolPolicy)
-     if((!exact(value,knownFields)||!toolRequest||history===null)||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
+     const toolRequest=!Object.hasOwn(value??{},'toolPolicy')||['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4'].includes(value.toolPolicy)
+     if((!exact(value,knownFields)||!toolRequest||history===null||(value.toolPolicy==='local-vault-v4'&&history?.length))||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
         ||!value.text.trim()||value.text.length>4000)err(400,'invalid_message')
      if(value.allowSend!==true||value.policy!=='text-only-v1')err(428,'consent_required')
      const connection=await broker.metadata(subject)

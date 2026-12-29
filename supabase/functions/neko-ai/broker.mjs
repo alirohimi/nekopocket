@@ -1,3 +1,4 @@
+import { validMarketIntentTool } from './marketIntentTool.mjs'
 import { validMarketTool } from './marketTool.mjs'
 import { validatedCloudHistory } from './cloudContext.mjs'
 import { validVaultTool } from './vaultTool.mjs'
@@ -95,10 +96,10 @@ export function makeBroker({store,defaultConnection,adapters}) {
       if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
-      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3'].includes(body.toolPolicy))fail('invalid_message')
+      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4'].includes(body.toolPolicy))fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       const history=validatedCloudHistory(body)
-      if(history===null)fail('invalid_message')
+      if(history===null||(body.toolPolicy==='local-vault-v4'&&history.length))fail('invalid_message')
       let c=await checked(subject,body.ref)
       const shared=c.source==='default'
       let model=body.model
@@ -113,12 +114,13 @@ export function makeBroker({store,defaultConnection,adapters}) {
         c=await checked(subject,body.ref)
       }
       try {
-        const allowTools=['local-vault-v1','local-vault-v2','local-vault-v3'].includes(body.toolPolicy)
+        const allowTools=['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4'].includes(body.toolPolicy)
         const expanded=body.toolPolicy!=='local-vault-v1'
-        const market=body.toolPolicy==='local-vault-v3'
-        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{})}:{})})
+        const semantic=body.toolPolicy==='local-vault-v4'
+        const market=body.toolPolicy==='local-vault-v3'||semantic
+        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
         if(typeof reply!=='string'){
-          const lookup=allowTools?((market?validMarketTool(reply,body.text):null)??validVaultTool(reply,body.text,expanded)):null
+          const lookup=allowTools?((semantic?validMarketIntentTool(reply):null)??(market?validMarketTool(reply,body.text):null)??validVaultTool(reply,body.text,expanded)):null
           if(!lookup)fail('provider_unavailable')
           return lookup
         }

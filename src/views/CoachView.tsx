@@ -1,5 +1,6 @@
 import { capitalDeploymentRequest, deploymentMarketBudget } from '../ai/localCapitalDeployment';
-import { resolveMarketPlan, marketPlanFromLookup, mayNeedMarketTool, marketTools, composeMarketAnswer } from '../ai/marketIntelligence';
+import { resolveMarketDecision, marketPlanFromLookup, mayNeedMarketTool, marketTools, composeMarketAnswer, resolveMarketReferenceLookup, marketReferenceFromLookup, marketSubjectFromLookup } from '../ai/marketIntelligence';
+import { routeCoachMarket, contextualCloudReply, type CoachRoute } from '../ai/coachMarketRouter';
 import { buildShareableCloudHistory } from '../ai/coachCloudContext';
 import { answerFinanceInsight, financeInsightIntent } from '../ai/financeInsights';
 import { answerInvestorCouncil } from '../ai/investorCouncil';
@@ -583,10 +584,14 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const councilAnswer=img?null:answerInvestorCouncil(q,ctx);
     const localAnswer=img || (!privateNekoAi && localVaultIntent(q,coachMessages)!=='capitalDeployment') ? null : answerVaultQuestion(q, ctx, now, coachMessages);
     const vaultAnswer=memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer;
-    const marketPlan=img?null:resolveMarketPlan(q,coachMessages,ctx.prefs.baseCurrency);
+    let route:CoachRoute=img?{kind:'cloud',hasActiveMarket:false}:routeCoachMarket(q,coachMessages,ctx.prefs.baseCurrency,vaultAnswer);
+    const marketPlan=route.kind==='market'?route.plan:null;
     const priorHistory=historyApproved&&draft.trim()===q?shareableHistory:[];
-    const cloudPairRef=privateNekoAi&&vaultAnswer===null&&!marketPlan&&cloudScope?cloudScope:undefined;
-    if(privateNekoAi && vaultAnswer === null && !marketPlan){
+    if(privateNekoAi&&route.kind==='cloud'&&route.hasActiveMarket&&(!privateCurrent?.connection.ref||!selectedModel||!accountId)){
+      route={kind:'local',answer:route.clarification??'Which market detail would you like to check?'};
+    }
+    const cloudPairRef=privateNekoAi&&route.kind==='cloud'&&cloudScope?cloudScope:undefined;
+    if(privateNekoAi && route.kind==='cloud'){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
       if(!ref||!selectedModel||!accountId){toast('The AI connection is unavailable right now. Try again in a moment.','err');return;}
@@ -606,7 +611,12 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     setPendingAction(null);
     if (expenseImage) setExpenseReview(null);
     store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, ...(cloudPairRef?{cloudConversationRef:cloudPairRef}:{}), at: Date.now() });
-    if(marketPlan){
+    if(route.kind==='clarify'){
+      setConsent(null);
+      store.pushCoachMessageTo(threadId,{role:'coach',text:route.message,source:'rules',at:Date.now()});
+      return;
+    }
+    if(route.kind==='market'&&marketPlan){
       const subject=accountId;
       setConsent(null);
       store.markCoachPending(threadId);
@@ -616,8 +626,11 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         if(!active?.context||active.subject!==subject)return;
         // Recompute local facts using the active vault, not the captured old
         // account. Market tools never receive this context or its contents.
-        const currentLocal = memoryAnswer??(previous?.question?answerVaultQuestion(previous.question,active.context,Date.now(),previous.history??[]):null)??answerFinanceInsight(q,active.context,Date.now())??answerVaultQuestion(q,active.context,Date.now(),coachMessages)??councilAnswer;
-        const capital=capitalDeploymentRequest(previous?.question??q,previous?.history??coachMessages);
+        // A fresh compound request keeps its local calculation, but an entry
+        // follow-up should not repeat an old allocation table or generic advice.
+        const directCapital=capitalDeploymentRequest(q);
+        const currentLocal=answerVaultQuestion(q,active.context,Date.now(),[]);
+        const capital=directCapital??capitalDeploymentRequest(route.state.anchorQuestion??'');
         const budget=capital?deploymentMarketBudget(capital,active.context):undefined;
         store.pushCoachMessageTo(threadId,{role:'coach',text:composeMarketAnswer(currentLocal,marketPlan,evidence,budget),source:'rules',at:Date.now()});
       } catch {
@@ -627,9 +640,9 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       } finally {store.clearCoachPending(threadId);}
       return;
     }
-    if (vaultAnswer !== null) {
+    if (route.kind==='local') {
       setConsent(null);
-      store.pushCoachMessageTo(threadId, { role: 'coach', text: vaultAnswer, source: 'rules', at: Date.now() });
+      store.pushCoachMessageTo(threadId, { role: 'coach', text: route.answer, source: 'rules', at: Date.now() });
       return;
     }
     store.markCoachPending(threadId);
@@ -651,19 +664,28 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           }
         };
         try {
-          const answer = await nekoAiClient.chat(ref, selectedModel, q, true,priorHistory.length?{history:priorHistory,confirmed:true}:undefined,mayNeedMarketTool(q));
+          const answer = await nekoAiClient.chat(ref, selectedModel, q, true,priorHistory.length?{history:priorHistory,confirmed:true}:undefined,mayNeedMarketTool(q),route.kind==='cloud'&&route.hasActiveMarket);
           const active = activeVaultContext.current;
           if (active?.subject !== subject || !active.context) return;
           const toolRequested = answer.lookup !== undefined;
-          const selectedMarket=toolRequested?marketPlanFromLookup(answer.lookup,q,active.context.prefs.baseCurrency):null;
+          const localReferenceClarification=!toolRequested&&route.kind==='cloud'&&route.hasActiveMarket&&!priorHistory.length;
+          const semantic=toolRequested?resolveMarketReferenceLookup(answer.lookup,q,coachMessages,active.context.prefs.baseCurrency):null;
+          const selectedMarket=semantic?.kind==='market'?semantic.plan:toolRequested?marketPlanFromLookup(answer.lookup,q,active.context.prefs.baseCurrency):null;
           const marketEvidence=selectedMarket?await marketTools.run(selectedMarket):null;
           if(activeVaultContext.current?.subject!==subject||!activeVaultContext.current?.context)return;
-          const reply = selectedMarket&&marketEvidence?composeMarketAnswer(null,selectedMarket,marketEvidence):toolRequested
-            ? answerVaultTool(answer.lookup, q, activeVaultContext.current.context, Date.now())
-            : typeof answer.reply === 'string' ? answer.reply : null;
+          const currentVault=activeVaultContext.current.context;
+          const capital=semantic?.kind==='market'?capitalDeploymentRequest(semantic.state.anchorQuestion??''):null;
+          const budget=capital?deploymentMarketBudget(capital,currentVault):undefined;
+          const reply = selectedMarket&&marketEvidence?composeMarketAnswer(null,selectedMarket,marketEvidence,budget)
+            :semantic?.kind==='clarify'?semantic.message
+            :semantic?.kind==='none'?'I could not safely identify a market question. Please specify the asset and what you want to check.'
+            :toolRequested?answerVaultTool(answer.lookup,q,currentVault,Date.now())
+            :typeof answer.reply==='string'?contextualCloudReply(route,answer.reply,!!priorHistory.length):null;
           if (!reply) throw new Error('Unsupported response');
           recordPrivate('verified');
-          store.pushCoachMessageTo(threadId,{role:'coach',text:toolRequested?reply:attachCoachReadingIds(reply,publicFinanceReading(q).map(s=>s.id)),source:toolRequested?'rules':'system',...(!toolRequested&&cloudPairRef?{cloudConversationRef:cloudPairRef}:{}),at:Date.now()});
+          const marketSubject=selectedMarket?marketSubjectFromLookup(answer.lookup,q):undefined;
+          const marketIntent=semantic?.kind==='market'?marketReferenceFromLookup(answer.lookup):undefined;
+          store.pushCoachMessageTo(threadId,{role:'coach',text:toolRequested||localReferenceClarification?reply:attachCoachReadingIds(reply,publicFinanceReading(q).map(s=>s.id)),source:toolRequested||localReferenceClarification?'rules':'system',...(marketSubject?{marketSubject}:{}),...(marketIntent?{marketIntent}:{}),...(!toolRequested&&!localReferenceClarification&&cloudPairRef?{cloudConversationRef:cloudPairRef}:{}),at:Date.now()});
         } catch (error) {
           if(error instanceof NekoAiProviderError && error.code==='connection_changed')window.dispatchEvent(new Event('neko-ai-config-changed'));
           recordPrivate('failed', error instanceof NekoAiQuotaError);
@@ -716,8 +738,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       const id = /\b(?:saya|aku|kamu|berapa|tolong|cek|pengeluaran|keuangan|apakah)\b/i.test(q);
       store.pushCoachMessageTo(threadId, {
         role: 'coach',
-        text: quota ? (id ? 'Batas pemakaian AI cloud tercapai. Pertanyaan tentang vault yang didukung tetap bisa dijawab di perangkat.' : error.message)
-          : error instanceof NekoAiProviderError ? error.message : 'I couldn’t answer just now. Try sending your message again in a moment.',
+        text: (quota ? (id ? 'Batas pemakaian AI cloud tercapai. Pertanyaan tentang vault yang didukung tetap bisa dijawab di perangkat.' : error.message)
+          : error instanceof NekoAiProviderError ? error.message : 'I couldn’t answer just now. Try sending your message again in a moment.')+(route.kind==='cloud'&&route.hasActiveMarket&&route.clarification?'\n\n'+route.clarification:''),
         source: 'system',
         at: Date.now(),
       });
@@ -965,13 +987,13 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             </button>
           </div>
         </header>
-        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (!resolveMarketPlan(draft,coachMessages,ctx?.prefs.baseCurrency) && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
+        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
           <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
             Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.
           </label>}
 
-        {privateNekoAi && !attach && !!draft.trim() && shareableHistory.length>0 && !resolveMarketPlan(draft,coachMessages,ctx?.prefs.baseCurrency) && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
+        {privateNekoAi && !attach && !!draft.trim() && shareableHistory.length>0 && resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
           <details className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <summary>Continue with previous cloud conversation (optional)</summary>
             <p>Only these previously shared cloud turns can be included. Private vault answers and other chats are excluded.</p>
