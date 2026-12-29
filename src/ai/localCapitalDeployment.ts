@@ -4,8 +4,16 @@ import { formatMoney } from '../domain/enums';
 import type { CoachContext } from './coach';
 
 type Turn = {role:string;text:string};
-type Request = {amount:number|null;currency:string|null;ambiguous:boolean;monthly:boolean;id:boolean;explain?:boolean};
-const isID=(q:string)=>/\b(?:aku|saya|mau|ingin|tolong|berapa|bagaimana|gimana|investasi|setor|alokasi\w*|portofolio|kalau|rupiah|juta|ribu)\b/i.test(q);
+type Request = {amount:number|null;currency:string|null;ambiguous:boolean;monthly:boolean;id:boolean;explain?:boolean;otherQuestions?:readonly string[];entryOnly?:boolean};
+// Financial nouns and currency labels are not reliable language cues: English
+// speakers in Malaysia often type "portofolio", "ringgit", etc.
+const questionLanguage=(q:string):'id'|'en'|null=>{
+  const indonesian=(q.match(/\b(?:aku|saya|gue|gw|mau|ingin|tolong|berapa|bagaimana|gimana|kalau|kalo|kenapa|mengapa|beli|supaya|sebaiknya|setor|setoran|dana|juta|ribu|per bulan|tiap bulan)\b/gi)??[]).length;
+  const english=(q.match(/\b(?:i|im|i'm|my|me|want|planning|should|would|could|how|what|why|when|where|buy|deposit|around|right away|monthly|montly|please)\b/gi)??[]).length;
+  return indonesian>0&&indonesian>=english?'id':english>0?'en':null;
+};
+const isID=(q:string)=>questionLanguage(q)==='id';
+const followupLanguage=(q:string,prior:boolean)=>questionLanguage(q)===null?prior:isID(q);
 const deposit=/\b(?:deposit\w*|invest\w*|top[ -]?up|new money|new capital|add money|dca|setor\w*|modal|investasi|tambah dana|alokasi\w*)\b/i;
 const distribute=/\b(?:distribut\w*|split|allocat\w*|rebalanc\w*|divid\w*|where (?:should|can|to)|how (?:should|do|to) (?:i |we )?(?:put|invest)|port[of]olio|portofolio|bagi\w*|alokasi\w*|kemana|ke mana)\b/i;
 const personal=/\b(?:i|my|me|aku|saya|gue|gw|kami|mau|ingin|myself)\b/i;
@@ -43,30 +51,76 @@ function request(q:string):Request {
     if(parts){const n=parseAmount(parts[1]);const unit=(parts[2]??'').toLowerCase();if(n!==null)amount=n*(['million','juta','jt'].includes(unit)?1e6:['ribu','rb','k'].includes(unit)?1e3:1);}
   }
   const ambiguous=numbers.length>1||matches.length>1||(/\$|\bdollars?\b/i.test(q)&&matches.length===0)||/(?:^|\s)[-−]\s*(?:rm|rp|usd|myr)?\s*\d/i.test(q)||/%/.test(q)||(amount!==null&&(amount<.01||amount>1e12));
-  return {amount:ambiguous?null:amount,currency:matches.length===1?matches[0]:null,ambiguous,monthly:/\b(?:monthly|per month|per bulan|bulanan|tiap bulan)\b/i.test(q),id:isID(q)};
+  return {amount:ambiguous?null:amount,currency:matches.length===1?matches[0]:null,ambiguous,monthly:/\b(?:monthly|montly|per month|per bulan|bulanan|tiap bulan)\b/i.test(q),id:isID(q)};
 }
 function isPlan(q:string):boolean {
   return deposit.test(q)&&distribute.test(q)&&(personal.test(q)||/\b(?:portfolio|portofolio|new capital|new money|deposit|dca|alokasi\w*)\b/i.test(q))&&!/\b(?:how (?:does|do) banks?|how does (?:a|the) bank|what is|what are|what does)\b/i.test(q);
 }
+// Split only at an independent interrogative clause; "equities and gold"
+// and ordinary compound asset names stay intact. Numbers in later clauses
+// (e.g. a limit price) must not be mistaken for a second deposit amount.
+function questionParts(q:string):string[]{
+ const boundary=/(?:[?;.]\s+|,\s+(?:and|dan|serta)\s+|\s+(?:and|dan|serta|also)\s+)(?=(?:(?:and|dan|serta|also)\s*[,\s]*)?(?:how|what|why|when|should|can|could|would|will|which|is|are|bagaimana|gimana|apa|apakah|kapan|kenapa|mengapa|haruskah|sebaiknya)\b)/i;
+ return q.split(boundary).map(part=>part.replace(/^\s*(?:and|dan|serta|also)[,\s]+/i,'').trim()).filter(Boolean);
+}
+function primaryPlan(q:string):{primary:string;otherQuestions:string[]}|null{
+ const parts=questionParts(q);
+ for(let i=0;i<parts.length;i++){
+  if(isPlan(parts[i]))return {primary:parts[i],otherQuestions:parts.filter((_,j)=>j!==i)};
+  if(i>0){
+   const joined=parts.slice(0,i+1).join(' ');
+   if(isPlan(joined))return {primary:joined,otherQuestions:parts.slice(i+1)};
+  }
+ }
+ return isPlan(q)?{primary:q,otherQuestions:[]}:null;
+}
+const orderTiming=(q:string)=>/\b(?:limit[ -]?orders?|buy[ -]?limit|limit[ -]?buy|market[ -]?orders?|market buy|order limit|limit beli|buy the dip|buy now|buy it right away|buy immediately|wait for a dip|time the market|timing the market|entry price|harga puncak|puncak harga|harga tertinggi|beli sekarang|beli bertahap)\b/i.test(q)
+ ||(/\b(?:dca|dollar.cost averaging)\b/i.test(q)&&/\b(?:vs|versus|instead|should i dca|should i use dca|sebaiknya dca|langsung)\b/i.test(q))
+ ||(/\b(?:buy|beli|entry|purchase)\b/i.test(q)&&/\b(?:peak|top|dip|bottom|puncak|kapan|when|right away|sekarang)\b/i.test(q));
+
+type EntryBudget={currency:string;bitcoin:number|null;crypto:number|null};
+function executionGuidance(id:boolean,question:string,budget?:EntryBudget):string{
+ const bitcoin=/\b(?:btc|bitcoin|btcmyr|btcusd|btcusdt)\b/i.test(question);
+ const crypto=bitcoin||/\b(?:crypto|kripto|token|coin|eth|ethereum)\b/i.test(question);
+ const otherCoin=/\b(?:eth|ethereum|sol|solana|xrp|ada|cardano|bnb)\b/i.test(question);
+ const asset=bitcoin?'BTC':otherCoin?(id?'aset kripto':'crypto asset'):crypto?(id?'kripto':'crypto'):(id?'aset':'asset');
+ const available=bitcoin?budget?.bitcoin:crypto&&!otherCoin?budget?.crypto:null;
+ const heading=id?'**Strategi masuk: beli sekarang atau limit order?**':'**Entry strategy: buy now or use a limit order?**';
+ let personalized='';
+ if(budget&&available!=null){
+  const money=(n:number)=>formatMoney(n,budget.currency,{locale:id?'id-ID':'en-US'});
+  if(available>0){
+   const first=Math.floor(Math.round(available*100)/2)/100,second=Math.round((available-first)*100)/100;
+   personalized=id?'Alokasi '+asset+' untuk deposit ini adalah **'+money(available)+'**. Jika ingin mengurangi risiko timing, dua pembelian bertahap dapat berupa '+money(first)+' dan '+money(second)+'; tentukan jadwalnya sebelum melihat harga. ':'Your planned '+asset+' allocation for this deposit is **'+money(available)+'**. A two-installment example is '+money(first)+' and '+money(second)+'; decide the schedule before watching prices. ';
+  }else personalized=id?'Rencana deposit saat ini mengalokasikan **'+money(0)+'** ke '+asset+'. Jika tetap mengikuti targetmu, tidak perlu membeli tambahan hanya karena harga bergerak. ':'Your current plan allocates **'+money(0)+'** to '+asset+'. If you stick to your target, a price movement alone is not a reason to add extra. ';
+ }else personalized=id?'Gunakan hanya nominal yang memang dialokasikan ke aset yang ingin kamu beli; aku tidak akan menyamakan seluruh alokasi kripto dengan BTC. ':'Use only the amount actually allocated to the asset you want to buy; I will not treat an entire crypto allocation as BTC. ';
+ const answer=id
+  ? 'Tidak ada cara untuk memastikan kamu tidak membeli di harga puncak. '+personalized+'Jika tujuanmu akumulasi jangka panjang, pembelian berkala (DCA) mengurangi ketergantungan pada satu titik masuk, meski tidak menjamin return yang lebih besar.\n\n- **Market order:** biasanya langsung tereksekusi, tetapi harga akhir bisa berbeda karena spread dan slippage.\n- **Limit order:** menetapkan harga maksimum yang bersedia kamu bayar, tetapi order bisa tidak terisi jika harga tidak turun.\n\nAku tidak punya harga pasar '+asset+' live atau dasar yang cukup untuk menentukan limit spesifik; simulasi ini bukan sinyal trading.'
+  : 'There is no reliable way to know or avoid the market peak. '+personalized+'If your goal is long-term accumulation, scheduled purchases (DCA) reduce dependence on a single entry point, but do not guarantee better returns.\n\n- **Market order:** usually executes immediately, but the actual fill price may differ due to spread and slippage.\n- **Limit order:** sets the maximum price you are willing to pay, but it may not fill if the market never reaches your price.\n\nI do not have a live '+asset+' quote or enough evidence to set a specific limit price; this simulation is not a trade signal.';
+ return heading+'\n\n'+answer;
+}
 const explanation=/^\s*(?:why|why that split|why this allocation|why so|explain(?: why)?|how did you decide|kenapa|kenapa begitu|mengapa|jelaskan|alasannya)(?:[?!.])?\s*$/i;
 export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Request|null {
   const input=q.trim();
-  if(isPlan(input))return request(input);
-  if(!followup.test(input)&&!explanation.test(input))return null;
+  const plan=primaryPlan(input);
+  if(plan)return {...request(plan.primary),id:isID(input),otherQuestions:plan.otherQuestions.length?plan.otherQuestions:orderTiming(input)?[input]:[]};
+  if(!followup.test(input)&&!explanation.test(input)&&!orderTiming(input))return null;
   let previous:Request|null=null;
   for(const turn of history.filter(t=>t.role==='user').slice(-12)){
-    if(isPlan(turn.text)){previous=request(turn.text);continue;}
+    const priorPlan=primaryPlan(turn.text);
+    if(priorPlan){previous={...request(priorPlan.primary),id:isID(turn.text),otherQuestions:priorPlan.otherQuestions.length?priorPlan.otherQuestions:orderTiming(turn.text)?[turn.text]:[]};continue;}
     if(previous&&followup.test(turn.text)){
       const next=request(turn.text);
-      previous={...next,currency:next.currency??previous.currency,id:next.id||previous.id,monthly:next.monthly||previous.monthly};continue;
+      previous={...next,currency:next.currency??previous.currency,id:followupLanguage(turn.text,previous.id),monthly:next.monthly||previous.monthly,otherQuestions:previous.otherQuestions};continue;
     }
-    if(previous&&explanation.test(turn.text))continue;
+    if(previous&&(explanation.test(turn.text)||orderTiming(turn.text)))continue;
     previous=null;
   }
   if(!previous)return null;
-  if(explanation.test(input))return {...previous,id:isID(input)||previous.id,explain:true};
+  if(orderTiming(input))return {...previous,id:isID(input),entryOnly:true,otherQuestions:[input]};
+  if(explanation.test(input))return {...previous,id:followupLanguage(input,previous.id),explain:true};
   const next=request(input);
-  return {...next,currency:next.currency??previous.currency,id:next.id||previous.id,monthly:next.monthly||previous.monthly};
+  return {...next,currency:next.currency??previous.currency,id:followupLanguage(input,previous.id),monthly:next.monthly||previous.monthly,otherQuestions:previous.otherQuestions};
 }
 
 const labels:Record<string,[string,string]>={equity:['Saham','Equities'],etf:['ETF','ETFs'],'equity-us':['Saham AS','US equities'],'equity-local':['Saham lokal','Local equities'],gold:['Emas','Gold'],crypto:['Kripto','Crypto'],cash:['Kas','Cash'],mmf:['Pasar uang','Money market'],bond:['Obligasi','Bonds'],international:['Saham internasional','International equities']};
@@ -113,6 +167,21 @@ export function eligibleInvestmentHoldings(ctx:CoachContext){
   return inputs.length&&inputs.some(h=>h.valueBase>0)?{inputs,stale,statement}:null;
 }
 export function answerCapitalDeployment(req:Request,ctx:CoachContext):string{
+ let budget:EntryBudget|undefined;
+ const primary=renderCapitalDeployment(req,ctx,value=>{budget=value;});
+ const other=req.otherQuestions??[];
+ if(!other.length)return primary;
+ const timing=other.some(orderTiming);
+ const remaining=other.filter(q=>!orderTiming(q));
+ let reply=req.entryOnly?'':primary;
+ if(timing)reply+=(reply?'\n\n':'')+executionGuidance(req.id,other.filter(orderTiming).join(' '),budget);
+ if(remaining.length){
+  const questions=remaining.map(q=>'- '+q.replace(/[\r\n|*#<>`]/g,' ').trim().slice(0,220)).join('\n');
+  reply+='\n\n'+(req.id?'**Pertanyaan lainnya**\n\nAku sudah menghitung alokasi secara privat. Bagian berikut perlu dibahas terpisah agar jawabannya tidak ditebak:':'**Other questions**\n\nI calculated your allocation privately. I need to address these separately rather than guess:')+'\n\n'+questions;
+ }
+ return reply;
+}
+function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:EntryBudget)=>void):string{
   const {id,monthly}=req,base=ctx.prefs.baseCurrency;
   if(req.ambiguous)return id?'Nominal atau mata uangnya belum jelas. Sebutkan satu jumlah untuk rencana deposit, misalnya RM 4.000.':'Please specify one deposit amount and currency, for example RM 4,000.';
   if(req.amount===null)return id?'Berapa nominal dana yang ingin kamu investasikan?':'What amount do you want to invest?';
@@ -152,6 +221,20 @@ export function answerCapitalDeployment(req:Request,ctx:CoachContext):string{
   if(outside>.01)reply+=`\n| ${id?'Di luar target':'Outside target'} | ${pct(outside/plan.totalCurrentBase*100)} | 0.0% | ${money(0)} | ${pct(outside/plan.totalPostBase*100)} |`;
   reply+=`\n| **Total** | 100% | 100% | **${money(amount)}** | 100% |\n\n`;
   const rows:string[]=[];
+  // Reuse rounded holding allocations from the same plan displayed in chat.
+  // A generic crypto bucket must never be presented as a Bitcoin allocation.
+  let bitcoin=0,hasBitcoin=false,crypto=0,hasCrypto=false;
+  plan.buckets.forEach((b,i)=>{
+   if(b.key==='crypto'){hasCrypto=true;crypto+=deposits[i];}
+   if(!b.holdings.length)return;
+   const values=rounded(b.holdings.map(h=>h.addBase),deposits[i]);
+   b.holdings.forEach((h,j)=>{
+    if(h.assetClass==='crypto'&&/^(?:BTC|BITCOIN)(?:[-/ ]?(?:MYR|USD|USDT|USDC|IDR|SGD|EUR))?$/i.test(h.symbol.trim())){
+     hasBitcoin=true;bitcoin+=values[j];
+    }
+   });
+  });
+  onBudget({currency:base,bitcoin:hasBitcoin?bitcoin:null,crypto:hasCrypto?crypto:null});
   plan.buckets.forEach((b,i)=>{
     if(deposits[i]<=0)return;
     if(!b.holdings.length){rows.push(id?`- ${label(b.key,id)}: **${money(deposits[i])}** belum punya posisi tercatat; pilih aset yang sesuai target.`:`- ${label(b.key,id)}: **${money(deposits[i])}** has no recorded matching holding; choose an appropriate asset before depositing.`);return;}

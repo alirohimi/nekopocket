@@ -54,3 +54,70 @@ it('leads with what to allocate and explains the actual drift rather than repeat
  expect(answerVaultQuestion('How about 6000?',fixture(),now,[...history,{role:'user',text:'Why?'}])).toContain('6,000.00');
  expect(localVaultIntent('How about 6000?',[...history,{role:'user',text:'What is the weather?'}])).not.toBe('capitalDeployment');
 });
+
+describe('compound financial intent coverage',()=>{
+ it('answers both allocation and BTC entry timing in English even with portfolio typos',()=>{
+  const reply=answerVaultQuestion('im looking to deposit 4.2k myr into a montly portofolio how should i distribute it? and how to buy btc without buying the peak, should i buy now or use a buy limit?',fixture(),now)!;
+  expect(reply).toContain('| Asset | Current | Target | Deposit | After |');
+  expect(reply).toMatch(/4,200\.00/);
+  expect(reply).toMatch(/limit order/i);
+  expect(reply).toMatch(/market order/i);
+  expect(reply).toMatch(/peak|top/i);
+  expect(reply).toMatch(/may not fill|not guaranteed to fill/i);
+  expect(reply).toMatch(/monthly contribution/i);
+ });
+ it('keeps the secondary price separate from the deposit amount',()=>{
+  const reply=answerVaultQuestion('I want to distribute my RM4000 monthly portfolio deposit, and should I buy BTC with a limit order at RM300000?',fixture(),now)!;
+  expect(reply).toContain('4,000.00');
+  expect(reply).toMatch(/limit order/i);
+  expect(reply).not.toMatch(/specify one deposit amount/i);
+  expect(reply).not.toMatch(/place.*order at.*300,000/i);
+ });
+ it('handles Indonesian mixed timing intent in Indonesian',()=>{
+  const reply=answerVaultQuestion('Aku mau setor RM4000 untuk alokasi portofolio, dan bagaimana cara beli BTC supaya tidak di harga puncak?',fixture(),now)!;
+  expect(reply).toContain('| Aset | Saat ini | Target | Deposit | Setelah |');
+  expect(reply).toMatch(/limit order/i);
+  expect(reply).toMatch(/harga puncak|puncak harga/i);
+ });
+ it('acknowledges an additional question rather than silently ignoring it',()=>{
+  const reply=answerVaultQuestion('I want to deposit RM4000 to distribute across my portfolio. Also, what taxes apply to foreign ETF dividends?',fixture(),now)!;
+  expect(reply).toContain('4,000.00');
+  expect(reply).toMatch(/tax/i);
+  expect(reply).toMatch(/separately|another question|second question/i);
+ });
+});
+
+it('grounds the timing advice in the planned BTC amount, not all crypto holdings',()=>{
+ const ctx=fixture();
+ ctx.holdings![2].symbol='BTCMYR';
+ ctx.portfolio!.byAccount[2].lines[0].holding.symbol='BTCMYR';
+ ctx.prefs.targetAllocation={equity:45,gold:10,crypto:45};
+ const q='I want to deposit RM4000 in my monthly portfolio and how should I buy BTC, market or limit order?';
+ const reply=answerVaultQuestion(q,ctx,now)!;
+ const planned=reply.match(/BTCMYR[^\n]*?: \*\*(MYR[^*]+)\*\*/)?.[1];
+ expect(planned).toBeDefined();
+ expect(reply.split('**Entry strategy:')[1]).toContain(planned);
+ expect(reply).toMatch(/two|four|installments/i);
+});
+it('uses the previous local allocation for an order-timing follow-up',()=>{
+ const ctx=fixture();
+ ctx.holdings![2].symbol='BTCMYR';
+ ctx.portfolio!.byAccount[2].lines[0].holding.symbol='BTCMYR';
+ ctx.prefs.targetAllocation={equity:45,gold:10,crypto:45};
+ const history=[{role:'user',text:ask},{role:'coach',text:'prior local plan'}];
+ const reply=answerVaultQuestion('Should I buy BTC now or use a limit order?',ctx,now,history)!;
+ expect(reply).toMatch(/entry strategy/i);
+ expect(reply).toMatch(/BTC.*MYR/s);
+ expect(reply).not.toContain('| Asset | Current | Target | Deposit | After |');
+});
+
+it('does not turn a plain DCA allocation question into an order-timing question',()=>{
+ const reply=answerVaultQuestion('I want to DCA RM4000 into my portfolio, how should I distribute it?',fixture(),now)!;
+ expect(reply).toContain('4,000.00');
+ expect(reply).not.toMatch(/entry strategy/i);
+});
+it('respects the current language of a follow-up rather than forcing old language',()=>{
+ const history=[{role:'user',text:'Aku mau setor RM4000 untuk alokasi portofolio'},{role:'coach',text:'Rencana'}];
+ expect(answerVaultQuestion('Why?',fixture(),now,history)).toMatch(/The key reason/);
+ expect(answerVaultQuestion('5000',fixture(),now,history)).toMatch(/5\.000,00/);
+});
