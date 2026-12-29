@@ -1,3 +1,4 @@
+import { validatedCloudHistory } from './cloudContext.mjs'
 import { verifySubject, makeConnectionStore } from './boundary.mjs'
 import { makeBroker, verifyChatConnection } from './broker.mjs'
 import { normalizePlatformRoute, sameCredentialRoute, compatibleModel } from './compat.mjs'
@@ -168,8 +169,10 @@ export async function handleNekoAi(request,env,fetcher=fetch,readEnvelope=()=>en
    if(path==='chat'){
      const value=await body(request)
      const fields=['ref','model','text','allowSend','policy']
-     const toolRequest=exact(value,[...fields,'toolPolicy'])&&['local-vault-v1','local-vault-v2'].includes(value.toolPolicy)
-     if((!exact(value,fields)&&!toolRequest)||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
+     const history=value&&validatedCloudHistory(value)
+     const knownFields=[...fields,...(Object.hasOwn(value??{},'toolPolicy')?['toolPolicy']:[]),...(history?.length?['history','historyPolicy']:[])]
+     const toolRequest=!Object.hasOwn(value??{},'toolPolicy')||['local-vault-v1','local-vault-v2'].includes(value.toolPolicy)
+     if((!exact(value,knownFields)||!toolRequest||history===null)||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
         ||!value.text.trim()||value.text.length>4000)err(400,'invalid_message')
      if(value.allowSend!==true||value.policy!=='text-only-v1')err(428,'consent_required')
      const connection=await broker.metadata(subject)

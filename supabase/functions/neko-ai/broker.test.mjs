@@ -86,3 +86,13 @@ test('a structured clarification is not treated as out-of-scope and never echoes
  assert.match(reply,/pengeluaran harian/i)
  assert.doesNotMatch(reply,/NEKO_CLARIFY|gemini|only help/)
 })
+
+test('clarification for non-spending follow-up is natural and does not assume daily spending',async()=>{
+ const broker=makeBroker({store:{get:async()=>null},
+  defaultConnection:{provider:'gemini',model:'gemini-private',key:'fixture-default',ref:'fixture-rev'},
+  adapters:{gemini:{chat:async()=> 'NEKO_CLARIFY'}}})
+ const q={ref:'fixture-rev',model:'nekopocket-default',text:'Why that allocation?',allowSend:true,policy:'text-only-v1'}
+ const reply=await broker.chat('shared',q)
+ assert.match(reply,/which|what part|refer/i)
+ assert.doesNotMatch(reply,/daily spending/)
+})

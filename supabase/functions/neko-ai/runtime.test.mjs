@@ -137,3 +137,18 @@ test('cached v1 clients are not offered expanded tools',async()=>{
  assert.equal(req.tools.length,1)
  assert.ok(!req.tools[0].parameters.properties.metric.enum.includes('lowest_daily_spend'))
 })
+
+test('only explicitly consented history is forwarded and invalid history cannot incur provider work',async()=>{
+ const f=fixture()
+ const base={ref:'default-r1',model:'nekopocket-default',text:'Why?',policy:'text-only-v1',allowSend:true}
+ const history=[{role:'user',text:'What is inflation?'},{role:'assistant',text:'Earlier public answer'}]
+ assert.equal((await f.use('chat',{method:'POST',body:{...base,history}})).status,400)
+ assert.equal((await f.use('chat',{method:'POST',body:{...base,history,historyPolicy:'wrong'}})).status,400)
+ assert.equal(f.outbound.length,0)
+ assert.ok(!f.events.includes('neko_ai_charge'))
+ const r=await f.use('chat',{method:'POST',body:{...base,history,historyPolicy:'explicit-cloud-history-v1'}})
+ assert.equal(r.status,200)
+ const payload=JSON.parse(f.outbound.find(x=>x.url.endsWith('/responses')).body)
+ assert.deepEqual(payload.input,[{role:'user',content:history[0].text},{role:'assistant',content:history[1].text},{role:'user',content:'Why?'}])
+ assert.doesNotMatch(payload.instructions,/Earlier public answer/)
+})

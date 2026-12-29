@@ -1,3 +1,7 @@
+import { buildShareableCloudHistory } from '../ai/coachCloudContext';
+import { answerFinanceInsight, financeInsightIntent } from '../ai/financeInsights';
+import { answerInvestorCouncil } from '../ai/investorCouncil';
+import { answerCoachMemory, resolvePreviousCapitalContext } from '../ai/coachMemory';
 import { resolveSpendFollowup } from '../ai/localSpend';
 import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
@@ -18,7 +22,8 @@ import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { coachAsk, applyAction as applyAiAction, type Action } from '../ai';
 import type { CoachContext } from '../ai/coach';
-import { splitCoachReading } from '../ai/coachKnowledge';
+import { splitCoachReading, attachCoachReadingIds } from '../ai/coachKnowledge';
+import { publicFinanceReading } from '../../supabase/functions/neko-ai/financeKnowledge.mjs';
 import type { CoachThread } from '../domain/types';
 import {
   IArrowDown,
@@ -409,6 +414,11 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
   const { vault, coachMessages, activeCoachThread, coachThreads } = store;
 
   const [draft, setDraft] = useState(initialDraft);
+  const [historyConsent,setHistoryConsent]=useState<{subject:string;scope:string;thread:string;fingerprint:string;text:string}|null>(null);
+  const cloudScope=privateCurrent?.connection.ref&&selectedModel?JSON.stringify([privateCurrent.connection.ref,selectedModel]):'';
+  const shareableHistory=useMemo(()=>privateNekoAi&&cloudScope?buildShareableCloudHistory(coachMessages,cloudScope,draft):[],[coachMessages,cloudScope,draft]);
+  const historyFingerprint=JSON.stringify(shareableHistory);
+  const historyApproved=!!accountId&&historyConsent?.subject===accountId&&historyConsent.scope===cloudScope&&historyConsent.thread===activeCoachThread&&historyConsent.fingerprint===historyFingerprint&&historyConsent.text===draft.trim();
   const [attach, setAttach] = useState<string | null>(null);
   const pending = store.coachPendingThreads.includes(activeCoachThread);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
@@ -562,7 +572,17 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     if ((!q && !img) || !ctx || pending) return;
     // Read only the active, unlocked vault. Never send this answer, its
     // underlying rows, or its question to a provider.
-    const vaultAnswer = img || (!privateNekoAi && localVaultIntent(q,coachMessages)!=='capitalDeployment') ? null : answerVaultQuestion(q, ctx, Date.now(), coachMessages);
+    const now=Date.now();
+    const memoryAnswer=img?null:answerCoachMemory(q,coachThreads,activeCoachThread,now);
+    const previous=img?null:resolvePreviousCapitalContext(q,coachThreads,activeCoachThread,coachMessages,now);
+    const previousResult=previous?.question?answerVaultQuestion(previous.question,ctx,now,previous.history??[]):null;
+    const previousAnswer=previous?.clarify??(previousResult?((/\b(?:aku|saya|lanjut|sebelumnya|gimana|kalau)\b/i.test(q)?'Aku menemukan pembahasan deposit lamamu. Aku pakai data portofolio sekarang, bukan angka lama.':'I found your previous deposit discussion. I’m using current recorded holdings rather than old balances.')+'\n\n'+previousResult):null);
+    const insightAnswer=img?null:answerFinanceInsight(q,ctx,now);
+    const councilAnswer=img?null:answerInvestorCouncil(q,ctx);
+    const localAnswer=img || (!privateNekoAi && localVaultIntent(q,coachMessages)!=='capitalDeployment') ? null : answerVaultQuestion(q, ctx, now, coachMessages);
+    const vaultAnswer=memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer;
+    const priorHistory=historyApproved&&draft.trim()===q?shareableHistory:[];
+    const cloudPairRef=privateNekoAi&&vaultAnswer===null&&cloudScope?cloudScope:undefined;
     if(privateNekoAi && vaultAnswer === null){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
@@ -578,10 +598,11 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     let threadId = activeCoachThread;
     if (!threadId) threadId = store.addCoachThread();
     setDraft('');
+    setHistoryConsent(null);
     setAttach(null);
     setPendingAction(null);
     if (expenseImage) setExpenseReview(null);
-    store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
+    store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, ...(cloudPairRef?{cloudConversationRef:cloudPairRef}:{}), at: Date.now() });
     if (vaultAnswer !== null) {
       setConsent(null);
       store.pushCoachMessageTo(threadId, { role: 'coach', text: vaultAnswer, source: 'rules', at: Date.now() });
@@ -606,7 +627,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           }
         };
         try {
-          const answer = await nekoAiClient.chat(ref, selectedModel, q, true);
+          const answer = await nekoAiClient.chat(ref, selectedModel, q, true,priorHistory.length?{history:priorHistory,confirmed:true}:undefined);
           const active = activeVaultContext.current;
           if (active?.subject !== subject || !active.context) return;
           const toolRequested = answer.lookup !== undefined;
@@ -615,7 +636,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             : typeof answer.reply === 'string' ? answer.reply : null;
           if (!reply) throw new Error('Unsupported response');
           recordPrivate('verified');
-          store.pushCoachMessageTo(threadId,{role:'coach',text:reply,source:toolRequested?'rules':'system',at:Date.now()});
+          store.pushCoachMessageTo(threadId,{role:'coach',text:toolRequested?reply:attachCoachReadingIds(reply,publicFinanceReading(q).map(s=>s.id)),source:toolRequested?'rules':'system',...(!toolRequested&&cloudPairRef?{cloudConversationRef:cloudPairRef}:{}),at:Date.now()});
         } catch (error) {
           if(error instanceof NekoAiProviderError && error.code==='connection_changed')window.dispatchEvent(new Event('neko-ai-config-changed'));
           recordPrivate('failed', error instanceof NekoAiQuotaError);
@@ -917,13 +938,23 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             </button>
           </div>
         </header>
-        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (!localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages))) &&
+        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (!localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
           <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
             Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.
           </label>}
 
-        {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
+        {privateNekoAi && !attach && !!draft.trim() && shareableHistory.length>0 && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
+          <details className="small muted" style={{padding:'0.5rem 0.75rem'}}>
+            <summary>Continue with previous cloud conversation (optional)</summary>
+            <p>Only these previously shared cloud turns can be included. Private vault answers and other chats are excluded.</p>
+            <div style={{maxHeight:'9rem',overflowY:'auto',whiteSpace:'pre-wrap'}}>
+              {shareableHistory.map((m,i)=><p key={i}><strong>{m.role==='user'?'You':'Neko'}:</strong> {m.text}</p>)}
+            </div>
+            <label><input type="checkbox" checked={historyApproved} onChange={e=>setHistoryConsent(e.target.checked&&accountId?{subject:accountId,scope:cloudScope,thread:activeCoachThread,fingerprint:historyFingerprint,text:draft.trim()}:null)} /> Include these turns with this message.</label>
+          </details>
+        )}
+                {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
         <div className="gem-scroll-wrap">
         <div className="gem-scroll" ref={scrollRef} onScroll={onFeedScroll}
           role={compact ? 'region' : undefined} aria-label={compact ? 'Chat messages' : undefined}
@@ -1128,8 +1159,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
               {privateNekoAi ? (usingAdminModel
-                ? 'Supported vault questions are answered on this device. Cloud AI receives only the typed message, never vault data or attachments.'
-                : 'Only the typed message you confirm is sent to your selected AI. Verify figures before acting.') : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
+                ? 'Private vault answers stay on this device. Cloud AI receives the typed message and only previously shared cloud turns you explicitly include.'
+                : 'Only the message and previous cloud turns you explicitly approve are sent to your selected AI. Verify figures before acting.') : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>
           </div>
         </div>

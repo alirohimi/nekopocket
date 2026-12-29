@@ -4,7 +4,7 @@ import { formatMoney } from '../domain/enums';
 import type { CoachContext } from './coach';
 
 type Turn = {role:string;text:string};
-type Request = {amount:number|null;currency:string|null;ambiguous:boolean;monthly:boolean;id:boolean};
+type Request = {amount:number|null;currency:string|null;ambiguous:boolean;monthly:boolean;id:boolean;explain?:boolean};
 const isID=(q:string)=>/\b(?:aku|saya|mau|ingin|tolong|berapa|bagaimana|gimana|investasi|setor|alokasi\w*|portofolio|kalau|rupiah|juta|ribu)\b/i.test(q);
 const deposit=/\b(?:deposit\w*|invest\w*|top[ -]?up|new money|new capital|add money|dca|setor\w*|modal|investasi|tambah dana|alokasi\w*)\b/i;
 const distribute=/\b(?:distribut\w*|split|allocat\w*|rebalanc\w*|divid\w*|where (?:should|can|to)|how (?:should|do|to) (?:i |we )?(?:put|invest)|port[of]olio|portofolio|bagi\w*|alokasi\w*|kemana|ke mana)\b/i;
@@ -48,16 +48,27 @@ function request(q:string):Request {
 function isPlan(q:string):boolean {
   return deposit.test(q)&&distribute.test(q)&&(personal.test(q)||/\b(?:portfolio|portofolio|new capital|new money|deposit|dca|alokasi\w*)\b/i.test(q))&&!/\b(?:how (?:does|do) banks?|how does (?:a|the) bank|what is|what are|what does)\b/i.test(q);
 }
+const explanation=/^\s*(?:why|why that split|why this allocation|why so|explain(?: why)?|how did you decide|kenapa|kenapa begitu|mengapa|jelaskan|alasannya)(?:[?!.])?\s*$/i;
 export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Request|null {
   const input=q.trim();
   if(isPlan(input))return request(input);
-  const last=[...history].reverse().find(t=>t.role==='user');
-  if(last&&isPlan(last.text)&&followup.test(input)){
-    const next=request(input),prev=request(last.text);
-    return {...next,currency:next.currency??prev.currency,id:next.id||prev.id,monthly:next.monthly||prev.monthly};
+  if(!followup.test(input)&&!explanation.test(input))return null;
+  let previous:Request|null=null;
+  for(const turn of history.filter(t=>t.role==='user').slice(-12)){
+    if(isPlan(turn.text)){previous=request(turn.text);continue;}
+    if(previous&&followup.test(turn.text)){
+      const next=request(turn.text);
+      previous={...next,currency:next.currency??previous.currency,id:next.id||previous.id,monthly:next.monthly||previous.monthly};continue;
+    }
+    if(previous&&explanation.test(turn.text))continue;
+    previous=null;
   }
-  return null;
+  if(!previous)return null;
+  if(explanation.test(input))return {...previous,id:isID(input)||previous.id,explain:true};
+  const next=request(input);
+  return {...next,currency:next.currency??previous.currency,id:next.id||previous.id,monthly:next.monthly||previous.monthly};
 }
+
 const labels:Record<string,[string,string]>={equity:['Saham','Equities'],etf:['ETF','ETFs'],'equity-us':['Saham AS','US equities'],'equity-local':['Saham lokal','Local equities'],gold:['Emas','Gold'],crypto:['Kripto','Crypto'],cash:['Kas','Cash'],mmf:['Pasar uang','Money market'],bond:['Obligasi','Bonds'],international:['Saham internasional','International equities']};
 const safe=(s:string)=>s.replace(/[\r\n|*#<>`]/g,' ').trim().slice(0,90);
 const label=(k:string,id:boolean)=>labels[k]?.[id?0:1]??safe(k);
@@ -68,7 +79,7 @@ function rounded(values:number[],total:number):number[]{
   for(let i=0;i<diff;i++)floors[ranks[i%ranks.length].i]++;
   return floors.map(v=>v/100);
 }
-function eligible(ctx:CoachContext){
+export function eligibleInvestmentHoldings(ctx:CoachContext){
   const portfolio=ctx.portfolio,base=ctx.prefs.baseCurrency;
   if(!portfolio||portfolio.baseCurrency!==base||!Array.isArray(portfolio.byAccount))return null;
   const excluded=new Set((ctx.emergency?.items??[]).filter(item=>item.kind==='account'&&item.accountId).map(item=>item.accountId));
@@ -118,14 +129,23 @@ export function answerCapitalDeployment(req:Request,ctx:CoachContext):string{
   const target: Record<string,number>|undefined=chosen==='custom'||!chosen?ctx.prefs.targetAllocation:strategy?.allocation;
   const entries=Object.entries(target??{});
   if(!entries.length||entries.some(([k,v])=>!Object.prototype.hasOwnProperty.call(labels,k)||!Number.isFinite(v)||v<0)||!entries.some(([,v])=>v>0))return id?'Target alokasi portofoliomu belum lengkap. Pilih strategi atau atur target di Investments → Target Strategy dulu supaya aku bisa membagi deposit berdasarkan portofoliomu.':'Your portfolio allocation target is not set or is incomplete. Choose a strategy or set your targets in Investments → Target Strategy, then I can split the deposit using your own portfolio.';
-  const eligibleHoldings=eligible(ctx);
+  const eligibleHoldings=eligibleInvestmentHoldings(ctx);
   if(!eligibleHoldings)return id?'Valuasi posisi portofolio yang memenuhi syarat belum lengkap. Periksa holdings dan nilainya terlebih dahulu; aku tidak akan menebak pembagian deposit.':'The valuation of your eligible holdings is unavailable or incomplete. Review your holdings and values first; I won’t guess a deposit split.';
   const plan=computeCapitalDeployment(eligibleHoldings.inputs,Object.fromEntries(entries),amount);
   if(!plan||!Number.isFinite(plan.totalCurrentBase)||!Number.isFinite(plan.totalPostBase))return id?'Rencana deposit belum dapat dihitung.':'The deposit plan could not be calculated.';
   const money=(n:number)=>formatMoney(n,base,{locale:id?'id-ID':'en-US'}),pct=(n:number)=>n.toFixed(1)+'%';
   const deposits=rounded(plan.buckets.map(b=>b.addBase),amount);
   const name=chosen==='custom'||!chosen?(id?'Target pribadi':'Your custom targets'):strategy?.name??(id?'Target tersimpan':'Saved targets');
-  let reply=id?`Berdasarkan portofolio investasi tercatat **${money(plan.totalCurrentBase)}** dan strategi **${name}**, berikut simulasi deposit ${monthly?'bulanan ':''}**${money(amount)}**.`:`Based on your recorded investment portfolio of **${money(plan.totalCurrentBase)}** and **${name}**, here is your ${monthly?'monthly ':''}**${money(amount)}** deposit simulation.`;
+  const ranked=plan.buckets.map((b,i)=>({b,deposit:deposits[i]})).filter(x=>x.deposit>0).sort((x,y)=>y.deposit-x.deposit);
+  const leading=ranked[0];
+  const above=plan.buckets.filter(b=>b.currentPct-b.targetPct>=.5).sort((a,b)=>(b.currentPct-b.targetPct)-(a.currentPct-a.targetPct))[0];
+  const drift=leading?leading.b.targetPct-leading.b.currentPct:0;
+  let reply=leading?(id?`Aku akan prioritaskan **${label(leading.b.key,id)} (${money(leading.deposit)})** dari deposit ${money(amount)}.`:`I’d prioritize **${label(leading.b.key,id)} (${money(leading.deposit)})** from your ${money(amount)} deposit.`):(id?'Mari sesuaikan deposit dengan target yang kamu pilih.':'Let’s align your deposit with the targets you’ve selected.');
+  if(req.explain)reply=(id?'Alasannya: ':'The key reason: ')+reply;
+  reply+='\n\n'+(id?`Portofolio investasi yang tercatat saat ini sekitar **${money(plan.totalCurrentBase)}**. Aku memakai ${name} yang kamu pilih.`:`Your recorded investment portfolio is **${money(plan.totalCurrentBase)}**. I’m using ${name}, not a generic allocation.`);
+  if(leading&&drift>=.5)reply+=' '+(id?`${label(leading.b.key,id)} saat ini ${pct(leading.b.currentPct)}, di bawah target ${pct(leading.b.targetPct)}. Menambah bagian itu membantu mengurangi selisih tanpa menjual aset.`:`${label(leading.b.key,id)} is currently ${pct(leading.b.currentPct)} versus a ${pct(leading.b.targetPct)} target. Adding there helps close that gap without selling anything.`);
+  if(above)reply+=' '+(id?`${label(above.key,id)} sudah di atas target (${pct(above.currentPct)} vs ${pct(above.targetPct)}), jadi tidak perlu menambah secara proporsional.`:`${label(above.key,id)} is already above target (${pct(above.currentPct)} vs ${pct(above.targetPct)}), so a proportional deposit would preserve that overweight.`);
+  if(monthly)reply+=' '+(id?'Ini simulasi untuk satu deposit bulanan; hitung ulang bulan berikutnya saat nilai berubah.':'This is one monthly contribution; recalculate next month as holdings change.');
   reply+=fxNote+'\n\n'+(id?'| Aset | Saat ini | Target | Deposit | Setelah |':'| Asset | Current | Target | Deposit | After |')+'\n| --- | ---: | ---: | ---: | ---: |\n';
   reply+=plan.buckets.map((b,i)=>`| ${label(b.key,id)} | ${pct(b.currentPct)} | ${pct(b.targetPct)} | ${money(deposits[i])} | ${pct(b.postPct)} |`).join('\n');
   const outside=Math.max(0,plan.totalCurrentBase-plan.buckets.reduce((s,b)=>s+b.currentBase,0));

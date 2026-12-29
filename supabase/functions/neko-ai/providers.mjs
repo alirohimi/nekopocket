@@ -1,5 +1,6 @@
 import { canonicalCompatBase, compatibleModel } from './compat.mjs'
 import { financePrompt } from './prompt.mjs'
+import { publicFinanceReadingContext } from './financeKnowledge.mjs'
 import { vaultToolName, vaultToolDescription, vaultToolSchema, legacyVaultToolSchema, activityToolName, activityToolDescription, activityToolSchema, validVaultTool } from './vaultTool.mjs'
 
 const openai='https://api.openai.com/v1'
@@ -25,7 +26,7 @@ const distinct=ids=>[...new Set(ids)].map(id=>({id}))
 const maxChatOutput=1200
 const chatStyle='Lead with the answer. Prefer a few clear, complete steps to a long list. Finish explaining each step before starting another. Match the user’s language.'
 const sharedChatStyle=chatStyle+' You are NekoPocket AI, the finance assistant in NekoPocket. If asked about your identity, give only that product identity. Do not state, confirm, spell, encode, or imply the underlying provider, model, version, or developer.'
-const styles=(shared,financeOnly)=>(shared?sharedChatStyle:chatStyle)+(financeOnly?'\n'+financePrompt:'')
+const styles=(shared,financeOnly,text,history=[])=>(shared?sharedChatStyle:chatStyle)+(financeOnly?'\n'+financePrompt+publicFinanceReadingContext(text,history)+'\nRemember: each current response must start with its required protocol tag, even for a follow-up.':'')
 const toolPrompt=' If the customer asks for a supported personal figure, call the matching declared function exactly once and do not guess the value. The app, not the model, calculates and displays the answer. Do not request data from any other person.'
 const toolDefinitions=expanded=>[
  {name:vaultToolName,description:vaultToolDescription,schema:expanded?vaultToolSchema:legacyVaultToolSchema},
@@ -127,11 +128,11 @@ export function makeProviderAdapters(fetcher=fetch,{sleep=ms=>new Promise(resolv
         const page=await compatCall(baseUrl,'/models',key)
         return distinct(asList(page?.data).map(m=>m?.id).filter(compatibleModel))
       },
-      async chat(key,id,text,{baseUrl,shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true}={}){
+      async chat(key,id,text,{baseUrl,shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true,history=[]}={}){
         if(!compatibleModel(id))throw Error('provider_bad_request')
         const output=await compatCall(baseUrl,'/chat/completions',key,{
           model:id,max_tokens:maxChatOutput,
-          messages:[{role:'system',content:styles(shared,financeOnly)+(vaultTools?toolPrompt:'')},{role:'user',content:text}],
+          messages:[{role:'system',content:styles(shared,financeOnly,text,history)+(vaultTools?toolPrompt:'')},...history.map(row=>({role:row.role,content:row.text})),{role:'user',content:text}],
           ...(vaultTools?{tools:toolDefinitions(expandedVaultTools).map(({schema,...tool})=>({type:'function',function:{...tool,parameters:schema}})),tool_choice:'auto'}:{})
         })
         const rows=output?.choices
@@ -150,9 +151,9 @@ export function makeProviderAdapters(fetcher=fetch,{sleep=ms=>new Promise(resolv
         const page=await call(openai+'/models',{Authorization:'Bearer '+key})
         return distinct(asList(page?.data).map(item=>item?.id).filter(supportsOpenAI))
       },
-      async chat(key,id,text,{shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true}={}){
+      async chat(key,id,text,{shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true,history=[]}={}){
         if(!supportsOpenAI(id))unavailable()
-        const output=await call(openai+'/responses',{Authorization:'Bearer '+key},{model:id,input:text,instructions:styles(shared,financeOnly)+(vaultTools?toolPrompt:''),max_output_tokens:maxChatOutput,store:false,
+        const output=await call(openai+'/responses',{Authorization:'Bearer '+key},{model:id,input:history.length?[...history.map(row=>({role:row.role,content:row.text})),{role:'user',content:text}]:text,instructions:styles(shared,financeOnly,text,history)+(vaultTools?toolPrompt:''),max_output_tokens:maxChatOutput,store:false,
           ...(vaultTools?{parallel_tool_calls:false,tools:toolDefinitions(expandedVaultTools).map(({schema,...tool})=>({type:'function',...tool,parameters:schema,strict:true}))}:{})})
         const tool=extractTool(asList(output?.output).filter(p=>p?.type==='function_call').map(p=>({name:p.name,args:p.arguments})),vaultTools,text,expandedVaultTools)
         if(tool)return tool
@@ -176,10 +177,10 @@ export function makeProviderAdapters(fetcher=fetch,{sleep=ms=>new Promise(resolv
         }
         unavailable()
       },
-      async chat(key,id,text,{shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true}={}){
+      async chat(key,id,text,{shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true,history=[]}={}){
         if(!supportsClaude(id))unavailable()
         const output=await call(claude+'/messages',{'x-api-key':key,'anthropic-version':'2023-06-01'},
-          {model:id,system:styles(shared,financeOnly)+(vaultTools?toolPrompt:''),max_tokens:maxChatOutput,messages:[{role:'user',content:text}],
+          {model:id,system:styles(shared,financeOnly,text,history)+(vaultTools?toolPrompt:''),max_tokens:maxChatOutput,messages:[...history.map(row=>({role:row.role,content:row.text})),{role:'user',content:text}],
           ...(vaultTools?{tools:toolDefinitions(expandedVaultTools).map(({schema,...tool})=>({...tool,input_schema:schema})),tool_choice:{type:'auto',disable_parallel_tool_use:true}}:{})})
         const tool=extractTool(asList(output?.content).filter(p=>p?.type==='tool_use').map(p=>({name:p.name,args:p.input})),vaultTools,text,expandedVaultTools)
         if(tool)return tool
@@ -203,10 +204,10 @@ export function makeProviderAdapters(fetcher=fetch,{sleep=ms=>new Promise(resolv
         }
         unavailable()
       },
-      async chat(key,id,text,{shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true}={}){
+      async chat(key,id,text,{shared=false,financeOnly=false,vaultTools=false,expandedVaultTools=true,history=[]}={}){
         if(!supportsGemini(id))unavailable()
         const output=await call(gemini+'/models/'+modelPath(id)+':generateContent',{'x-goog-api-key':key},
-          {systemInstruction:{parts:[{text:styles(shared,financeOnly)+(vaultTools?toolPrompt:'')}]},contents:[{role:'user',parts:[{text}]}],generationConfig:{maxOutputTokens:maxChatOutput,responseMimeType:'text/plain'},
+          {systemInstruction:{parts:[{text:styles(shared,financeOnly,text,history)+(vaultTools?toolPrompt:'')}]},contents:[...history.map(row=>({role:row.role==='assistant'?'model':'user',parts:[{text:row.text}]})),{role:'user',parts:[{text}]}],generationConfig:{maxOutputTokens:maxChatOutput,responseMimeType:'text/plain'},
             ...(vaultTools?{tools:[{functionDeclarations:toolDefinitions(expandedVaultTools).map(({schema,...tool})=>({...tool,parameters:geminiParameters(schema)}))}]}:{})})
         const candidate=asList(output?.candidates)[0]
         const tool=extractTool(asList(candidate?.content?.parts).filter(p=>p?.functionCall).map(p=>p.functionCall),vaultTools,text,expandedVaultTools)

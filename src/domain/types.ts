@@ -635,6 +635,8 @@ export interface CoachMessage {
  *  small (max long side ~1600px). */
   image?: string;
   source?: 'llm' | 'rules' | 'system';
+  /** Only successful cloud-only message pairs are eligible for explicit, reviewed context sharing. */
+  cloudConversationRef?: string;
   at: number;
 }
 

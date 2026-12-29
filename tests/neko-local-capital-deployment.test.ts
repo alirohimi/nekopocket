@@ -42,3 +42,15 @@ describe('private capital deployment',()=>{
    expect(numbers.reduce((a,b)=>a+b,0)).toBeCloseTo(4000,2);
  });
 });
+
+it('leads with what to allocate and explains the actual drift rather than repeating the table',()=>{
+ const reply=answerVaultQuestion(ask,fixture(),now)!;
+ expect(reply.split('\n')[0]).toMatch(/prioritize|put most/i);
+ expect(reply).toMatch(/60\.0%.*70\.0%/s);
+ expect(reply).toMatch(/overweight|above.*target/i);
+ const history=[{role:'user',text:ask},{role:'coach',text:'Plan'},{role:'user',text:'How about 5000?'},{role:'coach',text:'Plan 2'}];
+ const why=answerVaultQuestion('Why?',fixture(),now,history)!;
+ expect(why).toMatch(/reason|because/i);expect(why).toContain('5,000.00');
+ expect(answerVaultQuestion('How about 6000?',fixture(),now,[...history,{role:'user',text:'Why?'}])).toContain('6,000.00');
+ expect(localVaultIntent('How about 6000?',[...history,{role:'user',text:'What is the weather?'}])).not.toBe('capitalDeployment');
+});

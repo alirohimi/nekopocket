@@ -1,3 +1,4 @@
+import { validatedCloudHistory } from './cloudContext.mjs'
 import { validVaultTool } from './vaultTool.mjs'
 const exact=(value,fields)=>value && typeof value==='object' && !Array.isArray(value)
   && Object.keys(value).length===fields.length && fields.every(f=>Object.hasOwn(value,f))
@@ -90,11 +91,13 @@ export function makeBroker({store,defaultConnection,adapters}) {
       return {modelCount:list.length}
     },
     async chat(subject,body){
-      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy'].includes(f))
+      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
       if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2'].includes(body.toolPolicy))fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
+      const history=validatedCloudHistory(body)
+      if(history===null)fail('invalid_message')
       let c=await checked(subject,body.ref)
       const shared=c.source==='default'
       let model=body.model
@@ -111,15 +114,19 @@ export function makeBroker({store,defaultConnection,adapters}) {
       try {
         const allowTools=['local-vault-v1','local-vault-v2'].includes(body.toolPolicy)
         const expanded=body.toolPolicy==='local-vault-v2'
-        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(allowTools?{vaultTools:true,expandedVaultTools:expanded}:{})})
+        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded}:{})})
         if(typeof reply!=='string'){
           const lookup=allowTools?validVaultTool(reply,body.text,expanded):null
           if(!lookup)fail('provider_unavailable')
           return lookup
         }
-        if(reply==='NEKO_CLARIFY')return indonesia(body.text)
-          ? 'Maksudmu pengeluaran harian, satu transaksi, atau angka lain? Kalau ada periode tertentu, sebutkan juga.'
-          : 'Do you mean daily spending, one transaction, or another figure? Include the period if it matters.'
+        if(reply==='NEKO_CLARIFY'){
+          const spending=/\b(?:spend(?:ing)?|expenses?|transaction|pengeluaran|belanja|transaksi|paling dikit|paling sedikit|lowest|highest)\b/i.test(body.text)
+          return spending?(indonesia(body.text)
+            ? 'Maksudmu pengeluaran harian, satu transaksi, atau periode tertentu?'
+            : 'Do you mean daily spending, a single transaction, or a particular period?')
+            :(indonesia(body.text)?'Bagian yang mana yang kamu maksud? Sebutkan topiknya supaya aku bisa lanjut tanpa menebak.':'Which part are you referring to? Tell me the topic so I can pick up without guessing.')
+        }
         // Never show off-topic, malformed, or unclassified model output.
         const accepted=financeText(reply)
         if(!accepted)return financeOnlyReply(body.text)

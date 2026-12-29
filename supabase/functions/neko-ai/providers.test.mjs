@@ -139,3 +139,18 @@ test('native transaction search only accepts a merchant or category already type
   {name:'search_vault_activity',args:{query:'GrabFood',period:'last_month'}})
  await assert.rejects(()=>a.chat('fixture-token','gemini-2.5-flash','Cari transaksi merchant lain',{vaultTools:true}),/provider_unavailable/)
 })
+
+test('finance public reading is selected without copying the customer text into instructions',async()=>{
+ const question='Should I compare Buffett with Saylor on Bitcoin? private fixture 3819'
+ const a=makeProviderAdapters(async(_url,init)=>{
+  const body=JSON.parse(init.body)
+  const policy=body.systemInstruction.parts[0].text
+  assert.match(policy,/<public_reference_context>/)
+  assert.match(policy,/Strategy/)
+  assert.match(policy,/Berkshire/)
+  assert.doesNotMatch(policy,/private fixture 3819/)
+  assert.equal(body.contents[0].parts[0].text,question)
+  return Response.json({candidates:[{content:{parts:[{text:'NEKO_FINANCE\nCompare the underlying theses.'}]}}]})
+ })
+ await a.gemini.chat('fixture-token','gemini-2.5-flash',question,{shared:true,financeOnly:true})
+})

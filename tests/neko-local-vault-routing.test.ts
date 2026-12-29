@@ -53,6 +53,14 @@ it('answers the reported personal spending question in private cloud mode withou
     });
     await act(async()=>button('Send message')!.click());
     expect(host.querySelectorAll('dialog .gem-ai-bubble')[3]?.textContent).toMatch(/target|valuation|holdings/i);
+    await act(async()=>button('New chat')!.click());
+    const next=host.querySelector('dialog textarea') as HTMLTextAreaElement;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(next,'Do you remember my previous deposit discussion?');
+      next.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await act(async()=>button('Send message')!.click());
+    expect(host.querySelector('dialog .gem-ai-bubble')?.textContent).toContain('4000 ringgit');
     expect(nekoAiClient.chat).not.toHaveBeenCalled();
   } finally {
     await act(async()=>root.unmount());
