@@ -28,3 +28,11 @@ describe('existing quote relay',()=>{
     expect(upstream).toHaveBeenCalledTimes(1);
   });
 });
+
+it('bounds 31-day market history to the supported public basket without changing existing routes',async()=>{
+ const {request,upstream}=setup();
+ expect((await request('symbol=CSPX.L&range=1mo')).status).toBe(200);
+ expect(upstream).toHaveBeenCalledWith(expect.stringContaining('interval=1d&range=1mo'),expect.anything());
+ expect((await request('symbol=UNKNOWN&range=1mo')).status).toBe(400);
+ expect(upstream).toHaveBeenCalledTimes(1);
+});

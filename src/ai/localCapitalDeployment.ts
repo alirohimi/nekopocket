@@ -78,7 +78,7 @@ const orderTiming=(q:string)=>/\b(?:limit[ -]?orders?|buy[ -]?limit|limit[ -]?bu
  ||(/\b(?:dca|dollar.cost averaging)\b/i.test(q)&&/\b(?:vs|versus|instead|should i dca|should i use dca|sebaiknya dca|langsung)\b/i.test(q))
  ||(/\b(?:buy|beli|entry|purchase)\b/i.test(q)&&/\b(?:peak|top|dip|bottom|puncak|kapan|when|right away|sekarang)\b/i.test(q));
 
-type EntryBudget={currency:string;bitcoin:number|null;crypto:number|null};
+export type EntryBudget={currency:string;bitcoin:number|null;crypto:number|null};
 function executionGuidance(id:boolean,question:string,budget?:EntryBudget):string{
  const bitcoin=/\b(?:btc|bitcoin|btcmyr|btcusd|btcusdt)\b/i.test(question);
  const crypto=bitcoin||/\b(?:crypto|kripto|token|coin|eth|ethereum)\b/i.test(question);
@@ -180,6 +180,11 @@ export function answerCapitalDeployment(req:Request,ctx:CoachContext):string{
   reply+='\n\n'+(req.id?'**Pertanyaan lainnya**\n\nAku sudah menghitung alokasi secara privat. Bagian berikut perlu dibahas terpisah agar jawabannya tidak ditebak:':'**Other questions**\n\nI calculated your allocation privately. I need to address these separately rather than guess:')+'\n\n'+questions;
  }
  return reply;
+}
+export function deploymentMarketBudget(req:Request,ctx:CoachContext):EntryBudget|undefined{
+ let result:EntryBudget|undefined;
+ renderCapitalDeployment(req,ctx,budget=>{result=budget;});
+ return result;
 }
 function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:EntryBudget)=>void):string{
   const {id,monthly}=req,base=ctx.prefs.baseCurrency;

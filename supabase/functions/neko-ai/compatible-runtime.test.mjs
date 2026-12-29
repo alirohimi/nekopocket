@@ -81,3 +81,14 @@ test('personal provider API never accepts a platform compatibility credential',a
  const r=await f.use('connection',{provider:'openai-compat',key:'fixture-personal'})
  assert.equal(r.status,400);assert.equal(f.upstream.length,0)
 })
+
+test('v3 tool opt-in retains quota and text-only boundary',async()=>{
+ const f=fixture()
+ const r=await f.use('chat',{...chat,text:'How has CRWD performed?',toolPolicy:'local-vault-v3'})
+ assert.equal(r.status,200)
+ assert.equal(f.upstream[0].body.tools.length,3)
+ assert.ok(f.upstream[0].body.tools.some(t=>t.function.name==='read_public_market'))
+ assert.equal(f.upstream[0].body.messages.at(-1).content,'How has CRWD performed?')
+ assert.equal((await f.use('chat',{...chat,toolPolicy:'local-vault-v3',portfolio:{amount:100}})).status,400)
+ assert.equal(f.upstream.length,1)
+})
