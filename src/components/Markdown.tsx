@@ -68,6 +68,13 @@ function renderBlock(b: Block, key: string, start = 1): ReactNode {
           {inls(b.inls)}
         </p>
       );
+    case 'table':
+      return <div key={key} className="md-table-wrap" role="region" aria-label="Scrollable table" tabIndex={0}>
+        <table className="md-table">
+          <thead><tr>{b.headers.map((cell,i)=><th key={i} scope="col" style={{textAlign:b.align[i]}}>{inls(cell)}</th>)}</tr></thead>
+          <tbody>{b.rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} style={{textAlign:b.align[j]}}>{inls(cell)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>;
     case 'quote':
       return <blockquote key={key}>{inls(b.inls)}</blockquote>;
     case 'code':

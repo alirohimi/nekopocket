@@ -6,8 +6,8 @@
 // can render it as NATIVE elements — no dangerouslySetInnerHTML anywhere.
 //
 // Deliberately small: paragraphs, **bold**, *italic*, `code`, ``` fences,
-// - / * / + bullets, 1. ordered lists, #..### headings, > quotes. Tables,
-// links and images are NOT supported (prompts forbid them); anything
+// - / * / + bullets, 1. ordered lists, #..### headings, > quotes. Tables are parsed into native elements;
+// links and images are NOT supported; anything
 // unrecognized degrades to plain text, never raw-asterisk soup.
 // ============================================================================
 
@@ -22,11 +22,39 @@ export type Block =
   | { t: 'h'; level: number; inls: Inline[] }
   | { t: 'list'; ordered: boolean; start?: number; items: { ind: number; inls: Inline[] }[] }
   | { t: 'code'; lang: string; lines: string[] }
-  | { t: 'quote'; inls: Inline[] };
+  | { t: 'quote'; inls: Inline[] }
+  | { t: 'table'; headers: Inline[][]; rows: Inline[][][]; align: ('left'|'center'|'right')[] };
 
 // ---------------------------------------------------------------------------
 // Block level.
 // ---------------------------------------------------------------------------
+
+function tableCells(line: string): string[] | null {
+  if(line.length > 12000) return null;
+  const text=line.trim();
+  if(!text.includes('|')) return null;
+  let cell='', code=false, delimiters=0;
+  const cells:string[]=[];
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(c==='\\' && text[i+1]==='|'){cell+='|';i++;continue;}
+    if(c===String.fromCharCode(96)){code=!code;cell+=c;continue;}
+    if(c==='|'&&!code){cells.push(cell.trim());cell='';delimiters++;continue;}
+    cell+=c;
+  }
+  cells.push(cell.trim());
+  if(!delimiters)return null;
+  if(text.startsWith('|')&&cells[0]==='')cells.shift();
+  if(text.endsWith('|')&&!text.endsWith('\\|')&&cells[cells.length-1]==='')cells.pop();
+  return cells.length>=2&&cells.length<=12?cells:null;
+}
+function tableStart(lines:string[],i:number):{headers:Inline[][];align:('left'|'center'|'right')[]}|null{
+  if(i+1>=lines.length)return null;
+  const headers=tableCells(lines[i]),separator=tableCells(lines[i+1]);
+  if(!headers||!separator||headers.length!==separator.length||!headers.every(Boolean)||!separator.every(v=>/^:?-{3,}:?$/.test(v)))return null;
+  const align=separator.map(v=>v.endsWith(':')?(v.startsWith(':')?'center':'right'):'left');
+  return {headers:headers.map(parseInline),align};
+}
 
 export function parseBlocks(src: string): Block[] {
   const lines = src.split(/\r?\n/);
@@ -41,9 +69,22 @@ export function parseBlocks(src: string): Block[] {
     if (fence) {
       const buf: string[] = [];
       i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) buf.push(lines[i]);
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) buf.push(lines[i++]);
       i++; // skip closing fence (or EOF)
       blocks.push({ t: 'code', lang: fence[1] ?? '', lines: buf });
+      continue;
+    }
+
+    const table=tableStart(lines,i);
+    if(table){
+      const rows:Inline[][][]=[];
+      i+=2;
+      while(i<lines.length&&rows.length<100){
+        const cells=tableCells(lines[i]);
+        if(!cells||cells.length!==table.headers.length||tableStart(lines,i))break;
+        rows.push(cells.map(parseInline));i++;
+      }
+      blocks.push({t:'table',headers:table.headers,rows,align:table.align});
       continue;
     }
 
@@ -101,7 +142,7 @@ export function parseBlocks(src: string): Block[] {
     while (i < lines.length) {
       const t3 = lines[i].trim();
       if (
-        !t3 || /^```/.test(t3) || /^>/.test(t3) || /^#{1,6}\s/.test(t3) ||
+        !t3 || tableStart(lines,i) || /^```/.test(t3) || /^>/.test(t3) || /^#{1,6}\s/.test(t3) ||
         /^[-*+]\s/.test(t3) || /^\d+[.)]\s/.test(t3)
       ) break;
       buf.push(lines[i]);

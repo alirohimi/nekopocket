@@ -1,3 +1,4 @@
+import { capitalDeploymentRequest, answerCapitalDeployment } from './localCapitalDeployment';
 import { isVaultHealthQuestion, vaultHealthAnswer } from './vaultHealth';
 import { budgetReport } from '../insights/budgets';
 import { computeEmergency } from '../insights/emergency';
@@ -12,7 +13,8 @@ const classes: Record<AssetClass,[string,string]> = {
   etf:['ETF','ETFs'], 'equity-local':['Saham lokal','Local equities'], 'equity-us':['Saham AS','US equities'],
 };
 
-export function localVaultIntent(question: string) {
+export function localVaultIntent(question: string, history: readonly {role:string;text:string}[] = []) {
+  if (capitalDeploymentRequest(question,history)) return 'capitalDeployment';
   if (isVaultHealthQuestion(question)) return 'health';
   if (activitySearchRequest(question)) return 'activitySearch';
   const spend = localSpendIntent(question);
@@ -36,6 +38,8 @@ export function localVaultIntent(question: string) {
 }
 
 export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string}[] = []): string | null {
+  const capital=capitalDeploymentRequest(question,history);
+  if (capital) return answerCapitalDeployment(capital,data);
   const search=activitySearchRequest(question);
   if (search) return renderActivitySearch(search.query,search.period,question,data.expenses,now);
   const followup = resolveSpendFollowup(question, history);

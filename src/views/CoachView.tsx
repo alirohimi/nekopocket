@@ -478,6 +478,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       prefs: vault.prefs,
       portfolio: live.portfolio,
       valuation: live.valuation,
+      baselinePnl: live.baselinePnl,
       categories: store.categories,
       emergency: vault.emergency,
       fx: live.fx,
@@ -488,7 +489,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       goals: vault.savingsGoals,
       netWorthHistory: vault.netWorthHistory,
     };
-  }, [vault, live.quotes, live.portfolio, live.valuation, live.fx, store.categories]);
+  }, [vault, live.quotes, live.portfolio, live.valuation, live.baselinePnl, live.fx, store.categories]);
 
   // Cloud can propose one lookup, but neither requests nor results may use
   // a different or no-longer-open vault after an asynchronous response.
@@ -561,7 +562,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     if ((!q && !img) || !ctx || pending) return;
     // Read only the active, unlocked vault. Never send this answer, its
     // underlying rows, or its question to a provider.
-    const vaultAnswer = img || !privateNekoAi ? null : answerVaultQuestion(q, ctx, Date.now(), coachMessages);
+    const vaultAnswer = img || (!privateNekoAi && localVaultIntent(q,coachMessages)!=='capitalDeployment') ? null : answerVaultQuestion(q, ctx, Date.now(), coachMessages);
     if(privateNekoAi && vaultAnswer === null){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
@@ -916,7 +917,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             </button>
           </div>
         </header>
-        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (!localVaultIntent(draft) && !resolveSpendFollowup(draft, coachMessages))) &&
+        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (!localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages))) &&
           <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
             Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. No vault data or attachments are included.

@@ -35,7 +35,7 @@ import type {
 } from '../domain/types';
 import { fxService, type RatesForBase } from '../services/fx';
 import type { PortfolioSummary } from './portfolio';
-import { portfolioPnl } from '../insights/autoinvest';
+import { portfolioPnl, type PortfolioPnl } from '../insights/autoinvest';
 import { budgetLine } from '../insights/budgets';
 import { spendOverLastDays } from './advisor';
 import type { ChatMsg, ChatTransport, LLMConfig } from './categorize';
@@ -66,6 +66,7 @@ export interface CoachContext {
   prefs: UserPreferences;
   portfolio: PortfolioSummary | null;
   valuation?: InvestmentValuation | null;
+  baselinePnl?: PortfolioPnl | null;
   /** The user's category list — the only names `add_expense` / `edit_expense`
    *  may use in a proposed action. Threaded into `buildBrief` (so the LLM is
    *  told the exact valid set) and into `parseAction` (so proposals are
@@ -1106,7 +1107,7 @@ export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true, t
     '',
     'OUTPUT STYLE (hard rules — follow exactly):',
     ...styleRules,
-    `- Bold (**...**) at most the 1-2 most useful facts. Use short sentences. Use 2-3 steps for instructions when helpful. Never output source links yourself; the app supplies vetted reading. Never use tables, code blocks, or emoji.`,
+    `- Bold (**...**) at most the 1-2 most useful facts. Use short sentences. Use 2-3 steps for instructions when helpful. Never output source links yourself; the app supplies vetted reading. Use Markdown tables when a numerical comparison is clearer: a header, separator and one row per line, at most five columns, numeric columns right-aligned. No raw HTML, code blocks or emoji.`,
     `- All money in ${brief.baseCurrency} (the user's base currency), the currency shown in the data below.`,
     '- Ground every personal number in recorded data or a tool result. Name the time period behind any percentage. If the records are incomplete or absent, say so; do not guess the amount, merchant, source, or spending behavior.',
     '- When asked where new money could go, explain the difference between the user’s current mix and any target they set. If there is no target or timeline, ask for it instead of inventing an allocation.',
