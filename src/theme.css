@@ -2077,3 +2077,33 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 .capture-inbox-entry{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line,#596174);overflow-wrap:anywhere}
 .capture-inbox-actions{display:grid;gap:6px;text-align:right;flex-shrink:0}
 @media(max-width:370px){.capture-inbox-entry{flex-wrap:wrap}.capture-inbox-actions{text-align:left}}
+
+/* Apple Pay: concise setup, safe tap targets and no global text-input sizing
+   on the consent checkbox. All connection controls wrap on narrow screens. */
+.apple-pay-card { display:grid; gap:12px; min-width:0; padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--bg-2); }
+.apple-pay-card h3, .apple-pay-card p { margin:0; }
+.apple-pay-title { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.apple-pay-title h3 { font-size:17px; color:var(--text); text-transform:none; letter-spacing:0; }
+.apple-pay-status { font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:4px 9px; white-space:nowrap; }
+.apple-pay-form, .apple-pay-devices { display:grid; gap:10px; min-width:0; }
+.apple-pay-form .field { margin:0; }
+.apple-pay-consent { display:flex; align-items:flex-start; gap:10px; cursor:pointer; }
+.apple-pay-consent input[type="checkbox"] { flex:0 0 20px; width:20px; height:20px; min-width:20px; min-height:0; padding:0; margin:2px 0 0; accent-color:var(--accent); }
+.apple-pay-consent span { line-height:1.45; min-width:0; }
+.apple-pay-primary { width:100%; min-height:44px; text-align:center; text-decoration:none; justify-content:center; }
+.apple-pay-device { display:grid; gap:8px; border:1px solid var(--line); border-radius:12px; padding:12px; min-width:0; overflow-wrap:anywhere; }
+.apple-pay-device-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.apple-pay-device-actions .btn { flex:1 1 auto; min-height:44px; white-space:normal; }
+.apple-pay-guide { border-top:1px solid var(--line); padding-top:10px; }
+.apple-pay-guide summary { font-weight:600; cursor:pointer; }
+.apple-pay-guide ol { padding-inline-start:22px; margin:10px 0 0; font-size:13px; line-height:1.55; }
+.apple-pay-guide li + li { margin-top:7px; }
+.apple-pay-message { overflow-wrap:anywhere; }
+.apple-pay-note { line-height:1.4; }
+.apple-pay-add { justify-self:start; min-height:44px; }
+@media(max-width:767px) {
+  /* Keep the chat available, but in document flow so it cannot block inbox buttons. */
+  .app-shell:has(.capture-inbox) > .agent-launcher { position:static; align-self:flex-end; margin:0 16px calc(88px + env(safe-area-inset-bottom)); }
+  .app-shell:has(.capture-inbox) > .content { padding-bottom:16px; }
+  .apple-pay-card { padding:12px; }
+}

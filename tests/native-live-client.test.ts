@@ -12,6 +12,6 @@ describe('native capture client modes and guided setup',()=>{
   expect(resolveNativeCaptureMode(prod,db,flags,'test')).toEqual({project:db,route:'apple-pay-native',shortcut:'/nekopocket-apple-pay-prod-test.shortcut'});
  });
  it('explains single native setup and automatic tracking without claiming silent installation',()=>{
-  const steps=nativeCaptureSetupSteps();expect(steps.join(' ')).toMatch(/Copy setup/);expect(steps.join(' ')).toMatch(/Automation.*Transaction/);expect(steps.join(' ')).toMatch(/Run Immediately/);expect(steps.join(' ')).toMatch(/pending/i);expect(steps.join(' ')).not.toMatch(/automatically install/i);
+  const steps=nativeCaptureSetupSteps();expect(steps.join(' ')).toMatch(/Copy setup/);expect(steps.join(' ')).toMatch(/Wallet Transaction automation/);expect(steps.join(' ')).toMatch(/Run Immediately/);expect(steps.join(' ')).toMatch(/pending/i);expect(steps.join(' ')).not.toMatch(/automatically install/i);
  });
 });

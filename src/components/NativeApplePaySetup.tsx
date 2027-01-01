@@ -1,28 +1,45 @@
 import {useState} from 'react';
-import {nativeCaptureSetupSteps,pairingMode,type NativeCaptureMode} from '../domain/nativeCaptureMode';
+import {nativeCaptureSetupSteps,pairingMode} from '../domain/nativeCaptureMode';
 import {useVaultStore} from '../store/store';
-import {nativeCaptureEnabled,nativeLiveCaptureVisible,nativeCaptureIngestUrl,nativeCaptureProductionTest,nativeCaptureShortcutUrl,nativeCaptureTestAlias,type NativeCapturePairing} from '../services/nativeCaptureClient';
+import {nativeLiveCaptureVisible,nativeCaptureShortcutUrl,type NativeCapturePairing} from '../services/nativeCaptureClient';
+
 export function NativeApplePaySetup(){
- const store=useVaultStore();const live=nativeLiveCaptureVisible(store.isAdminUser);const test=nativeCaptureEnabled('test')&&(!nativeCaptureProductionTest()||store.isAdminUser);
- return <>{live&&<CaptureSetup mode="live"/>}{test&&(live?<details><summary>Developer test connection</summary><CaptureSetup mode="test"/></details>:<CaptureSetup mode="test"/>)}</>;
+ const store=useVaultStore();
+ if(!nativeLiveCaptureVisible(store.isAdminUser)||!store.cloudSynced)return null;
+ return <CaptureSetup key={store.scope}/>;
 }
-function CaptureSetup({mode}:{mode:NativeCaptureMode}){
- const store=useVaultStore();const live=mode==='live';const productionTest=!live&&nativeCaptureProductionTest();const [alias,setAlias]=useState(live?'Apple Pay':productionTest?nativeCaptureTestAlias:'Test debit');const [consent,setConsent]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');
- if(!nativeCaptureEnabled(mode)||!store.cloudSynced||(productionTest&&!store.isAdminUser))return null;
- const devices=(store.vault?.nativeCapturePairings??[]).filter(p=>p.registered&&!p.revoked&&pairingMode(p)===mode);
- const pair=async()=>{setBusy(true);setMessage('');try{await store.pairNativeCapture(alias,mode);setMessage(live?'Connection ready. Copy setup and install the Shortcut once.':'Device paired. Copy setup and install the native test Shortcut.');}catch{setMessage('Pairing could not be completed. Check vault sync and try again.');}finally{setBusy(false);}};
- const copy=async(p:NativeCapturePairing)=>{try{await navigator.clipboard.writeText(JSON.stringify({deviceId:p.deviceId,writeToken:p.writeToken,accountAlias:p.alias}));setMessage('Setup copied. Use it only in your private Shortcut.');}catch{setMessage('Could not copy setup. Try again.');}};
- const revoke=async(p:NativeCapturePairing)=>{setBusy(true);setMessage('');try{await store.revokeNativeCapture(p.deviceId);setMessage('Device access revoked.');}catch{setMessage('Could not revoke device. Retry before sharing your Shortcut.');}finally{setBusy(false);}};
- return <section className="capture-inbox-entry" style={{display:'block'}} data-native-pilot={live?undefined:true} data-native-live={live?true:undefined}>
-   <h3>Connect Apple Pay <span className="muted small">{live?"Automatic capture":productionTest?"Production test only":"Staging pilot"}</span></h3>
-   <p className="small">{live?'One-time setup. Track Apple Pay with your built-in Shortcuts app; no extra app required.':'No extra app required. One-time Apple Shortcuts setup. The test uses synthetic payments only; do not connect a real Wallet card yet.'}</p>
-   <label className="small" htmlFor={`native-device-alias-${mode}`}>Account nickname</label><input id={`native-device-alias-${mode}`} value={alias} readOnly={productionTest} onChange={e=>setAlias(e.target.value)} maxLength={60} placeholder={live?"e.g. Maybank debit":"Test debit"}/>
-   <label className="small"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I understand that this connection sends only selected transaction details to NekoPocket over HTTPS; the server immediately encrypts them with my public key and does not store them as readable transaction data. The private key stays in my encrypted vault. No card number, PIN, OTP or bank login is sent.</label>
-   <div className="row"><button type="button" className="btn primary" disabled={!consent||busy||!alias.trim()} onClick={()=>void pair()}>{busy?'Working…':live?'Connect Apple Pay':'Connect test device'}</button>
-   {(live?devices.length>0:import.meta.env.VITE_NATIVE_CAPTURE_SHORTCUT_READY==='true')&&<a className="btn ghost" href={nativeCaptureShortcutUrl(mode)} download>{live?'Download Shortcut':'Download native test Shortcut'}</a>}</div>
-   {devices.map(p=><div key={p.deviceId} className="row"><strong>{p.alias}</strong><button type="button" className="btn ghost sm" onClick={()=>void copy(p)}>Copy setup</button><button type="button" className="btn ghost sm" disabled={busy} onClick={()=>void revoke(p)}>Revoke</button></div>)}
-   <p className="muted small">{live?"Your connected device can only submit payment observations. They sync automatically when the vault is unlocked.":`Test endpoint: ${nativeCaptureIngestUrl(mode)}. The device credential can only submit observations. Pending captures sync automatically while your vault is unlocked.`}</p>
-   {live&&devices.length>0&&<ol className="small capture-help">{nativeCaptureSetupSteps().map(step=><li key={step}>{step}</li>)}</ol>}
-   {message&&<p role="status" className="small">{message}</p>}
+
+function CaptureSetup(){
+ const store=useVaultStore();
+ const [alias,setAlias]=useState('Apple Pay');
+ const [consent,setConsent]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const [adding,setAdding]=useState(false);
+ const [message,setMessage]=useState('');
+ const [armed,setArmed]=useState<string|null>(null);
+ const devices=(store.vault?.nativeCapturePairings??[]).filter(p=>p.registered&&!p.revoked&&pairingMode(p)==='live');
+ const pair=async()=>{setBusy(true);setMessage('');try{await store.pairNativeCapture(alias,'live');setConsent(false);setAdding(false);setMessage('Connection created. Copy its setup and install the Shortcut.');}catch{setMessage('Could not connect. Check your vault sync and try again.');}finally{setBusy(false);}};
+ const copy=async(p:NativeCapturePairing)=>{try{await navigator.clipboard.writeText(JSON.stringify({deviceId:p.deviceId,writeToken:p.writeToken,accountAlias:p.alias}));setMessage('Setup copied. Paste it into your private Shortcut.');}catch{setMessage('Could not copy setup. Try again.');}};
+ const revoke=async(p:NativeCapturePairing)=>{if(armed!==p.deviceId){setArmed(p.deviceId);return;}setBusy(true);setMessage('');try{await store.revokeNativeCapture(p.deviceId);setArmed(null);setMessage('Device disconnected.');}catch{setMessage('Could not disconnect. Try again.');}finally{setBusy(false);}};
+ return <section className="apple-pay-card" data-native-live>
+   <header className="apple-pay-title"><h3>Apple Pay</h3><span className="apple-pay-status">{devices.length?devices.length===1?'1 connection':devices.length+' connections':'Not connected'}</span></header>
+   <p className="small muted">Capture payments using Apple Shortcuts. No extra app required.</p>
+   {(!devices.length||adding)&&<div className="apple-pay-form">
+     <label className="field" htmlFor="native-device-alias-live"><span>Card nickname</span><input id="native-device-alias-live" value={alias} onChange={e=>setAlias(e.target.value)} maxLength={60} placeholder="e.g. Maybank" autoComplete="off"/></label>
+     <label className="apple-pay-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/><span className="small">Allow selected payment details to be sent securely and encrypted on receipt. My private key stays in my vault. No card number, PIN, OTP or bank login is shared.</span></label>
+     <button type="button" className="btn primary apple-pay-primary" disabled={!consent||busy||!alias.trim()} onClick={()=>void pair()}>{busy?'Connecting…':'Connect Apple Pay'}</button>
+     {devices.length>0&&<button type="button" className="btn ghost" disabled={busy} onClick={()=>{setAdding(false);setConsent(false);}}>Cancel</button>}
+   </div>}
+   {devices.length>0&&<>
+     <div className="apple-pay-devices">{devices.map(p=><div key={p.deviceId} className="apple-pay-device" data-live-device>
+       <strong>{p.alias}</strong>
+       <div className="apple-pay-device-actions"><button type="button" className="btn ghost sm" onClick={()=>void copy(p)}>Copy setup</button><button type="button" className="btn ghost sm" disabled={busy} onClick={()=>void revoke(p)}>{armed===p.deviceId?'Confirm disconnect':'Disconnect'}</button></div>
+     </div>)}</div>
+     <a className="btn primary apple-pay-primary" href={nativeCaptureShortcutUrl('live')} download>Download Shortcut</a>
+     <details className="apple-pay-guide" open><summary>Finish setup</summary><ol>{nativeCaptureSetupSteps().map(step=><li key={step}>{step}</li>)}</ol></details>
+     {!adding&&<button type="button" className="btn ghost sm apple-pay-add" onClick={()=>{setAlias('');setConsent(false);setAdding(true);}}>+ Connect another card</button>}
+   </>}
+   {message&&<p role="status" className="small apple-pay-message">{message}</p>}
+   <p className="muted small apple-pay-note">Payments sync when your vault is unlocked. Each connection is private and can only submit payments.</p>
  </section>;
 }

@@ -38,3 +38,32 @@ describe('live native capture scope',()=>{
   expect((await handler(req(real))).status).toBe(202);expect(count).toBe(1);
  });
 });
+
+it('isolates two independent users, even when card nicknames match',async()=>{
+ const a=await createNativePairing(),b=await createNativePairing();
+ const other='1f95b83c-579d-4ef9-b04b-0328285b37c2';
+ expect(a.deviceId).not.toBe(b.deviceId);expect(a.writeToken).not.toBe(b.writeToken);
+ const {seal,openNativeEnvelope}=await import('../prototypes/apple-pay/native-capture');
+ const event={source:'apple-pay' as const,sourceEventId:crypto.randomUUID(),accountAlias:'Maybank',amountMinor:1230,currency:'MYR' as const,capturedAt:'2027-01-01T12:00:00.000Z',merchant:'Synthetic shop'};
+ const envelope=await seal(a.publicKey,a.deviceId,event);
+ await expect(openNativeEnvelope(b.privateKey,envelope)).rejects.toThrow();
+ expect(await openNativeEnvelope(a.privateKey,envelope)).toEqual(event);
+ const fk=await key();
+ const rows=new Map([[a.deviceId,{device_id:a.deviceId,owner_id:owner,credential_hash:await digest(a.writeToken),alias_fingerprint:await fingerprint(fk,a.deviceId+':Maybank'),public_key:await crypto.subtle.exportKey('jwk',a.publicKey),revoked_at:null}]]);
+ const ingest=makePersistentIngest({repository:{lookup:async id=>rows.get(id)??null,enqueue:async()=>{throw Error('Wrong token must not enqueue')}},fingerprintKey:fk,enabled:true,live:true});
+ const response=await ingest(new Request(origin+'/ingest',{method:'POST',headers:{'content-type':'application/json','x-neko-device':a.deviceId,authorization:'Bearer '+b.writeToken},body:JSON.stringify({version:1,requestId:'different-user-12345',merchant:'Example shop',amount:'12.30',currency:'MYR',accountAlias:'Maybank',timestamp:'2027-01-01T12:00:00+08:00'})}));
+ expect(response.status).toBe(401);
+ const requests:{url:string,body:unknown}[]=[];
+ const repo=supabaseOwnerRepository('https://example.invalid','synthetic-service',async(input,init)=>{
+    const url=String(input);requests.push({url,body:init?.body?JSON.parse(String(init.body)):null});
+    if(init?.method==='GET')return new Response(JSON.stringify([{envelope,neko_native_live_devices:{owner_id:owner}}]));
+    if(init?.method==='PATCH')return new Response('[]');
+    return new Response('0');
+ },'live');
+ await expect(repo.pull(other)).rejects.toThrow('Owner scope mismatch');
+ expect(await repo.ack(other,a.deviceId,[event.sourceEventId])).toBe(0);
+ expect(await repo.revoke(other,a.deviceId)).toBe(false);
+ expect(requests[0].url).toContain('owner_id=eq.'+other);
+ expect(requests[1].body).toMatchObject({p_owner:other,p_device:a.deviceId});
+ expect(requests[2].url).toContain('owner_id=eq.'+other);
+});
