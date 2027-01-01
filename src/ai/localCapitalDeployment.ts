@@ -1,3 +1,4 @@
+import {capitalRefinement,practicalAllocation,type CapitalRefinement} from './capitalRefinement';
 import {resolvePrivatePortfolioReview} from './portfolioReviewContext';
 import { computeAccountAwareDeployment, eligibleDeploymentHoldings } from '../insights/capitalDeployment';
 import { effectiveAssetClass } from '../insights/rebalance';
@@ -5,8 +6,48 @@ import { FAMED_STRATEGIES } from '../domain/types';
 import { formatMoney } from '../domain/enums';
 import type { CoachContext } from './coach';
 
-type Turn = {role:string;text:string};
-type Request = {amount:number|null;currency:string|null;ambiguous:boolean;monthly:boolean;id:boolean;explain?:boolean;otherQuestions?:readonly string[];entryOnly?:boolean;review?:boolean;clarifyScope?:boolean};
+export type CapitalAllocationArtifact={
+  version:1;currency:string;total:number;rows:{name:string;deposit:number;bitcoin:number|null;crypto:number|null}[];
+};
+type Turn = {role:string;text:string;source?:string;capitalArtifact?:unknown};
+function validCapitalArtifact(value:unknown):CapitalAllocationArtifact|null{
+ if(!value||typeof value!=='object'||Array.isArray(value))return null;
+ const a=value as CapitalAllocationArtifact;
+ const valid=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1e12;
+ if(a.version!==1||!/^[A-Z]{3}$/.test(a.currency)||!valid(a.total)||a.total<=0||!Array.isArray(a.rows)||!a.rows.length||a.rows.length>200)return null;
+ if(a.rows.some(r=>!r||typeof r.name!=='string'||!r.name.trim()||r.name.length>90||!valid(r.deposit)||!(r.bitcoin===null||valid(r.bitcoin)&&r.bitcoin<=r.deposit+.005)||!(r.crypto===null||valid(r.crypto)&&r.crypto<=r.deposit+.005)))return null;
+ if(Math.abs(a.rows.reduce((n,r)=>n+r.deposit,0)-a.total)>.005)return null;
+ return a;
+}
+
+// Migration for pre-artifact conversations: accept only the exact, locally
+// generated account table. Names/amounts are display facts; never infer BTC
+// from a platform name. No cloud text or user messages are accepted.
+function legacyCapitalArtifact(turn:Turn):CapitalAllocationArtifact|null{
+ const t=turn.text,id=t.startsWith('Alokasi deposit ');
+ if(!id&&!t.startsWith('Your '))return null;
+ const header=id?'| Platform | Saat ini | Target | Deposit | Setelah |':'| Platform | Current | Target | Deposit | After |';
+ if(!t.includes(header)||!(id?t.includes('Portofolio kelolaan dihitung sebagai satu tujuan deposit'):t.includes('A managed portfolio is one deposit destination')))return null;
+ const head=(id?/^Alokasi deposit ([A-Z]{3})\s+([\d.,]+) berdasarkan saldo platform yang tercatat:/:/^Your ([A-Z]{3})\s+([\d.,]+) contribution using recorded platform balances:/).exec(t);
+ if(!head)return null;
+ const parse=(v:string)=>Number(id?v.replace(/\./g,'').replace(',','.'):v.replace(/,/g,''));
+ const lines=t.slice(t.indexOf(header)).split('\n').slice(2);
+ const rows:CapitalAllocationArtifact['rows']=[];
+ const money=/^\*\*([A-Z]{3})\s+([\d.,]+)\*\*$/;
+ let matchedTotal=false;
+ for(const line of lines){
+   if(!line.startsWith('| '))break;
+   const fields=line.split('|').slice(1,-1).map(s=>s.trim());
+   if(fields.length!==5)return null;
+   const amount=money.exec(fields[3]);
+   if(!amount||amount[1]!==head[1])return null;
+   if(fields[0]==='**Total**'){matchedTotal=Math.abs(parse(amount[2])-parse(head[2]))<.005;break;}
+   if(!/^(?:[A-Z]{3})\s+[\d.,]+\s+\([\d.]+%\)$/.test(fields[1])||!/^\d+(?:\.\d+)?%$/.test(fields[2])||!/^\d+(?:\.\d+)?%$/.test(fields[4]))return null;
+   rows.push({name:fields[0],deposit:parse(amount[2]),bitcoin:null,crypto:null});
+ }
+ return matchedTotal?validCapitalArtifact({version:1,currency:head[1],total:parse(head[2]),rows}):null;
+}
+type Request = {amount:number|null;currency:string|null;ambiguous:boolean;monthly:boolean;id:boolean;explain?:boolean;otherQuestions?:readonly string[];entryOnly?:boolean;review?:boolean;clarifyScope?:boolean;refinement?:CapitalRefinement;rounding?:{increment?:number};artifact?:CapitalAllocationArtifact};
 // Financial nouns and currency labels are not reliable language cues: English
 // speakers in Malaysia often type "portofolio", "ringgit", etc.
 const questionLanguage=(q:string):'id'|'en'|null=>{
@@ -125,31 +166,43 @@ export function capitalNeedsMarket(req:Request,q:string):boolean {
   return !req.review&&!req.clarifyScope&&(!!req.entryOnly||orderTiming(q)||/\b(?:price action|market price|current price|price chart|support and resistance|harga pasar|harga sekarang)\b/i.test(q));
 }
 const explanation=/^\s*(?:why|why that split|why this allocation|why so|explain(?: why)?|how did you decide|kenapa|kenapa begitu|mengapa|jelaskan|alasannya)(?:[?!.])?\s*$/i;
+function applyRefinement(previous:Request,refinement:CapitalRefinement):Request {
+ return {...previous,refinement,...(refinement.kind==='round'?{rounding:{increment:refinement.increment}}:{}),otherQuestions:[],entryOnly:false};
+}
 export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Request|null {
   const input=q.trim();
   const frame=resolvePrivatePortfolioReview(input,history);
   if(frame==='resilience')return null; // review of risk requires no new money
   if(frame==='review')return {...request(input),amount:null,review:true,ambiguous:false};
-  const plan=primaryPlan(input);
+  const refinement=capitalRefinement(input);
+  const plan=refinement?null:primaryPlan(input);
   if(plan)return {...request(plan.primary),id:isID(input),otherQuestions:plan.otherQuestions.length?plan.otherQuestions:orderTiming(input)?[input]:[]};
   const review=portfolioReview(input);
-  if(!review&&!followup.test(input)&&!explanation.test(input)&&!orderTiming(input))return null;
+  if(!refinement&&!review&&!followup.test(input)&&!explanation.test(input)&&!orderTiming(input))return null;
   // Replay only user turns in the same active topic, not assistant assertions.
   // A failed assistant reply must never clear the requested contribution.
-  let previous:Request|null=null,investmentTopic=false,portfolioTopic=false;
+  let previous:Request|null=null,investmentTopic=false,portfolioTopic=false,activePresentation: 'allocation'|'entry'|null=null;
   for(const turn of history.filter(t=>t.role==='user').slice(-12)){
-    const priorPlan=primaryPlan(turn.text);
-    if(priorPlan){previous={...request(priorPlan.primary),id:isID(turn.text),otherQuestions:priorPlan.otherQuestions.length?priorPlan.otherQuestions:orderTiming(turn.text)?[turn.text]:[]};investmentTopic=true;portfolioTopic=true;continue;}
+    const priorRefinement=capitalRefinement(turn.text);
+    if(priorRefinement&&activePresentation==='allocation'&&previous&&!previous.ambiguous&&previous.amount!=null){
+      previous=applyRefinement(previous,priorRefinement);continue;
+    }
+    const priorPlan=priorRefinement?null:primaryPlan(turn.text);
+    if(priorPlan){previous={...request(priorPlan.primary),id:isID(turn.text),otherQuestions:priorPlan.otherQuestions.length?priorPlan.otherQuestions:orderTiming(turn.text)?[turn.text]:[]};investmentTopic=true;portfolioTopic=true;activePresentation='allocation';continue;}
     const priorReview=portfolioReview(turn.text);
-    if(priorReview==='explicit'||(priorReview&&investmentTopic)){investmentTopic=true;portfolioTopic=true;continue;}
-    if(nonInvestment.test(turn.text)){previous=null;investmentTopic=false;portfolioTopic=false;continue;}
+    if(priorReview==='explicit'||(priorReview&&investmentTopic)){
+      if(/\b(?:target strategy|target weights|target allocation|strategi target)\b/i.test(turn.text)||resolvePrivatePortfolioReview(turn.text,[])==='review'){previous=null;activePresentation=null;}
+      investmentTopic=true;portfolioTopic=true;continue;
+    }
+    if(nonInvestment.test(turn.text)){previous=null;investmentTopic=false;portfolioTopic=false;activePresentation=null;continue;}
     if((previous||portfolioTopic)&&followup.test(turn.text)){
       const next=request(turn.text);
-      previous={...next,currency:next.currency??previous?.currency??null,id:followupLanguage(turn.text,previous?.id??next.id),monthly:next.monthly||!!previous?.monthly,otherQuestions:previous?.otherQuestions};continue;
+      previous={...next,currency:next.currency??previous?.currency??null,id:followupLanguage(turn.text,previous?.id??next.id),monthly:next.monthly||!!previous?.monthly,otherQuestions:previous?.otherQuestions};activePresentation='allocation';continue;
     }
-    if(previous&&(explanation.test(turn.text)||orderTiming(turn.text)))continue;
-    if(entryAsset.test(turn.text)&&(orderTiming(turn.text)||/\b(?:buy|invest|purchase|beli|price|quote|price action|harga|harga pasar)\b/i.test(turn.text))){investmentTopic=true;continue;}
-    previous=null;investmentTopic=false;portfolioTopic=false;
+    if(previous&&orderTiming(turn.text)){activePresentation='entry';continue;}
+    if(previous&&explanation.test(turn.text))continue;
+    if(entryAsset.test(turn.text)&&(orderTiming(turn.text)||/\b(?:buy|invest|purchase|beli|price|quote|price action|harga|harga pasar)\b/i.test(turn.text))){investmentTopic=true;activePresentation='entry';continue;}
+    previous=null;investmentTopic=false;portfolioTopic=false;activePresentation=null;
   }
   if(review){
     if(previous&&!previous.ambiguous&&previous.amount!=null&&!/\b(?:target strategy|target weights|target allocation|strategi target)\b/i.test(input))return {...previous,id:followupLanguage(input,previous.id),otherQuestions:[],entryOnly:false};
@@ -157,8 +210,18 @@ export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Re
     return {...direct,review:review==='explicit'||investmentTopic,clarifyScope:review!=='explicit'&&!investmentTopic};
   }
   if(!previous){return portfolioTopic&&followup.test(input)?request(input):null;}
-  if(orderTiming(input))return {...previous,id:isID(input),entryOnly:true,otherQuestions:[input]};
-  if(explanation.test(input))return {...previous,id:followupLanguage(input,previous.id),explain:true};
+  const last=history[history.length-1];
+  const artifact=last?.role==='coach'&&last.source==='rules'?(last.capitalArtifact!==undefined?validCapitalArtifact(last.capitalArtifact):legacyCapitalArtifact(last)):null;
+  // A snapshot belongs only to an active contribution (not a newer amount).
+  // A different quote currency would require a fresh conversion, not reuse.
+  if(artifact&&(!previous.currency||previous.currency===artifact.currency)&&Math.abs(artifact.total-(previous.amount??0))<.005)previous={...previous,artifact};
+  if(refinement){
+    if(activePresentation!=='allocation'||previous.ambiguous||previous.amount==null)return null;
+    return {...applyRefinement(previous,refinement),id:followupLanguage(input,previous.id)};
+  }
+  if(orderTiming(input))return {...previous,id:isID(input),entryOnly:true,refinement:undefined,otherQuestions:[input]};
+  if(explanation.test(input)&&activePresentation!=='allocation')return null;
+  if(explanation.test(input))return {...previous,id:followupLanguage(input,previous.id),explain:true,refinement:undefined,otherQuestions:[],entryOnly:false};
   const next=request(input);
   return {...next,currency:next.currency??previous.currency,id:followupLanguage(input,previous.id),monthly:next.monthly||previous.monthly,otherQuestions:previous.otherQuestions};
 }
@@ -173,13 +236,26 @@ function rounded(values:number[],total:number):number[]{
   for(let i=0;i<diff;i++)floors[ranks[i%ranks.length].i]++;
   return floors.map(v=>v/100);
 }
+function allocatedShares(values:number[],total:number):number[]{
+ const sum=values.reduce((s,v)=>s+v,0);
+ return total===0?values.map(()=>0):sum>0?rounded(values.map(v=>v/sum*total),total):values.map(()=>0);
+}
+function conciseAllocation(req:Request,amount:number,currency:string,rows:{name:string;deposit:number}[],step?:number,remainder?:number,previous=false):string{
+ const {id}=req;
+ const money=(v:number)=>formatMoney(v,currency,{locale:id?'id-ID':'en-US'});
+ const header=req.rounding?(id?'**Pembagian praktis**':'**Practical rounded split**'):(id?'**Nominal deposit**':'**Contribution amounts**');
+ return header+'\n\n'+rows.map(r=>'- '+r.name+': **'+money(r.deposit)+'**').join('\n')+'\n\n'+(id?'Total: ':'Total: ')+'**'+money(amount)+'**.'+
+ (req.rounding&&step!==undefined?' '+(id?'Dibulatkan ke kelipatan '+money(step)+' tanpa mengubah total.':'Rounded in increments of '+money(step)+' without changing your total.'):'')+
+ (remainder?' '+(id?'Sisa '+money(remainder)+' dimasukkan ke salah satu tujuan agar total tetap tepat.':'A '+money(remainder)+' remainder is assigned to one destination to keep the exact total.'):'')+
+ '\n\n'+(previous?(id?'Menggunakan rencana sebelumnya, bukan valuasi baru. Tidak ada transaksi.':'Uses your previous plan, not new valuations. No transactions are placed.'):(id?'Menggunakan saldo tercatat saat ini; dana darurat tidak dihitung. Tidak ada transaksi.':'Uses current recorded balances; emergency reserves are excluded. No transactions are placed.'));
+}
 export function eligibleInvestmentHoldings(ctx:CoachContext){
   const data=eligibleDeploymentHoldings(ctx);
   return data ? {...data,inputs:data.inputs.map(h=>({...h,accountName:safe(h.accountName),symbol:safe(h.symbol)}))} : null;
 }
-export function answerCapitalDeployment(req:Request,ctx:CoachContext):string{
+export function answerCapitalDeployment(req:Request,ctx:CoachContext,onArtifact?:(a:CapitalAllocationArtifact)=>void):string{
  let budget:EntryBudget|undefined;
- const primary=renderCapitalDeployment(req,ctx,value=>{budget=value;});
+ const primary=renderCapitalDeployment(req,ctx,value=>{budget=value;},onArtifact);
  const other=req.otherQuestions??[];
  if(!other.length)return primary;
  const timing=other.some(orderTiming);
@@ -197,11 +273,23 @@ export function deploymentMarketBudget(req:Request,ctx:CoachContext):EntryBudget
  renderCapitalDeployment(req,ctx,budget=>{result=budget;});
  return result;
 }
-function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:EntryBudget)=>void):string{
+function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:EntryBudget)=>void,onArtifact?:(a:CapitalAllocationArtifact)=>void):string{
   const {id,monthly}=req,base=ctx.prefs.baseCurrency;
   if(req.clarifyScope)return id?'Maksudmu alokasi investasi atau pembagian pengeluaran bulanan di NekoPocket?':'Do you mean your investment portfolio allocation or your monthly spending allocation in NekoPocket?';
   if(req.ambiguous)return id?'Nominal atau mata uangnya belum jelas. Sebutkan satu jumlah untuk rencana deposit, misalnya RM 4.000.':'Please specify one deposit amount and currency, for example RM 4,000.';
   if(req.amount===null&&!req.review)return id?'Berapa nominal dana yang ingin kamu investasikan?':'What amount do you want to invest?';
+  if(req.artifact&&req.artifact.currency===base&&(req.refinement||req.entryOnly||req.explain)&&!req.review){
+    const a=req.artifact;
+    const practical=req.rounding?practicalAllocation(a.rows.map(r=>r.deposit),a.total,req.rounding.increment):undefined;
+    const deposits=practical?.amounts??a.rows.map(r=>r.deposit);
+    const sum=(key:'bitcoin'|'crypto')=>{
+      if(!a.rows.some(r=>r[key]!==null))return null;
+      return Math.round(a.rows.reduce((s,r,i)=>s+(r.deposit>0?((r[key]??0)/r.deposit)*deposits[i]:0),0)*100)/100;
+    };
+    onBudget({currency:base,bitcoin:sum('bitcoin'),crypto:sum('crypto')});
+    onArtifact?.(a);
+    return (req.explain?(id?'Rencana sebelumnya mengalokasikan dana baru untuk mendekati target tersimpan tanpa menjual aset. Pembulatan menjaga total kontribusi.\n\n':'The previous split directed new money toward your saved target weights without selling assets. Rounding keeps the contribution total unchanged.\n\n'):'')+conciseAllocation(req,a.total,base,a.rows.map((r,i)=>({name:safe(r.name),deposit:deposits[i]})),practical?.step,practical?.remainder,true);
+  }
   let amount=req.review?0:req.amount!,fxNote='';
   if(req.currency&&req.currency!==base){
     const rate=ctx.fx?.base===base?ctx.fx.rates[req.currency]:undefined;
@@ -242,12 +330,22 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
     return head+'\n\n'+(id?'Target aset tersimpan: ':'Saved asset targets: ')+targets+'\n\n'+header+'\n| --- | ---: | ---: | ---: |\n'+rows.join('\n')+'\n\n'+(id?'Total investasi: ':'Investment total: ')+'**'+money(plan.totalCurrentBase)+'**. '+extra;
   }
   if(plan.mode==='account'){
-    const deposits=rounded(plan.byAccount.map(a=>a.addBase),amount);
+    const practical=req.rounding?practicalAllocation(plan.byAccount.map(a=>a.addBase),amount,req.rounding.increment):undefined;
+    const deposits=practical?.amounts??rounded(plan.byAccount.map(a=>a.addBase),amount);
     const first=plan.byAccount.findIndex(a=>a.addBase>0);
-    const rows=plan.byAccount.map((a,i)=>`| ${safe(a.accountName)} | ${money(a.currentBase)} (${pct(a.currentPct)}) | ${pct(a.targetPct??0)} | **${money(deposits[i])}** | ${pct(a.postPct)} |`);
+    const rows=plan.byAccount.map((a,i)=>`| ${safe(a.accountName)} | ${money(a.currentBase)} (${pct(a.currentPct)}) | ${pct(a.targetPct??0)} | **${money(deposits[i])}** | ${pct((a.currentBase+deposits[i])/plan.totalPostBase*100)} |`);
+    const exact=rounded(plan.byAccount.map(a=>a.addBase),amount);
+    const artifactRows=plan.byAccount.map((a,i)=>{
+      const shares=allocatedShares(a.items.map(h=>h.addBase),exact[i]);
+      const cryptoItems=a.items.filter(h=>h.bucketKey==='crypto');
+      const crypto=cryptoItems.length?a.items.reduce((s,h,j)=>s+(h.bucketKey==='crypto'?shares[j]:0),0):null;
+      const bitcoin=cryptoItems.length&&a.items.every(it=>it.bucketKey==='crypto'&&/^(?:BTC|BITCOIN)(?:[-/ ]?(?:MYR|USD|USDT|USDC|IDR|SGD|EUR))?$/i.test(it.symbol.trim()))?crypto:null;
+      return {name:safe(a.accountName),deposit:exact[i],crypto,bitcoin};
+    });
+    onArtifact?.({version:1,currency:base,total:amount,rows:artifactRows});
     let bitcoin=0,crypto=0,hasBitcoin=false,hasCrypto=false;
     plan.byAccount.forEach((a,i)=>{
-      const shares=rounded(a.items.map(h=>h.addBase),deposits[i]);
+      const shares=allocatedShares(a.items.map(h=>h.addBase),deposits[i]);
       a.items.forEach((h,j)=>{
         if(h.bucketKey==='crypto'){
           hasCrypto=true;crypto+=shares[j];
@@ -256,12 +354,15 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
       });
     });
     onBudget({currency:base,bitcoin:hasBitcoin?bitcoin:null,crypto:hasCrypto?crypto:null});
-    return (first>=0?(id?`Alokasi deposit ${money(amount)} berdasarkan saldo platform yang tercatat:`:`Your ${money(amount)} contribution using recorded platform balances:`):'')+
+    if(req.refinement)return conciseAllocation(req,amount,base,plan.byAccount.map((a,i)=>({name:safe(a.accountName),deposit:deposits[i]})),practical?.step,practical?.remainder);
+    const reason=req.explain?(id?'Alasan pembagian ini: deposit diprioritaskan ke platform yang di bawah target, tanpa menjual aset.\n\n':'The split directs new money toward platforms below their target weights, without selling holdings.\n\n'):'';
+    return reason+(first>=0?(id?`Alokasi deposit ${money(amount)} berdasarkan saldo platform yang tercatat:`:`Your ${money(amount)} contribution using recorded platform balances:`):'')+
       '\n\n'+(id?'| Platform | Saat ini | Target | Deposit | Setelah |':'| Platform | Current | Target | Deposit | After |')+'\n| --- | ---: | ---: | ---: | ---: |\n'+rows.join('\n')+
       `\n| **Total** | ${money(plan.totalCurrentBase)} | 100% | **${money(amount)}** | 100% |`+
       '\n\n'+(id?`Nilai investasi tercatat: **${money(plan.totalCurrentBase)}**. Portofolio kelolaan dihitung sebagai satu tujuan deposit; pembagian internal hanya estimasi, bukan instruksi pembelian per aset. Dana darurat tidak dihitung. Nilai dapat berasal dari laporan, input manual, atau estimasi pasar. Tidak ada transaksi yang dilakukan.`:`Recorded investment value: **${money(plan.totalCurrentBase)}**. A managed portfolio is one deposit destination; its internal allocation is an estimate, not individual orders. Emergency reserves are excluded. Balances may be statement, manual or market estimates. No transactions are placed.`)+fxNote;
   }
-  const deposits=rounded(plan.buckets.map(b=>b.addBase),amount);
+  const practical=req.rounding?practicalAllocation(plan.buckets.map(b=>b.addBase),amount,req.rounding.increment):undefined;
+  const deposits=practical?.amounts??rounded(plan.buckets.map(b=>b.addBase),amount);
   const name=chosen==='custom'||!chosen?(id?'Target pribadi':'Your custom targets'):strategy?.name??(id?'Target tersimpan':'Saved targets');
   const ranked=plan.buckets.map((b,i)=>({b,deposit:deposits[i]})).filter(x=>x.deposit>0).sort((x,y)=>y.deposit-x.deposit);
   const leading=ranked[0];
@@ -274,18 +375,24 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
   if(above)reply+=' '+(id?`${label(above.key,id)} sudah di atas target (${pct(above.currentPct)} vs ${pct(above.targetPct)}), jadi tidak perlu menambah secara proporsional.`:`${label(above.key,id)} is already above target (${pct(above.currentPct)} vs ${pct(above.targetPct)}), so a proportional deposit would preserve that overweight.`);
   if(monthly)reply+=' '+(id?'Ini simulasi untuk satu deposit bulanan; hitung ulang bulan berikutnya saat nilai berubah.':'This is one monthly contribution; recalculate next month as holdings change.');
   reply+=fxNote+'\n\n'+(id?'| Aset | Saat ini | Target | Deposit | Setelah |':'| Asset | Current | Target | Deposit | After |')+'\n| --- | ---: | ---: | ---: | ---: |\n';
-  reply+=plan.buckets.map((b,i)=>`| ${label(b.key,id)} | ${pct(b.currentPct)} | ${pct(b.targetPct)} | ${money(deposits[i])} | ${pct(b.postPct)} |`).join('\n');
+  reply+=plan.buckets.map((b,i)=>`| ${label(b.key,id)} | ${pct(b.currentPct)} | ${pct(b.targetPct)} | ${money(deposits[i])} | ${pct((b.currentBase+deposits[i])/plan.totalPostBase*100)} |`).join('\n');
   const outside=Math.max(0,plan.totalCurrentBase-plan.buckets.reduce((s,b)=>s+b.currentBase,0));
   if(outside>.01)reply+=`\n| ${id?'Di luar target':'Outside target'} | ${pct(outside/plan.totalCurrentBase*100)} | 0.0% | ${money(0)} | ${pct(outside/plan.totalPostBase*100)} |`;
   reply+=`\n| **Total** | 100% | 100% | **${money(amount)}** | 100% |\n\n`;
   const rows:string[]=[];
   // Reuse rounded holding allocations from the same plan displayed in chat.
   // A generic crypto bucket must never be presented as a Bitcoin allocation.
+  const exact=rounded(plan.buckets.map(b=>b.addBase),amount);
+  onArtifact?.({version:1,currency:base,total:amount,rows:plan.buckets.map((b,i)=>{
+    const shares=allocatedShares(b.holdings.map(h=>h.addBase),exact[i]);
+    const eligible=b.holdings.map((h,j)=>({h,j})).filter(({h})=>h.assetClass==='crypto'&&/^(?:BTC|BITCOIN)(?:[-/ ]?(?:MYR|USD|USDT|USDC|IDR|SGD|EUR))?$/i.test(h.symbol.trim()));
+    return {name:label(b.key,id),deposit:exact[i],crypto:b.key==='crypto'?exact[i]:null,bitcoin:eligible.length?eligible.reduce((s,{j})=>s+shares[j],0):null};
+  })});
   let bitcoin=0,hasBitcoin=false,crypto=0,hasCrypto=false;
   plan.buckets.forEach((b,i)=>{
    if(b.key==='crypto'){hasCrypto=true;crypto+=deposits[i];}
    if(!b.holdings.length)return;
-   const values=rounded(b.holdings.map(h=>h.addBase),deposits[i]);
+   const values=allocatedShares(b.holdings.map(h=>h.addBase),deposits[i]);
    b.holdings.forEach((h,j)=>{
     if(h.assetClass==='crypto'&&/^(?:BTC|BITCOIN)(?:[-/ ]?(?:MYR|USD|USDT|USDC|IDR|SGD|EUR))?$/i.test(h.symbol.trim())){
      hasBitcoin=true;bitcoin+=values[j];
@@ -296,9 +403,10 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
   plan.buckets.forEach((b,i)=>{
     if(deposits[i]<=0)return;
     if(!b.holdings.length){rows.push(id?`- ${label(b.key,id)}: **${money(deposits[i])}** belum punya posisi tercatat; pilih aset yang sesuai target.`:`- ${label(b.key,id)}: **${money(deposits[i])}** has no recorded matching holding; choose an appropriate asset before depositing.`);return;}
-    const values=rounded(b.holdings.map(h=>h.addBase),deposits[i]);
+    const values=allocatedShares(b.holdings.map(h=>h.addBase),deposits[i]);
     b.holdings.forEach((h,j)=>{if(values[j]>0)rows.push(`- ${h.symbol||label(b.key,id)} (${h.accountName||(id?'akun':'account')}): **${money(values[j])}**`);});
   });
+  if(req.refinement)return conciseAllocation(req,amount,base,plan.buckets.map((b,i)=>({name:label(b.key,id),deposit:deposits[i]})),practical?.step,practical?.remainder);
   if(rows.length)reply+=(id?'**Rencana distribusi ke posisi yang tercatat**':'**Suggested distribution to your recorded holdings**')+'\n\n'+rows.join('\n')+'\n\n';
   reply+=id?'Ini simulasi berdasarkan target yang kamu pilih, tanpa jual aset, dan tidak melakukan transaksi. Dana darurat dan akun sub-view tidak dihitung.':'This is a simulation using your selected targets, without selling assets or placing trades. Emergency reserves and duplicate sub-views are excluded.';
   if(eligibleHoldings.stale||eligibleHoldings.statement)reply+=id?' Sebagian valuasi merupakan nilai terakhir atau estimasi posisi, bukan saldo broker live.':' Some valuations use last-known or estimated holding values, not fresh broker balances.';

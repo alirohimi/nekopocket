@@ -121,3 +121,15 @@ it('respects the current language of a follow-up rather than forcing old languag
  expect(answerVaultQuestion('Why?',fixture(),now,history)).toMatch(/The key reason/);
  expect(answerVaultQuestion('5000',fixture(),now,history)).toMatch(/5\.000,00/);
 });
+
+it('balanced practical rounding preserves exact total and excludes zero destinations',async()=>{
+ const {practicalAllocation}=await import('../src/ai/capitalRefinement');
+ for(const total of [0.01,0.57,4.20,99.99,100.01,4050.37,4000,1e9]){
+  const rows=[total*.37,0,total*.13,total*.5];
+  for(const step of [.01,1,10,100,1000]){
+   const r=practicalAllocation(rows,total,step);
+   expect(Math.round(r.amounts.reduce((s,v)=>s+v,0)*100)).toBe(Math.round(total*100));
+   expect(r.amounts[1]).toBe(0);expect(r.amounts.every(x=>x>=0&&Number.isFinite(x))).toBe(true);
+  }
+ }
+});

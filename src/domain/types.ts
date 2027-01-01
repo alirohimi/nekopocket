@@ -649,6 +649,8 @@ export interface CoachMessage {
   marketIntent?: {reference:'active';operation:'quote'|'history'|'entry'};
   /** Verified local entry artifact. Never included in cloud conversation history. */
   orderArtifact?: import('../ai/orderArtifact').OrderArtifact;
+  /** Local-only exact contribution plan for subsequent refinements, encrypted with the chat. */
+  capitalArtifact?: import('../ai/localCapitalDeployment').CapitalAllocationArtifact;
   at: number;
 }
 

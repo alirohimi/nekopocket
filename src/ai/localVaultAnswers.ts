@@ -1,6 +1,6 @@
 import {resolvePrivatePortfolioReview,resolvePortfolioReviewFrame} from './portfolioReviewContext';
 import {portfolioResilience,portfolioRecommendations} from './portfolioResilience';
-import { capitalDeploymentRequest, answerCapitalDeployment } from './localCapitalDeployment';
+import { capitalDeploymentRequest, answerCapitalDeployment, type CapitalAllocationArtifact } from './localCapitalDeployment';
 import { isVaultHealthQuestion, vaultHealthAnswer } from './vaultHealth';
 import { budgetReport } from '../insights/budgets';
 import { computeEmergency } from '../insights/emergency';
@@ -40,12 +40,12 @@ export function localVaultIntent(question: string, history: readonly {role:strin
   return null;
 }
 
-export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string}[] = []): string | null {
+export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string;source?:string;capitalArtifact?:unknown}[] = [], onCapitalArtifact?:(a:CapitalAllocationArtifact)=>void): string | null {
   const frame=resolvePortfolioReviewFrame(question,history);
   if(frame?.response==='recommendations')return portfolioRecommendations(data,frame,now);
   if(frame?.purpose==='resilience')return portfolioResilience(data,frame.language==='id',now);
   const capital=capitalDeploymentRequest(question,history);
-  if (capital) return answerCapitalDeployment(capital,data);
+  if (capital) return answerCapitalDeployment(capital,data,onCapitalArtifact);
   const search=activitySearchRequest(question);
   if (search) return renderActivitySearch(search.query,search.period,question,data.expenses,now);
   const followup = resolveSpendFollowup(question, history);

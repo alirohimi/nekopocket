@@ -5,7 +5,7 @@ import {createRoot} from 'react-dom/client';
 import {CoachView} from '../src/views/CoachView';
 import type {CoachContext} from '../src/ai/coach';
 import {answerVaultQuestion,localVaultIntent} from '../src/ai/localVaultAnswers';
-import {capitalDeploymentRequest,deploymentMarketBudget} from '../src/ai/localCapitalDeployment';
+import {capitalDeploymentRequest,deploymentMarketBudget,type CapitalAllocationArtifact} from '../src/ai/localCapitalDeployment';
 import {routeCoachMarket} from '../src/ai/coachMarketRouter';
 import {composeMarketAnswer,type MarketEvidence} from '../src/ai/marketIntelligence';
 const mock=vi.hoisted(()=>({ctx:null as any,cloud:vi.fn(),connection:vi.fn(),agentPlan:vi.fn(),agentExplain:vi.fn(),seq:0,initialMessages:[] as any[]}));
@@ -289,4 +289,104 @@ it('keeps the exact extended resilience-to-retirement conversation private in th
   expect(await send('What should I do?')).toMatch(/incomplete/i);
   expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
  }finally{await act(async()=>root.unmount());host.remove();mock.initialMessages=[];vi.unstubAllGlobals();}
+});
+
+describe('allocation refinement is a private continuation, not a new question',()=>{
+ const anchor='I have 4k myr to invest, how to distribute?';
+ function allocationFixture(){
+  const ctx=fixture();
+  ctx.valuation!.accounts[0].valueBase=50866.76;
+  ctx.valuation!.accounts[1].valueBase=7338.38;
+  return ctx;
+ }
+ const history=()=>[{role:'user',text:anchor},{role:'coach',text:answerVaultQuestion(anchor,allocationFixture(),now)!}];
+ it.each(['Please round up/down the value','Round it off','Can you give me round numbers?','Make the amounts easier to transfer','Tolong bulatkan nominalnya'])('rounds previous amounts and preserves the total: %s',q=>{
+  const r=local(q,history(),allocationFixture());
+  expect(r.route.kind).toBe('local');expect(r.answer).toMatch(/2[,.]000[,.]00/);expect(r.answer).toMatch(/4[,.]000[,.]00/);
+  expect(r.answer).not.toMatch(/2,007\.61|1,992\.39|Which part/);
+ });
+ it('honors an explicit increment rather than treating it as new capital',()=>{
+  const r=local('Round to nearest 10',history(),allocationFixture());
+  expect(r.route.kind).toBe('local');expect(r.answer).toContain('2,010.00');expect(r.answer).toContain('1,990.00');expect(r.answer).toContain('4,000.00');
+ });
+ it('supports a concise follow-up without rounding or changing the budget',()=>{
+  const r=local('Just give me the amounts',history(),allocationFixture());
+  expect(r.route.kind).toBe('local');expect(r.answer).toContain('2,007.61');expect(r.answer).toContain('1,992.39');expect(r.answer).not.toContain('| Current |');
+ });
+ it('retains the rounded BTC contribution for entry guidance',()=>{
+  const h=[...history(),{role:'user',text:'Please round up/down the value'},{role:'coach',text:'Rounded plan'}];
+  const req=capitalDeploymentRequest('What buy limit should I set for BTC?',h);
+  expect(req?.amount).toBe(4000);expect(deploymentMarketBudget(req!,allocationFixture())?.bitcoin).toBe(2000);
+ });
+ it('rounds the exact previous local plan, even if current valuations change',()=>{
+  const ctx=allocationFixture();
+  let artifact:CapitalAllocationArtifact|undefined;
+  const answer=answerVaultQuestion(anchor,ctx,now,[],a=>{artifact=a;})!;
+  expect(artifact).toBeDefined();
+  const h=[{role:'user',text:anchor},{role:'coach',text:answer,source:'rules',capitalArtifact:artifact}];
+  ctx.valuation!.accounts[1].valueBase=9500;
+  const r=local('Please round up/down the value',h,ctx);
+  expect(r.route.kind).toBe('local');expect(r.answer).toContain('2,000.00');expect(r.answer).toContain('previous');
+  expect(r.answer).not.toContain('current recorded balances');
+ });
+ it('recovers the exact old rule-generated account table from an existing chat after upgrade',()=>{
+  const ctx=allocationFixture();
+  const text=answerVaultQuestion(anchor,ctx,now)!;
+  const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules'}];
+  ctx.valuation!.accounts[1].valueBase=9500;
+  expect(local('Please round up/down the value',h,ctx).answer).toContain('2,000.00');
+  const cloud=[{role:'user',text:anchor},{role:'coach',text,source:'system'}];
+  expect(local('Please round up/down the value',cloud,ctx).answer).toContain('3,800.00');
+ });
+ it('uses only the active plan snapshot, never a cloud or unrelated reply',()=>{
+  const h=[...history(),{role:'user',text:'What is my target strategy?'},{role:'coach',text:'My saved targets'}];
+  expect(localVaultIntent('Round the amounts',h)).not.toBe('capitalDeployment');
+ });
+ it('replays the reported flow through the complete chat UI without cloud calls or consent',async()=>{
+  mock.ctx={...allocationFixture(),quotes:{},categories:[]};
+  mock.initialMessages=[];mock.connection.mockResolvedValue({source:'default',ref:'synthetic-ref',provider:null,model:'nekopocket-default'});
+  mock.cloud.mockClear();mock.agentPlan.mockClear();mock.agentExplain.mockClear();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+  try{
+   await act(async()=>root.render(createElement(CoachView,{compact:true})));
+   async function send(q:string){
+    const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
+    expect(host.querySelector('.gem-cloud-history')).toBeNull();
+    await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();await new Promise(r=>setTimeout(r,30));});
+    const replies=host.querySelectorAll('.gem-ai-prose');return replies[replies.length-1]?.textContent??'';
+   }
+   expect(await send(anchor)).toContain('2,007.61');
+   mock.ctx.valuation.accounts[1].valueBase=9500;
+   expect(await send('Please round up/down the value')).toContain('2,000.00');
+   expect(await send('Round to nearest 10')).toContain('2,010.00');
+   expect(await send('Just give me the amounts')).toContain('1,990.00');
+   expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
+  }finally{await act(async()=>root.unmount());host.remove();mock.initialMessages=[];vi.unstubAllGlobals();}
+ });
+ it('does not hijack explicitly unrelated or unanchored rounding',()=>{
+  for(const q of ['Round the BTC price to nearest 100','Round my electricity bill','What is rounding?','Please round up/down the value']){
+   const h=q==='Please round up/down the value'?[...history(),{role:'user',text:'What did I spend on food?'}]:history();
+   expect(localVaultIntent(q,h)).not.toBe('capitalDeployment');
+  }
+ });
+ it('does not round a stale contribution after a distinct order request',()=>{
+  const h=[...history(),{role:'user',text:'What buy limit should I set for BTC?'},{role:'coach',text:'Order plan'}];
+  expect(localVaultIntent('Round the amounts',h)).not.toBe('capitalDeployment');
+ });
+ it('keeps explanation grounded in the previously shown plan even after valuations change',()=>{
+  const ctx=allocationFixture();
+  let artifact:CapitalAllocationArtifact|undefined;
+  const text=answerVaultQuestion(anchor,ctx,now,[],a=>{artifact=a;})!;
+  const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules',capitalArtifact:artifact}];
+  ctx.valuation!.accounts[1].valueBase=9500;
+  const answer=local('Why that split?',h,ctx).answer;
+  expect(answer).toContain('2,007.61');expect(answer).toContain('1,992.39');expect(answer).toMatch(/target/i);
+ });
+ it('does not mistake a prior BTC-only budget or a portfolio review for a contribution',()=>{
+  for(const h of [first,[{role:'user',text:'What is my target strategy?'},{role:'coach',text:'Review'}],[]]){
+   expect(localVaultIntent('Round the amounts',h)).not.toBe('capitalDeployment');
+  }
+ });
 });

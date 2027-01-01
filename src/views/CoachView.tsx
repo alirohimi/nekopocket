@@ -1,4 +1,4 @@
-import { capitalDeploymentRequest, deploymentMarketBudget } from '../ai/localCapitalDeployment';
+import { capitalDeploymentRequest, deploymentMarketBudget, type CapitalAllocationArtifact } from '../ai/localCapitalDeployment';
 import { resolveMarketDecision, marketPlanFromLookup, mayNeedMarketTool, marketTools, composeMarketAnswer, resolveMarketReferenceLookup, marketReferenceFromLookup, marketSubjectFromLookup, type MarketPlan } from '../ai/marketIntelligence';
 import { calculateOrderArtifact, findActiveOrderArtifact } from "../ai/orderArtifact";
 import { runHybridAgent, hybridEligible } from "../ai/hybridAgent";
@@ -585,7 +585,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const insightAnswer=img?null:answerFinanceInsight(q,ctx,now);
     const councilAnswer=img?null:answerInvestorCouncil(q,ctx);
     const localIntent=localVaultIntent(q,coachMessages);
-    const localAnswer=img || (!privateNekoAi && localIntent!=='capitalDeployment' && localIntent!=='resilience') ? null : answerVaultQuestion(q, ctx, now, coachMessages);
+    let capitalArtifact:CapitalAllocationArtifact|undefined;
+    const localAnswer=img || (!privateNekoAi && localIntent!=='capitalDeployment' && localIntent!=='resilience') ? null : answerVaultQuestion(q, ctx, now, coachMessages,a=>{capitalArtifact=a;});
     // The active private review dominates deposit memory / provider context.
     // Explicit single-factor shock calculations retain precedence over advice.
     const vaultAnswer=localIntent==='resilience'?(insightAnswer??localAnswer):(memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer);
@@ -675,7 +676,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     }
     if (route.kind==='local') {
       setConsent(null);
-      store.pushCoachMessageTo(threadId, { role: 'coach', text: route.answer, source: 'rules', at: Date.now() });
+      store.pushCoachMessageTo(threadId, { role: 'coach', text: route.answer, source: 'rules', ...(capitalArtifact&&route.answer===localAnswer?{capitalArtifact}:{}), at: Date.now() });
       return;
     }
     store.markCoachPending(threadId);
