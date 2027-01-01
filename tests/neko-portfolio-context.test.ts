@@ -195,3 +195,27 @@ it('hybrid private-mode UI follows AI-selected intent, retains exact order value
   expect(mock.agentPlan.mock.calls).toHaveLength(2);
  }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
 });
+
+it('private crash review after an older order stays in the vault, including missing-data follow-up',async()=>{
+ mock.ctx={...fixture(),quotes:{},categories:[]};
+ mock.connection.mockResolvedValue({source:'default',ref:'synthetic-ref',provider:null,model:'nekopocket-default'});
+ mock.cloud.mockClear();mock.agentPlan.mockClear();mock.agentExplain.mockClear();
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(CoachView,{compact:true})));
+  async function send(q:string){
+   const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
+   await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();await new Promise(r=>setTimeout(r,30));});
+   const replies=host.querySelectorAll('.gem-ai-prose'); return replies[replies.length-1]?.textContent??'';
+  }
+  expect(await send('I want to distribute a new RM4000 deposit across my portfolio')).toContain('4,000.00');
+  const answer=await send('Could u check my current allocation is it good enough to survive?');
+  expect(answer).toMatch(/illustrative/i);expect(answer).not.toMatch(/what amount|4,000.00|spending allocation/i);
+  mock.ctx.portfolio.byAccount[0].lines[0].ok=false;
+  const missing=await send('Yes my investment portofolio');
+  expect(missing).toMatch(/incomplete/i);
+  expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
+ }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});

@@ -584,7 +584,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const previousAnswer=previous?.clarify??(previousResult?((/\b(?:aku|saya|lanjut|sebelumnya|gimana|kalau)\b/i.test(q)?'Aku menemukan pembahasan deposit lamamu. Aku pakai data portofolio sekarang, bukan angka lama.':'I found your previous deposit discussion. I’m using current recorded holdings rather than old balances.')+'\n\n'+previousResult):null);
     const insightAnswer=img?null:answerFinanceInsight(q,ctx,now);
     const councilAnswer=img?null:answerInvestorCouncil(q,ctx);
-    const localAnswer=img || (!privateNekoAi && localVaultIntent(q,coachMessages)!=='capitalDeployment') ? null : answerVaultQuestion(q, ctx, now, coachMessages);
+    const localIntent=localVaultIntent(q,coachMessages);
+    const localAnswer=img || (!privateNekoAi && localIntent!=='capitalDeployment' && localIntent!=='resilience') ? null : answerVaultQuestion(q, ctx, now, coachMessages);
     const vaultAnswer=memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer;
     let route:CoachRoute=img?{kind:'cloud',hasActiveMarket:false}:routeCoachMarket(q,coachMessages,ctx.prefs.baseCurrency,vaultAnswer);
     const marketPlan=route.kind==='market'?route.plan:null;

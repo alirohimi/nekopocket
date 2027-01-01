@@ -1,3 +1,4 @@
+import {resolvePrivatePortfolioReview} from './portfolioReviewContext';
 import {capitalDeploymentRequest,capitalNeedsMarket} from './localCapitalDeployment';
 import { resolveMarketDecision } from './marketIntelligence';
 import type {MarketTurn,MarketDecision} from './marketConversation';
@@ -5,6 +6,7 @@ export type CoachRoute=Exclude<MarketDecision,{kind:'none'}>|{kind:'local';answe
 /** One decision for the private coach. A private allocation request wins
  * over inherited market intent; explicit market subtasks still use market tools. */
 export function routeCoachMarket(question:string,history:readonly MarketTurn[],base:string,localAnswer:string|null):CoachRoute {
+ if(localAnswer!==null&&resolvePrivatePortfolioReview(question,history))return {kind:'local',answer:localAnswer};
  const capital=localAnswer!==null?capitalDeploymentRequest(question,history):null;
  if(capital&&!capitalNeedsMarket(capital,question))return {kind:'local',answer:localAnswer!};
  const market=resolveMarketDecision(question,history,base);

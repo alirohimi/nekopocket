@@ -1,3 +1,4 @@
+import {resolvePrivatePortfolioReview} from './portfolioReviewContext';
 import { computeAccountAwareDeployment, eligibleDeploymentHoldings } from '../insights/capitalDeployment';
 import { effectiveAssetClass } from '../insights/rebalance';
 import { FAMED_STRATEGIES } from '../domain/types';
@@ -15,7 +16,7 @@ const questionLanguage=(q:string):'id'|'en'|null=>{
 };
 const isID=(q:string)=>questionLanguage(q)==='id';
 const followupLanguage=(q:string,prior:boolean)=>questionLanguage(q)===null?prior:isID(q);
-const deposit=/\b(?:deposit\w*|contribut\w*|invest\w*|top[ -]?up|new money|new capital|add money|dca|setor\w*|modal|investasi|tambah dana|alokasi\w*)\b/i;
+const deposit=/\b(?:deposit\w*|contribut\w*|invest|investing|top[ -]?up|new money|new capital|add money|dca|setor\w*|modal|investasi|tambah dana|alokasi\w*)\b/i;
 const distribute=/\b(?:distribut\w*|split|allocat\w*|rebalanc\w*|divid\w*|where (?:should|can|to)|how (?:should|do|to) (?:i |we )?(?:put|invest)|port[of]olio|portofolio|bagi\w*|alokasi\w*|kemana|ke mana)\b/i;
 const personal=/\b(?:i|my|me|aku|saya|gue|gw|kami|mau|ingin|myself)\b/i;
 const followup=/^\s*(?:how about|what about|and|instead|actually|make it|change it to|change the deposit to|total|kalau|kalo|bagaimana kalau|gimana kalau)?\s*(?:rm|myr|rp|idr|usd|sgd|eur|gbp|aud|jpy)?\s*[\d.,]+\s*(?:k|rb|ribu|jt|juta|million)?\s*(?:ringgit|myr|rm|idr|rupiah|rp|usd|sgd|eur|gbp|aud|jpy)?\s*(?:instead|total|per month|per bulan|monthly|saja|aja)?[?!.]?\s*$/i;
@@ -126,6 +127,9 @@ export function capitalNeedsMarket(req:Request,q:string):boolean {
 const explanation=/^\s*(?:why|why that split|why this allocation|why so|explain(?: why)?|how did you decide|kenapa|kenapa begitu|mengapa|jelaskan|alasannya)(?:[?!.])?\s*$/i;
 export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Request|null {
   const input=q.trim();
+  const frame=resolvePrivatePortfolioReview(input,history);
+  if(frame==='resilience')return null; // review of risk requires no new money
+  if(frame==='review')return {...request(input),amount:null,review:true,ambiguous:false};
   const plan=primaryPlan(input);
   if(plan)return {...request(plan.primary),id:isID(input),otherQuestions:plan.otherQuestions.length?plan.otherQuestions:orderTiming(input)?[input]:[]};
   const review=portfolioReview(input);

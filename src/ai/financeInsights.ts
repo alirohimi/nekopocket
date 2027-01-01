@@ -1,5 +1,6 @@
 // Deterministic financial tools: use current unlocked vault evidence, no provider
 // data, forecasts or automated transactions. Public source IDs are vetted.
+import {resolvePrivatePortfolioReview} from './portfolioReviewContext';
 import { effectiveAssetClass } from '../insights/rebalance';
 import { fireNumber } from '../insights/fire';
 import { formatMoney } from '../domain/enums';
@@ -10,10 +11,36 @@ import type { CoachContext } from './coach';
 const localLang=(q:string)=>/\b(?:aku|saya|gimana|bagaimana|kalau|turun|jatuh|pengeluaran|tabungan|dana|berapa|pensiun|analisa|arus kas)\b/i.test(q);
 const personal=/\b(?:my|i|me|our|aku|saya|kami|ku|portofolioku)\b/i;
 const shock=/\b(?:what if|if|scenario|stress test|simulate|kalau|jika|simulasi|andaikan)\b/i;
-const decline=/\b(?:drops?|falls?|fall|crashes?|declines?|loses?|down|turun|jatuh|anjlok|runtuh)\b/i;
-const assetQuery=(q:string)=>/\b(?:btc|bitcoin)\b/i.test(q)?'btc':/\b(?:crypto|kripto)\b/i.test(q)?'crypto':/\b(?:equity|equities|stocks?|saham|etfs?)\b/i.test(q)?'equity':/\b(?:gold|emas)\b/i.test(q)?'gold':/\b(?:portfolio|portofolio|market|pasar)\b/i.test(q)?'portfolio':null;
+const decline=/\b(?:drops?|falls?|crash(?:es)?|declines?|loses?|down|turun|jatuh|anjlok|runtuh)\b/i;
+const assets={
+ btc:/\b(?:btc|bitcoin)\b/i,crypto:/\b(?:crypto|kripto)\b/i,equity:/\b(?:equity|equities|stocks?|saham|etfs?)\b/i,
+ gold:/\b(?:gold|emas)\b/i,portfolio:/\b(?:portfolio|portofolio|market|pasar)\b/i,
+};
+type StressAsset=keyof typeof assets;
+function stressScenario(q:string):{asset:StressAsset|null;pct:number}|null{
+ if(!shock.test(q)||!decline.test(q))return null;
+ // Bind magnitude to direction, rather than grabbing a holding weight, fee,
+ // or target elsewhere in the prompt. Never silently select the first ticker.
+ const percent='([0-9]+(?:[.,][0-9]+)?)\\s*%';
+ const magnitude=new RegExp(decline.source+'(?:\\s+(?:by|about|around|roughly|sebesar|sekitar))?\\s*[-−]?\\s*'+percent+'|'+percent+'\\s+(?:drop|fall|decline|crash)\\b','gi');
+ const matches=Array.from(q.matchAll(magnitude));
+ const named=(s:string)=>(Object.keys(assets) as StressAsset[]).filter(k=>k!=='portfolio'&&assets[k].test(s));
+ const all=named(q);
+ if(!all.length&&!assets.portfolio.test(q))return null;
+ const explicitTest=/\b(?:simulate|stress test|simulasi)\b/i.test(q);
+ if(!matches.length&&(!explicitTest&&!all.length||resolvePrivatePortfolioReview(q,[])||/\b(?:what survives|what tends to|in general)\b/i.test(q)))return null;
+ let candidates=all;
+ if(matches.length===1){
+  const i=matches[0].index!,before=q.slice(0,i).split(/[;,!?]/).pop()??'';
+  const after=q.slice(i+matches[0][0].length).split(/[;,!?]/)[0];
+  const scoped=named(matches[0][2]?after:before);
+  if(scoped.length)candidates=scoped;
+ }
+ const pct=matches.length===1?Number((matches[0][1]??matches[0][2]).replace(',','.')):NaN;
+ return {asset:candidates.length>1?null:candidates[0]??'portfolio',pct};
+}
 export function financeInsightIntent(q:string):'stress'|'cashflow'|'fire'|null{
- if(shock.test(q)&&decline.test(q)&&assetQuery(q))return 'stress';
+ if(stressScenario(q))return 'stress';
  if(personal.test(q)&&/\b(?:cash ?flow|saving(?:s)? rate|cash surplus|arus kas|tingkat tabungan)\b/i.test(q))return 'cashflow';
  if(personal.test(q)&&/\b(?:fire number|fire target|retirement target|retire(?:ment)? fund|dana pensiun|target pensiun|financial independence)\b/i.test(q))return 'fire';
  return null;
@@ -31,10 +58,9 @@ export function answerFinanceInsight(q:string,ctx:CoachContext,now:number):strin
  const id=localLang(q),base=ctx.prefs.baseCurrency;
  const money=(v:number)=>formatMoney(v,base,{locale:id?'id-ID':'en-US'});
  if(intent==='stress'){
-  const asset=assetQuery(q)!;
+  const {asset,pct}=stressScenario(q)!;
+  if(!asset)return id?'Aset mana yang ingin kamu simulasikan, dan turun berapa persen?':'Which asset should I stress, and by what percentage?';
   const labels:Record<string,string>={btc:'Bitcoin',crypto:id?'Kripto':'Crypto',equity:id?'Saham / ETF':'Equities / ETFs',gold:id?'Emas':'Gold',portfolio:id?'Portofolio investasi':'Investment portfolio'};
-  const matches=[...q.matchAll(/(\d+(?:\.\d+)?)\s*%/g)];
-  const pct=matches.length===1?Number(matches[0][1]):NaN;
   if(!Number.isFinite(pct)||pct<0||pct>100)return id?'Berapa persen penurunan yang mau kamu simulasikan? Sebutkan satu nilai, misalnya 40%.':'What percentage decline should I simulate? Give me one value between 0% and 100%.';
   const valued=eligibleInvestmentHoldings(ctx);
   if(!valued)return id?'Valuasi portofolio belum lengkap; aku tidak bisa menghitung efek penurunan dengan andal.':'Your portfolio valuation is incomplete. I can’t calculate a reliable stress scenario until those values are available.';
