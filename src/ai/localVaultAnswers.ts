@@ -1,5 +1,5 @@
-import {resolvePrivatePortfolioReview} from './portfolioReviewContext';
-import {portfolioResilience} from './portfolioResilience';
+import {resolvePrivatePortfolioReview,resolvePortfolioReviewFrame} from './portfolioReviewContext';
+import {portfolioResilience,portfolioRecommendations} from './portfolioResilience';
 import { capitalDeploymentRequest, answerCapitalDeployment } from './localCapitalDeployment';
 import { isVaultHealthQuestion, vaultHealthAnswer } from './vaultHealth';
 import { budgetReport } from '../insights/budgets';
@@ -41,7 +41,9 @@ export function localVaultIntent(question: string, history: readonly {role:strin
 }
 
 export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string}[] = []): string | null {
-  if (resolvePrivatePortfolioReview(question,history)==='resilience') return portfolioResilience(data,/\b(?:saya|aku|tolong|kalau|jika|cek|yang|pelaburan|tahan|saham|portofolioku)\b/i.test(question),now);
+  const frame=resolvePortfolioReviewFrame(question,history);
+  if(frame?.response==='recommendations')return portfolioRecommendations(data,frame,now);
+  if(frame?.purpose==='resilience')return portfolioResilience(data,frame.language==='id',now);
   const capital=capitalDeploymentRequest(question,history);
   if (capital) return answerCapitalDeployment(capital,data);
   const search=activitySearchRequest(question);

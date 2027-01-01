@@ -586,7 +586,9 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const councilAnswer=img?null:answerInvestorCouncil(q,ctx);
     const localIntent=localVaultIntent(q,coachMessages);
     const localAnswer=img || (!privateNekoAi && localIntent!=='capitalDeployment' && localIntent!=='resilience') ? null : answerVaultQuestion(q, ctx, now, coachMessages);
-    const vaultAnswer=memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer;
+    // The active private review dominates deposit memory / provider context.
+    // Explicit single-factor shock calculations retain precedence over advice.
+    const vaultAnswer=localIntent==='resilience'?(insightAnswer??localAnswer):(memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer);
     let route:CoachRoute=img?{kind:'cloud',hasActiveMarket:false}:routeCoachMarket(q,coachMessages,ctx.prefs.baseCurrency,vaultAnswer);
     const marketPlan=route.kind==='market'?route.plan:null;
     const priorHistory=historyApproved&&draft.trim()===q?shareableHistory:[];

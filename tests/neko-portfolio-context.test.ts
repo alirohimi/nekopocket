@@ -260,3 +260,33 @@ it('keeps optional cloud history compact in the header without replacing the mes
   expect(mock.cloud).not.toHaveBeenCalled();
  }finally{await act(async()=>root.unmount());host.remove();mock.initialMessages=[];vi.unstubAllGlobals();}
 });
+
+it('keeps the exact extended resilience-to-retirement conversation private in the mounted chat',async()=>{
+ mock.ctx={...fixture(),quotes:{},categories:[]};
+ mock.connection.mockResolvedValue({source:'default',ref:'synthetic-ref',provider:null,model:'nekopocket-default'});
+ mock.initialMessages=[
+  {id:'public-question',role:'user',text:'If the market crashed, what survives?',at:1},
+  {id:'public-answer',role:'coach',text:'Diversification and liquidity matter in a crash.',at:2},
+ ];
+ mock.cloud.mockClear();mock.agentPlan.mockClear();mock.agentExplain.mockClear();
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(CoachView,{compact:true})));
+  async function send(q:string){
+   const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
+   expect(host.querySelector('.gem-cloud-history')).toBeNull();
+   await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();await new Promise(r=>setTimeout(r,30));});
+   const replies=host.querySelectorAll('.gem-ai-prose');return replies[replies.length-1]?.textContent??'';
+  }
+  expect(await send('Is my overall assets good and resilience?')).toMatch(/illustrative/i);
+  expect(await send('So how?')).toMatch(/what i would improve/i);
+  expect(await send('Like anything to improve from my overall assets and portofolio?')).toMatch(/allocation targets/i);
+  expect(await send('All is for retirement fund')).toMatch(/retirement/i);
+  expect(await send('12 years')).toMatch(/12 years/i);
+  mock.ctx.portfolio.byAccount[0].lines[0].ok=false;
+  expect(await send('What should I do?')).toMatch(/incomplete/i);
+  expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
+ }finally{await act(async()=>root.unmount());host.remove();mock.initialMessages=[];vi.unstubAllGlobals();}
+});

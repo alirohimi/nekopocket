@@ -107,3 +107,78 @@ it('a specified stress calculation wins over an active market order',()=>{
  const q='What if BTC drops 40%?',fx=answerFinanceInsight(q,fixture(),now);
  expect(routeCoachMarket(q,[user('Give me BTC limit buy prices for RM2000')], 'MYR',fx)).toEqual({kind:'local',answer:fx});
 });
+
+describe('actionable private review continuity',()=>{
+ const overall='Is my overall assets good and resilience?';
+ const advice='Like anything to improve from my overall assets and portofolio?';
+ const h=[...history,user(overall),coach('Stress table'),user('So how?'),coach('Clarify'),user(advice),coach('What is your goal?')];
+ it.each(['So how?','What should I do?','Any suggestions?','How can I improve it?','Gimana dong?','Terus sebaiknya gimana?'])('answers short follow-ups using current holdings: %s',q=>{
+  const actual=ask(q,[...history,user(overall),coach('Stress table')]);
+  expect(actual.route.kind).toBe('local');expect(actual.a).toMatch(/80.0%/);expect(actual.a).toMatch(/15.0%/);expect(actual.a).toMatch(/cash runway|dana darurat/i);expect(actual.a).not.toMatch(/what amount|which market detail/i);
+ });
+ it('preserves the original task through advice and a goal answer without trusting assistant errors',()=>{
+  const result=ask('All is for retirement fund',h);
+  expect(result.route.kind).toBe('local');expect(result.a).toMatch(/retirement/i);expect(result.a).toContain('80.0%');expect(result.a).toMatch(/horizon|years until/i);expect(result.a).not.toMatch(/what amount|clarify|which market detail/i);
+  expect(ask(advice,h.slice(0,-2)).route.kind).toBe('local');
+ });
+ it('uses explicitly stated investment horizon and keeps retirement goal without inventing one',()=>{
+  const before=[...h,user('All is for retirement fund'),coach('How many years?')];
+  const a=ask('15 years',before).a;expect(a).toMatch(/15 years/);expect(a).toMatch(/retirement/i);expect(a).toContain('80.0%');
+  expect(ask('So how?',history).a).toBeNull(); // public crash question has no private portfolio intent
+ });
+ it('fresh recommendation can resolve explicit own assets even without preceding crash',()=>{
+  const a=ask('What can I improve in my investment portfolio?').a;
+  expect(a).toMatch(/80.0%/);expect(a).toMatch(/target|diversif/i);
+ });
+ it.each(['What is Bitcoin?','How much did I spend on lunch?','What is the BTC price?','I want to distribute a new RM4000 deposit across my portfolio'])('clears risk advice after a distinct task: %s',q=>{
+  const cleared=[...h,user(q),coach('new topic')];expect(ask('So how?',cleared).a??'').not.toMatch(/33.5%|80.0%|retirement/i);
+ });
+ it('goals without a personal context remain public rather than inventing holdings review',()=>{
+  expect(ask('All is for retirement fund').a).toBeNull();
+  expect(ask('What is a retirement fund?',h).a).toBeNull();
+ });
+ it('does not leak and ask for a contribution when advice lacks holdings',()=>{
+  const ctx=fixture();ctx.portfolio!.byAccount[0].lines[0].ok=false;
+  const result=ask('All is for retirement fund',h,ctx);
+  expect(result.route.kind).toBe('local');expect(result.a).toMatch(/incomplete/i);expect(result.a).not.toMatch(/what amount/);
+ });
+ it('understands Indonesian recommendations/goal and preserves a confirmed retirement purpose',()=>{
+  const id=[user('Apakah aset saya tahan kalau pasar anjlok?'),coach('Skenario'),user('Ada yang bisa diperbaiki dari portofolio saya?'),coach('Tujuan?')];
+  const a=ask('Semua untuk dana pensiun',id).a;expect(a).toMatch(/pensiun/i);expect(a).toContain('80.0%');expect(a).toMatch(/tahun|jangka/i);
+ });
+});
+it('does not let an active portfolio discussion hijack personal but unrelated safety questions',()=>{
+ const prior=[...history,user('Is my overall assets good and resilience?'),coach('Scenario')];
+ for(const q of ['Is it safe enough to travel with my cat?','Is my car safe enough to drive?','Retirement fund rules in Malaysia'])expect(ask(q,prior).a).toBeNull();
+});
+it('recommendations use the actual selected strategy and normalize relative weights, not stale custom preferences',()=>{
+ const ctx=fixture();ctx.prefs.coachStrategy='80-15-5';ctx.prefs.targetAllocation={equity:80,crypto:15,gold:5};
+ const r=ask('What can I improve in my investment portfolio?',[],ctx).a;
+ expect(r).toContain('Crypto +10.0 pp');expect(r).toContain('Gold -10.0 pp');
+});
+it('does not absorb unrelated question into a goal statement or infer time to retirement from age',()=>{
+ const h=[...history,user('Is my overall assets good and resilience?'),coach('Scenario')];
+ expect(ask('All is for retirement fund, what is inflation?',h).a).toBeNull();
+ const answer=ask('I plan to retire at 45',h).a;expect(answer).toMatch(/retirement/i);expect(answer).not.toMatch(/45 years/);expect(answer).toMatch(/How many years/);
+ expect(answerFinanceInsight('What is my retirement target?',fixture(),now)).toMatch(/spending/i);
+});
+it('explains the loss driver when asked why after a private downturn analysis',()=>{
+ const h=[...history,user('Is my overall assets good and resilience?'),coach('Scenario')];
+ expect(ask('Why?',h).a).toMatch(/largest contributor is equities.*2,400.00/i);
+});
+
+it('addresses goal and horizon refinements without replaying the entire earlier checklist',()=>{
+ const h=[...history,user('Is my overall assets good and resilience?'),coach('Scenario'),user('So how?'),coach('Recommendations')];
+ const goal=ask('All is for retirement fund',h).a;
+ expect(goal).toMatch(/retirement/i);expect(goal).toContain('80.0%');expect(goal).not.toMatch(/What I would improve/);
+ const horizon=ask('12 years',[...h,user('All is for retirement fund'),coach(goal!)]).a;
+ expect(horizon).toMatch(/12 years/);expect(horizon).not.toMatch(/What I would improve|How many years/);
+ expect(horizon).not.toEqual(goal);
+});
+it('distinguishes recorded debt from missing debt information in advice',()=>{
+ const ctx=fixture();ctx.liabilities=[{id:'test-loan',name:'Loan',balance:800,apr:24,minPayment:50}];
+ const q='What can I improve in my investment portfolio?';
+ expect(ask(q,[],ctx).a).toMatch(/800\.00.*50\.00/);
+ ctx.liabilities=undefined;
+ expect(ask(q,[],ctx).a).toMatch(/debt.*not (?:recorded|verified|available)/i);
+});
