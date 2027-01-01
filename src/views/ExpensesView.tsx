@@ -587,7 +587,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
               Import statement
             </button>
             <button type="button" className={captureTab === 'inbox' ? 'on' : ''} onClick={() => setCaptureTab('inbox')}>
-              Expense inbox
+              Expense inbox{(vault.captureInbox??[]).some(e=>e.state==='pending'||e.state==='needs-review') ? ` (${(vault.captureInbox??[]).filter(e=>e.state==='pending'||e.state==='needs-review').length})`: ''}
             </button>
           </div>
         </div>

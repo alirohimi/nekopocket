@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useVaultStore } from '../store/store';
 import { captureKey, captureMinorToAmount, MAX_CAPTURE_BYTES, parseCaptureFile, mergeCaptureEvents } from '../domain/expenseCapture';
 import { formatMoney } from '../domain/enums';
+import { isProductionTestObservation } from '../domain/nativeCaptureTest';
+import { NativeApplePaySetup } from './NativeApplePaySetup';
 
 /** Local file intake only. Pending observations are deliberately separate from
  * the spending ledger and never affect balances before reconciliation. */
@@ -39,6 +41,7 @@ export function ExpenseCaptureInbox() {
   };
   return <div className="capture-inbox">
     <h3>Expense inbox</h3>
+    <NativeApplePaySetup />
     <p className="muted small">Assisted import · Apple Pay capture files. Payments stay pending until confirmed by a statement or reviewed evidence. No bank credentials are needed.</p>
     <input ref={filePicker} data-capture-file type="file" multiple accept=".json,application/json" aria-label="Choose Apple Pay capture file"
       style={{display:'none'}} onChange={e=>{const files=Array.from(e.currentTarget.files??[]);if(files.length)void load(files);}} />
@@ -53,7 +56,7 @@ export function ExpenseCaptureInbox() {
         <div>
           <strong>{event.merchant}</strong>
           <div className="small muted">{event.accountAlias} · {new Date(event.capturedAt).toLocaleString()}</div>
-          <span className="small">{entry.state==='needs-review'?'Needs review · conflicting capture':'Pending · not included in spending'}</span>
+          <span className="small">{isProductionTestObservation(event)?'Synthetic test · never included in spending':entry.state==='needs-review'?'Needs review · conflicting capture':'Pending · not included in spending'}</span>
         </div>
         <div className="capture-inbox-actions">
           <strong>{formatMoney(captureMinorToAmount(event),event.currency)}</strong>

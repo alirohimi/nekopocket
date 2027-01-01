@@ -1,3 +1,4 @@
+import { isProductionTestObservation } from './nativeCaptureTest';
 import type { Expense } from './types';
 import { captureKey, captureMinorToAmount, type CaptureEntry } from './expenseCapture';
 
@@ -23,7 +24,7 @@ export function uniqueStatementMatches(inbox: readonly CaptureEntry[],rows:reado
     const e=row.expense;
     const merchant=normalizeMerchant(e.merchant);
     if(!row.matchEligible||!merchant||merchant==='unknown'||!Number.isFinite(e.timestamp)||e.originalAmount<=0)continue;
-    const keys=inbox.filter(item=>item.state==='pending'&&item.event.accountAlias===accountAlias
+    const keys=inbox.filter(item=>item.state==='pending'&&!isProductionTestObservation(item.event)&&item.event.accountAlias===accountAlias
       &&item.event.currency===e.originalCurrency&&normalizeMerchant(item.event.merchant)===merchant
       &&matchesAmount(captureMinorToAmount(item.event),e.originalAmount)
       &&Math.abs(Date.parse(item.event.capturedAt)-e.timestamp!)<=WINDOW_MS).map(item=>captureKey(item.event));

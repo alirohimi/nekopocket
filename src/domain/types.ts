@@ -560,6 +560,8 @@ export interface VaultBlob {
   expenses: Expense[];
   /** Observations are not posted spending. Persisted only in the encrypted vault. */
   captureInbox?: import('./expenseCapture').CaptureEntry[];
+  /** Native capture keypairs and write-only device credentials, encrypted within the existing vault. */
+  nativeCapturePairings?: import('../services/nativeCaptureClient').NativeCapturePairing[];
   categories: Category[];
   accounts: InvestmentAccount[];
   holdings: InvestmentHolding[];

@@ -55,10 +55,11 @@ import type {
   MonthCloseDraft,
 } from '../domain/types';
 import { commitReviewedStatement, type ReviewedStatementRow } from '../domain/expenseReconcile';
-import { mergeCaptureEvents, dismissCaptureEvent, type CaptureEvent } from '../domain/expenseCapture';
+import { captureKey, mergeCaptureEvents, dismissCaptureEvent, type CaptureEvent } from '../domain/expenseCapture';
 import { applyStashAwayStatements, type StashAwayStatementPick } from '../insights/stashawayStatementSave';
 import { saveMonthClose } from '../insights/monthEndClose';
 import { emptyVault, healVault, withoutUndefined } from '../domain/seed';
+import { nativeCaptureEnabled, newNativeCapturePairing, registerNativePair, revokeNativePair, pullNativeCaptures, decryptNativeCaptures, acknowledgeNativeCaptures, type NativeCapturePairing } from '../services/nativeCaptureClient';
 import { encryptVault, decryptVault, fingerprintSecret, type VaultCipher } from '../security/vault';
 import { getSupabase } from '../services/supabase';
 import { LLMConfig } from '../ai/categorize';
@@ -192,6 +193,9 @@ export interface VaultStore {
   entitlements: ReturnType<typeof makeEntitlements>;
 
   importCaptureEvents: (events: CaptureEvent[]) => void;
+  pairNativeCapture: (alias: string) => Promise<NativeCapturePairing>;
+  revokeNativeCapture: (deviceId: string) => Promise<void>;
+  syncNativeCapture: () => Promise<void>;
   dismissCapture: (key: string) => void;
   commitStatementReview: (documentId: string, rows: ReviewedStatementRow[], accountAlias: string) => void;
   addExpense: (input: NewExpenseInput) => string;
@@ -905,6 +909,85 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, [scope, persist]);
+
+  // Isolated native capture; production only accepts a synthetic fixture. Acknowledge only after independently
+  // reading back the encrypted cloud vault. Avoid emitting plaintext to logs.
+  const nativeBusyRef=useRef(false);
+  const readDurableNativeVault=useCallback(async(expected:string):Promise<VaultBlob>=>{
+    const pass=passRef.current;
+    if(!nativeCaptureEnabled()||scopeRef.current!==expected||!pass||!cloudOnRef.current)throw Error('Unlock your vault first.');
+    await chainRef.current;
+    const cipher=await fetchCloudVaultStrict(expected);
+    if(!cipher||scopeRef.current!==expected||passRef.current!==pass)throw Error('Cloud storage not ready.');
+    const saved=await decryptVault<VaultBlob>(cipher,pass);
+    if(scopeRef.current!==expected||passRef.current!==pass)throw Error('Vault session changed.');
+    return saved;
+  },[]);
+  const savePairingNative=useCallback((expected:string,pairing:NativeCapturePairing):Promise<void>=>new Promise((resolve,reject)=>{
+    setVault(prev=>{
+      if(!prev||scopeRef.current!==expected||!passRef.current){reject(Error('Vault locked.'));return prev;}
+      const previous=prev.nativeCapturePairings??[];
+      const entries=[...previous.filter(p=>p.deviceId!==pairing.deviceId),pairing];
+      const next={...prev,nativeCapturePairings:entries,updatedAt:Date.now()};
+      void persist(next).then(resolve,reject);return next;
+    });
+  }),[persist]);
+  const pairNativeCapture=useCallback(async(alias:string)=>{
+    const expected=scopeRef.current;
+    if(!nativeCaptureEnabled()||!cloudOnRef.current||!passRef.current||!vaultRef.current)throw Error('Unlock your vault first.');
+    if(nativeBusyRef.current)throw Error('Connection action already running.');
+    nativeBusyRef.current=true;
+    try{
+      const pairing=await newNativeCapturePairing(alias);
+      if(scopeRef.current!==expected||!passRef.current)throw Error('Vault session changed.');
+      await savePairingNative(expected,pairing);
+      const saved=await readDurableNativeVault(expected);
+      if(!saved.nativeCapturePairings?.some(p=>p.deviceId===pairing.deviceId&&p.privateKey.d===pairing.privateKey.d))throw Error('Pairing not saved. Retry after vault sync.');
+      const result=await registerNativePair(expected,pairing);
+      if(result.status!=='paired'||scopeRef.current!==expected)throw Error('Pairing unavailable.');
+      const complete={...pairing,registered:true}; await savePairingNative(expected,complete);
+      const confirmed=await readDurableNativeVault(expected);
+      if(!confirmed.nativeCapturePairings?.some(p=>p.deviceId===complete.deviceId&&p.registered))throw Error('Pairing not saved. Retry vault sync.');
+      return complete;
+    }finally{nativeBusyRef.current=false;}
+  },[savePairingNative,readDurableNativeVault]);
+  const revokeNativeCapture=useCallback(async(deviceId:string)=>{
+    const expected=scopeRef.current;const pairing=vaultRef.current?.nativeCapturePairings?.find(p=>p.deviceId===deviceId);
+    if(!pairing||!nativeCaptureEnabled()||!passRef.current)throw Error('Connection unavailable.');
+    if(nativeBusyRef.current)throw Error('Connection action already running.');nativeBusyRef.current=true;
+    try{const result=await revokeNativePair(expected,deviceId);if(!result.revoked)throw Error('Connection not revoked. Try again.');await savePairingNative(expected,{...pairing,revoked:true});}finally{nativeBusyRef.current=false;}
+  },[savePairingNative]);
+  const syncNativeCapture=useCallback(async()=>{
+    const expected=scopeRef.current;
+    const pairings=vaultRef.current?.nativeCapturePairings?.filter(p=>p.registered)??[];
+    if(!pairings.length||!nativeCaptureEnabled()||!passRef.current||nativeBusyRef.current)return;
+    nativeBusyRef.current=true;
+    try{
+      const remote=await pullNativeCaptures(expected);
+      if(scopeRef.current!==expected||!passRef.current)return;
+      const decrypted=await decryptNativeCaptures(remote.envelopes,pairings);
+      if(!decrypted.length||scopeRef.current!==expected||!passRef.current)return;
+      // Existing capture import writes to encrypted vault. Read back before ack;
+      // a missed save leaves the opaque event in the queue for a later retry.
+      importCaptureEvents(decrypted.map(x=>x.event));
+      const saved=await readDurableNativeVault(expected);
+      const groups=new Map<string,string[]>();
+      for(const {deviceId,event} of decrypted){
+        const entry=saved.captureInbox?.find(e=>captureKey(e.event)===captureKey(event));
+        if(!entry||JSON.stringify(entry.event)!==JSON.stringify(event)||entry.state==='needs-review')continue;
+        groups.set(deviceId,[...(groups.get(deviceId)??[]),event.sourceEventId]);
+      }
+      if(scopeRef.current!==expected||!passRef.current)return;
+      for(const [deviceId,eventIds] of groups)await acknowledgeNativeCaptures(expected,deviceId,eventIds);
+    }catch{/* encrypted pending data remains queued; no private logs */}finally{nativeBusyRef.current=false;}
+  },[importCaptureEvents,readDurableNativeVault]);
+  const nativePairingsActive=!!vault?.nativeCapturePairings?.some(p=>p.registered);
+  useEffect(()=>{
+    if(status!=='unlocked'||!nativePairingsActive||!nativeCaptureEnabled())return;
+    const run=()=>{if(document.visibilityState==='visible')void syncNativeCapture();};
+    run(); const timer=window.setInterval(run,15000);document.addEventListener('visibilitychange',run);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',run);};
+  },[scope,status,nativePairingsActive,syncNativeCapture]);
 
   const dismissCapture = useCallback((key: string) => {
     setVault(prev => {
@@ -2069,6 +2152,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     tier,
     entitlements,
     importCaptureEvents,
+    pairNativeCapture,
+    revokeNativeCapture,
+    syncNativeCapture,
     dismissCapture,
     commitStatementReview,
     addExpense,
