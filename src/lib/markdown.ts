@@ -7,7 +7,7 @@
 //
 // Deliberately small: paragraphs, **bold**, *italic*, `code`, ``` fences,
 // - / * / + bullets, 1. ordered lists, #..### headings, > quotes. Tables are parsed into native elements;
-// links and images are NOT supported; anything
+// vetted public-source links are supported; images are NOT supported; anything
 // unrecognized degrades to plain text, never raw-asterisk soup.
 // ============================================================================
 
@@ -15,7 +15,8 @@ export type Inline =
   | { t: 'text'; v: string }
   | { t: 'strong'; v: Inline[] }
   | { t: 'em'; v: Inline[] }
-  | { t: 'code'; v: string };
+  | { t: 'code'; v: string }
+  | { t: 'link'; v: string; href: string };
 
 export type Block =
   | { t: 'p'; inls: Inline[] }
@@ -166,6 +167,14 @@ export function parseInline(s: string): Inline[] {
   let i = 0;
   while (i < s.length) {
     const c = s[i];
+    // Only known source URLs, no arbitrary model-supplied navigation, no
+    // credentials, URL parameters, fragments or mismatched display labels.
+    if(c==='[' && s[i-1]!=='!'){
+      const match=/^\[([^\]\r\n]{1,80})\]\((https:\/\/[^\s()]{1,500})\)/.exec(s.slice(i));
+      if(match && isVettedSource(match[1], match[2])){
+        flush();out.push({t:'link',v:match[1],href:match[2]});i+=match[0].length;continue;
+      }
+    }
     if (c === '`') {
       const j = s.indexOf('`', i + 1);
       if (j > i) {
@@ -198,6 +207,16 @@ export function parseInline(s: string): Inline[] {
   }
   flush();
   return out;
+}
+
+function isVettedSource(label:string,href:string):boolean {
+ try {
+  const u=new URL(href);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash)return false;
+  return (label==='CoinGecko'&&u.hostname==='www.coingecko.com'&&/^\/en\/coins\/[a-z0-9-]+$/.test(u.pathname))
+   ||(label==='Yahoo Finance'&&u.hostname==='finance.yahoo.com'&&/^\/quote\/[A-Za-z0-9.%^=-]+\/$/.test(u.pathname))
+   ||(label==='ExchangeRate-API'&&u.hostname==='www.exchangerate-api.com'&&u.pathname==='/');
+ }catch{return false;}
 }
 
 /** Find the closing marker not adjacent to extra stars (avoids *** runs). */

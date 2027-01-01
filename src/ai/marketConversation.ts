@@ -5,11 +5,12 @@ export type MarketAsset =
  | {kind:'listed';symbol:string}
  | {kind:'fx';symbol:string;from:string;to:string};
 export type MarketOperation='quote'|'history'|'entry';
-export type MarketPlan={assets:MarketAsset[];timing:boolean;history:boolean;id:boolean;limited:boolean;entrySymbol?:string};
+type OrderBudget={symbol:string;currency:string;amount:number};
+export type MarketPlan={assets:MarketAsset[];timing:boolean;history:boolean;id:boolean;limited:boolean;entrySymbol?:string;orderBudget?:OrderBudget};
 export type MarketTurn={role:string;text:string;marketSubject?:MarketSubject;marketIntent?:MarketReference};
 export type MarketReference={reference:'active';operation:MarketOperation};
 export type MarketSubject={symbol:string;detail:'quote'|'history'|'timing';currency:string};
-export type MarketState={assets:MarketAsset[];operation:MarketOperation;pending:boolean;anchorQuestion?:string;focus?:string};
+export type MarketState={assets:MarketAsset[];operation:MarketOperation;pending:boolean;anchorQuestion?:string;focus?:string;orderBudget?:OrderBudget};
 export type MarketDecision={kind:'market';plan:MarketPlan;state:MarketState}
  | {kind:'clarify';message:string;state:MarketState}
  | {kind:'none';state:MarketState|null};
@@ -73,6 +74,21 @@ function withCurrency(assets:MarketAsset[],currency?:string):MarketAsset[]{
  return assets.map(a=>a.kind==='crypto'&&currency?{...a,currency}:a);
 }
 const subjectLabel=(a:MarketAsset)=>a.kind==='crypto'?a.symbol+'/'+a.currency:a.symbol;
+// Only a positive, unambiguous amount attached to a named purchase is an
+// order budget. A portfolio deposit, other asset or price is not a BTC budget.
+function explicitOrderBudget(q:string,asset:MarketAsset|undefined):OrderBudget|undefined {
+ if(!asset||asset.kind!=='crypto')return;
+ const name=asset.symbol==='BTC'?'(?:BTC|bitcoin)':asset.symbol;
+ const currency='(?:MYR|RM|USD|IDR|SGD|EUR|GBP)';
+ const amount='(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]{1,2})?';
+ const cash='(?:('+currency+')\\s*('+amount+')|('+amount+')\\s*('+currency+'))';
+ const re=new RegExp('\\b(?:buy|purchase|beli)\\s+'+name+'\\s+(?:for|worth|senilai|sebesar|sebanyak)\\s+'+cash+'\\b','i');
+ const m=re.exec(q);
+ if(!m)return;
+ const value=Number((m[2]??m[3]).replace(/,/g,'')),code=(m[1]??m[4]).toUpperCase();
+ if(!Number.isFinite(value)||value<.01||value>1e12)return;
+ return {symbol:asset.symbol,currency:code==='RM'?'MYR':code,amount:value};
+}
 function decision(state:MarketState,id:boolean):MarketDecision{
  const {operation,assets}=state;
  const focused=state.focus&&assets.filter(a=>a.symbol===state.focus).length===1?state.focus:undefined;
@@ -83,7 +99,7 @@ function decision(state:MarketState,id:boolean):MarketDecision{
    :(names?'Which asset do you mean: '+names+'?':'Which asset or ticker should I look up?')};
  }
  const prioritized=focused&&operation==='entry'?[...assets.filter(a=>a.symbol===focused),...assets.filter(a=>a.symbol!==focused)]:assets;
- return {kind:'market',state:{...state,pending:false},plan:{assets:prioritized.slice(0,4),timing:operation==='entry',history:operation!=='quote',id,limited:assets.length>4,...(operation==='entry'&&focused?{entrySymbol:focused}:{})}};
+ return {kind:'market',state:{...state,pending:false},plan:{assets:prioritized.slice(0,4),timing:operation==='entry',history:operation!=='quote',id,limited:assets.length>4,...(operation==='entry'&&focused?{entrySymbol:focused}:{}),...(operation==='entry'&&state.orderBudget?{orderBudget:state.orderBudget}:{})}};
 }
 function simpleAssetReply(q:string):boolean{
  return /^\s*(?:and |what about |how about |kalau |kalo |bagaimana dengan )?(?:[A-Za-z0-9.$^=/\-]+(?:\s+(?:and|dan|vs|in|dalam|ke)\s+[A-Za-z0-9.$^=/\-]+)?)\s*[?!.]*$/i.test(q);
@@ -110,13 +126,14 @@ function step(question:string,state:MarketState|null,base:string,parse:ResolveAs
    .flatMap(clause=>{const found=parse(clause,base);return found.length===1&&classifyMarketIntent(clause,true,null).operation==='entry'?[found[0].symbol]:[];}):[];
   const unique=[...new Set(entrySubjects)];
   const focus=explicit.length===1?explicit[0].symbol:unique.length===1?unique[0]:undefined;
-  return decision({assets:withCurrency(explicit,intent.currency),operation,pending:false,focus,anchorQuestion:same?state?.anchorQuestion??q:q},language(q));
+  const orderBudget=explicitOrderBudget(q,explicit.length===1?explicit[0]:undefined)??(same?state?.orderBudget:undefined);
+  return decision({assets:withCurrency(explicit,intent.currency),operation,pending:false,focus,anchorQuestion:same?state?.anchorQuestion??q:q,orderBudget},language(q));
  }
  if(!explicit.length&&(intent.operation||semantic)){
   const operation=intent.operation??semantic!;
   const subjects=state?.assets??[];
   const focused=state?.focus&&operation==='entry'?subjects.filter(a=>a.symbol===state.focus):subjects;
-  return decision({assets:withCurrency(focused,intent.currency),operation,pending:false,focus:state?.focus,anchorQuestion:state?.anchorQuestion??q},language(q));
+  return decision({assets:withCurrency(focused,intent.currency),operation,pending:false,focus:state?.focus,anchorQuestion:state?.anchorQuestion??q,orderBudget:state?.orderBudget},language(q));
  }
  // No accepted market intent or explicit reply. A different topic clears it.
  return {kind:'none',state:state&&semanticCandidate(q)?state:null};

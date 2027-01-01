@@ -243,32 +243,41 @@ export function renderMarketEvidence(plan:MarketPlan,results:readonly MarketEvid
  if(plan.limited)lines.push(id?'Maksimum empat instrumen per permintaan.':'Showing up to four instruments per request.');
  return lines.join('\n\n');
 }
-function entryAnalysis(plan:MarketPlan,results:readonly MarketEvidence[],alreadyExplained=false,budget?:EntryBudget){
- const id=plan.id;const selected=plan.entrySymbol?results.find(r=>r.asset.symbol===plan.entrySymbol):results.length===1?results[0]:undefined;const q=selected?.quote;
+function entryAnalysis(plan:MarketPlan,results:readonly MarketEvidence[],budget?:EntryBudget){
+ const id=plan.id,selected=plan.entrySymbol?results.find(r=>r.asset.symbol===plan.entrySymbol):results.length===1?results[0]:undefined,q=selected?.quote;
  if(!plan.timing)return '';
- const basic=alreadyExplained?'':id?'Tidak ada cara memastikan harga puncak: DCA mengurangi risiko satu titik masuk; limit order mengontrol harga maksimum tetapi mungkin tidak terisi.':'There is no reliable way to identify the peak in advance. DCA reduces reliance on one entry point; a limit order controls your maximum price but may not fill.';
- if(!q||q.status!=='recent')return [basic,(id?'Tanpa harga terkini yang terverifikasi, aku tidak akan menghitung level limit.':'Without a verified recent quote, I would not calculate limit levels.')].filter(Boolean).join(' ');
- // Explicitly hypothetical levels, not forecasts or price targets.
- const choices=[.02,.05].map(n=>q.price*(1-n));
- const range=selected?.history?.range7d;
- const measured=range&&range.low<q.price?range.low:undefined;
- const further=selected?.history?.range30d?.low;
- const deep=further!==undefined&&further<q.price&&further< (measured??choices[0])?further:undefined;
- const observedLevels=measured===undefined?'':(id
-  ?'\n\nLevel berbasis data: harga terendah sampel 7 hari **'+money(measured,q.currency,id)+'**'+(deep!==undefined?'; terendah 30 hari **'+money(deep,q.currency,id)+'**':'')+'. Ini harga historis teramati, bukan jaminan support atau harga yang akan tercapai.'
-  :'\n\nData-based reference levels: observed 7-day low **'+money(measured,q.currency,id)+'**'+(deep!==undefined?'; observed 30-day low **'+money(deep,q.currency,id)+'**':'')+'. These are sampled historical prices, not verified future support or guaranteed fills.');
-
- const btc=selected?.asset.kind==='crypto'&&selected.asset.symbol==='BTC'&&budget?.currency===q.currency?budget.bitcoin:null;
- const size=btc!=null&&btc>0?(id?'\n\nPada harga referensi, alokasi BTC '+money(btc,q.currency,id)+' setara sekitar **':'\n\nAt this reference price, your '+money(btc,q.currency,id)+' BTC allocation corresponds to approximately **')+new Intl.NumberFormat(id?'id-ID':'en-US',{maximumFractionDigits:8}).format(btc/q.price)+' BTC** '+(id?'sebelum biaya dan spread.':'before fees and spread.'):'';
- return (id?'Contoh simulasi (bukan prediksi): 2% di bawah referensi adalah **':'Illustrative scenario, not a forecast: 2% below the reference is **')+money(choices[0],q.currency,id)+'**; 5% '+(id?'di bawahnya adalah **':'below is **')+money(choices[1],q.currency,id)+'**. '+(id?'Harga mungkin naik tanpa order terisi. Tidak ada jaminan ini titik masuk yang lebih baik.':'Price may rise without either order filling. There is no guarantee these are better entry points.')+observedLevels+size+(basic?'\n\n'+basic:'');
+ if(!q||q.status!=='recent')return id?'Tanpa harga terkini yang terverifikasi, aku tidak akan menghitung level limit.':'Without a verified recent quote, I would not calculate limit levels.';
+ const direct=plan.orderBudget;
+ const allocated=direct?.symbol===selected?.asset.symbol&&direct.currency===q.currency?direct.amount:
+  !direct&&selected?.asset.symbol==='BTC'&&budget?.currency===q.currency?budget.bitcoin:null;
+ const total=allocated!=null&&allocated>0?allocated:null;
+ // Illustrative staged limit orders; nearer level increases fill chance,
+ // deeper levels preserve cash. Historical samples are context, not support.
+ const low=selected?.history?.range7d?.low;
+ const useObservedLow=low!==undefined&&low<=q.price*.985&&low>=q.price*.955;
+ const levels=[q.price*.99,useObservedLow?low:q.price*.98,q.price*.95];
+ const cash=total===null?null:[Math.floor(Math.round(total*100)/2)/100,Math.floor(Math.round(total*100)/4)/100,0];
+ if(cash&&total!==null)cash[2]=Math.round((total-cash[0]-cash[1])*100)/100;
+ const currency=q.currency;
+ const title=id?'### Contoh tiga harga buy limit':'### Example limit order prices';
+ const header=cash?(id?'| Order | Harga limit | Dana |':'| Order | Limit price | Budget |'):(id?'| Order | Harga limit |':'| Order | Limit price |');
+ const labels=id?['Dekat (−1%)',useObservedLow?'Terendah 7 hari':'Turun (−2%)','Lebih dalam (−5%)']:['Near (−1%)',useObservedLow?'7-day observed low':'Dip (−2%)','Deeper (−5%)'];
+ const rows=levels.map((level,i)=>'| '+labels[i]+' | '+money(level,currency,id)+(cash?' | '+money(cash[i],currency,id):'')+' |');
+ const table=[header,cash?'| --- | ---: | ---: |':'| --- | ---: |',...rows].join('\n');
+ const h=selected?.history;
+ const observed=h?.range7d?(id?'Rentang 7 hari teramati: ':'Observed 7-day range: ')+money(h.range7d.low,currency,id)+' – '+money(h.range7d.high,currency,id)+'.':'';
+ const quote=(id?'Referensi: ':'Reference: ')+money(q.price,currency,id)+' · '+time(q.asOf)+' · ['+q.source+']('+q.url+').';
+ const size=total===null?'':(id?'Total: ':'Total: ')+'**'+money(total,currency,id)+'**'+(selected?.asset.symbol==='BTC'?' (~'+new Intl.NumberFormat(id?'id-ID':'en-US',{maximumFractionDigits:8}).format(total/q.price)+' BTC '+(id?'pada harga referensi':'at reference price')+')':'')+'.';
+ return [title,table,size,quote,observed,id?'Simulasi, bukan prediksi atau jaminan harga terisi. Periksa order book dan biaya bursa; harga bisa naik tanpa menyentuh limit.':'Illustrative, not a forecast; fills are not guaranteed. Check the exchange order book and fees; price may rise without hitting the limits.'].filter(Boolean).join('\n\n');
 }
 export function composeMarketAnswer(local:string|null,plan:MarketPlan,results:readonly MarketEvidence[],budget?:EntryBudget):string{
  const evidence=renderMarketEvidence(plan,results);
  const genericEntry=/\*\*(?:Entry strategy: buy now or use a limit order\?|Strategi masuk: beli sekarang atau limit order\?)\*\*/i;
  const retained=plan.timing?local?.split(genericEntry)[0]:local;
- const analysis=entryAnalysis(plan,results,!!retained&&/market order|limit order/i.test(retained),budget);
+ const analysis=entryAnalysis(plan,results,budget);
  // Omit the obsolete "I do not have a live quote" line from the prior
  // deterministic timing renderer only when actual tool evidence replaces it.
  const base=retained?.replace(/(?:Aku tidak punya harga pasar|I do not have a live)[^\n]*$/gm,'').trim()??'';
+ if(plan.timing&&results.some(r=>r.quote?.status==='recent')&&analysis.includes('###'))return [base,analysis,results.length>1?renderMarketEvidence(plan,results.filter(r=>r.asset.symbol!==plan.entrySymbol)):null].filter(Boolean).join('\n\n');
  return [base,plan.id?'**Data pasar**':'**Market data**',evidence,analysis].filter(Boolean).join('\n\n');
 }

@@ -15,6 +15,8 @@ function inls(nodes: Inline[]): ReactNode[] {
     switch (n.t) {
       case 'text':
         return n.v;
+      case 'link':
+        return <a key={i} className="md-source-link" href={n.href} target="_blank" rel="noopener noreferrer">{n.v}</a>;
       case 'code':
         return <code key={i}>{n.v}</code>;
       case 'strong':
