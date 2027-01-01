@@ -1,0 +1,155 @@
+// @vitest-environment happy-dom
+import {describe,it,expect,vi} from 'vitest';
+import {act,createElement} from 'react';
+import {createRoot} from 'react-dom/client';
+import {CoachView} from '../src/views/CoachView';
+import type {CoachContext} from '../src/ai/coach';
+import {answerVaultQuestion,localVaultIntent} from '../src/ai/localVaultAnswers';
+import {capitalDeploymentRequest,deploymentMarketBudget} from '../src/ai/localCapitalDeployment';
+import {routeCoachMarket} from '../src/ai/coachMarketRouter';
+import {composeMarketAnswer,type MarketEvidence} from '../src/ai/marketIntelligence';
+const mock=vi.hoisted(()=>({ctx:null as any,cloud:vi.fn(),connection:vi.fn(),seq:0}));
+vi.mock('../src/auth/AuthProvider',()=>({useOptionalAuthStore:()=>({user:{id:'synthetic-owner'}})}));
+vi.mock('../src/services/nekoAiClient',async original=>({
+ ...await original<typeof import('../src/services/nekoAiClient')>(),
+ privateNekoAi:true,nekoAiClient:{connection:mock.connection,chat:mock.cloud,models:vi.fn()}
+}));
+vi.mock('../src/hooks/useLiveData',()=>({useLiveData:()=>mock.ctx}));
+vi.mock('../src/store/store',async()=>{
+ const {useState}=await import('react');
+ return {useVaultStore:()=>{
+  const [messages,setMessages]=useState<any[]>([]),[pending,setPending]=useState<string[]>([]);
+  return {vault:mock.ctx,categories:[],coachMessages:messages,activeCoachThread:'synthetic-thread',coachThreads:[],
+    coachPendingThreads:pending,entitlements:new Set(['llm-coach']),llmConfig:null,
+    markCoachPending:()=>setPending(['synthetic-thread']),clearCoachPending:()=>setPending([]),
+    pushCoachMessageTo:(_id:string,message:any)=>setMessages(current=>[...current,{id:'synthetic-'+(++mock.seq),...message}])};
+ }};
+});
+const now=Date.UTC(2027,0,1);
+const initial='I want to buy btc for 1600 myr but i need price to set limit buy for this month contribution';
+const follow='Please align with my montly portofolio i want to distribute 4k myr total';
+const review='U can check my montly allocation';
+type Turn={role:string;text:string};
+const first:Turn[]=[{role:'user',text:initial},{role:'coach',text:'Example limit order prices'}];
+function fixture():CoachContext{
+ const accounts=[{id:'a',platformName:'Flexible portfolio',accountType:'robo'},{id:'b',platformName:'Crypto exchange',accountType:'crypto'},{id:'c',platformName:'Reserve',accountType:'cash'}];
+ const holdings=[{id:'s',accountId:'a',symbol:'ETF',assetClass:'etf',isAllocation:true,allocationPct:90},{id:'g',accountId:'a',symbol:'GLDM',assetClass:'gold',isAllocation:true,allocationPct:10},{id:'btc',accountId:'b',symbol:'BTCMYR',assetClass:'crypto'},{id:'reserve',accountId:'c',symbol:'CASH',assetClass:'cash'}];
+ return {accounts,holdings,prefs:{baseCurrency:'MYR',coachStrategy:'custom',targetAllocation:{equity:80,gold:5,crypto:15}},expenses:[],portfolio:{baseCurrency:'MYR',staleQuoteCount:0,byAccount:accounts.map((account,i)=>({account,valueBase:[47000,7400,30000][i],lines:holdings.filter(h=>h.accountId===account.id).map(holding=>({holding,ok:true,valueBase:({s:44000,g:3000,btc:7400,reserve:30000} as Record<string,number>)[holding.id]}))}))},valuation:{accounts:accounts.map((account,i)=>({account,valueBase:[51000,7400,30000][i],provenance:{source:'manual',stale:false,asOf:'2027-01-01'}}))}} as unknown as CoachContext;
+}
+function local(q:string,h:Turn[]=[],ctx=fixture()){
+ const answer=answerVaultQuestion(q,ctx,now,h);
+ return {answer,route:routeCoachMarket(q,h,'MYR',answer)};
+}
+describe('private portfolio conversation: actual user report and holdout wording',()=>{
+ it('routes the 4k total correction locally after a BTC-only entry, regardless of the previous provider reply',()=>{
+  const r=local(follow,first);
+  expect(r.route.kind).toBe('local');expect(r.answer).toContain('4,000.00');expect(r.answer).toContain('1,960.00');expect(r.answer).toContain('2,040.00');expect(r.answer).not.toContain('1,600.00');
+ });
+ it('recovers the saved allocation and 4k budget after a failed assistant reply and repeated request',()=>{
+  const h=[...first,{role:'user',text:follow},{role:'coach',text:'What are your targets?'}];
+  for(let i=0;i<2;i++){
+   const r=local(review,h);
+   expect(r.route.kind).toBe('local');expect(r.answer).toContain('1,960.00');expect(r.answer).toContain('85.0%');expect(r.answer).toContain('15.0%');
+   h.push({role:'user',text:review},{role:'coach',text:'I could not answer just now'});
+  }
+ });
+ it.each(['Align RM4000 with my portfolio','Split 4k MYR across my investment portfolio','Distribute 4000 ringgit across my monthly portfolio','Rebalance my portfolio with RM4k','Allocate my MYR 4000 contribution across my portfolio'])('direct plan: %s',q=>{
+  const r=local(q,first);expect(r.route.kind).toBe('local');expect(r.answer).toContain('1,960.00');
+ });
+ it.each(['Check my investment allocation','What is my target strategy?','Show my portfolio allocation','Check my monthly portfolio allocation'])('reports saved allocation without inventing a budget: %s',q=>{
+  const r=local(q);expect(r.route.kind).toBe('local');expect(r.answer).toContain('85.0%');expect(r.answer).toContain('15.0%');expect(r.answer).not.toContain('4,000.00');
+ });
+ it('ambiguous monthly allocation without investment context is clarified locally, not sent to the cloud',()=>{
+  const r=local(review);expect(r.route.kind).toBe('local');expect(r.answer).toMatch(/spending|investment/i);expect(r.answer).not.toContain('1,960');
+ });
+ it('does not treat spending, rent or general finance as private investment plans',()=>{
+  for(const q of ['Split 4k MYR rent with friends','How to distribute RM4000 in my monthly grocery budget?','What is a diversified portfolio?','How much did I spend this month?']){
+   expect(localVaultIntent(q,first)).not.toBe('capitalDeployment');
+  }
+ });
+ it('does not resurrect the older deposit after an unrelated user turn',()=>{
+  const h=[...first,{role:'user',text:follow},{role:'user',text:'What are my groceries this month?'}];
+  const r=local(review,h);expect(r.route.kind).toBe('local');expect(r.answer).not.toContain('1,960.00');
+ });
+ it('never uses BTC-only entry amount as a total contribution when just asked to review',()=>{
+  const r=local(review,first);expect(r.route.kind).toBe('local');expect(r.answer).not.toContain('1,600.00');expect(r.answer).toContain('15.0%');
+ });
+ it('uses only new portfolio plan amount for a later BTC entry question',()=>{
+  const h=[...first,{role:'user',text:follow},{role:'coach',text:'allocation'},{role:'user',text:review},{role:'coach',text:'allocation'}];
+  const q='What buy limit should I set for BTC?';
+  const req=capitalDeploymentRequest(q,h)!;
+  expect(req.amount).toBe(4000);expect(req.entryOnly).toBe(true);
+  const budget=deploymentMarketBudget(req,fixture())!;
+  expect(budget.bitcoin).toBe(1960);
+  const r=local(q,h);expect(r.route.kind).toBe('market');if(r.route.kind!=='market')throw Error('market');
+  const evidence:MarketEvidence[]=r.route.plan.assets.map(asset=>({asset,quote:{price:206000,currency:'MYR',source:'CoinGecko',url:'https://www.coingecko.com/en/coins/bitcoin',asOf:now,status:'recent'}}));
+  const answer=composeMarketAnswer(r.answer,r.route.plan,evidence,budget);
+  expect(answer).toContain('1,960.00');expect(answer).not.toContain('1,600.00');
+ });
+ it('provides an honest local message when target details or valuation are unavailable',()=>{
+  const ctx=fixture();ctx.prefs.targetAllocation=undefined;
+  const r=local(follow,first,ctx);expect(r.route.kind).toBe('local');expect(r.answer).toMatch(/target.*not set|incomplete/i);
+  const ctx2=fixture();ctx2.valuation!.accounts[0].valueBase=NaN;
+  expect(local(follow,first,ctx2).answer).toMatch(/valuation.*unavailable|incomplete/i);
+ });
+});
+it.each(['Use my saved strategy','Check my allocation','You already have my portfolio','What is the best allocation for my portfolio with RM4k?'])('ground follow-up variation: %s',q=>{
+ const h=[...first,{role:'user',text:follow},{role:'coach',text:'Plan'}];
+ const r=local(q,h);expect(r.route.kind).toBe('local');expect(r.answer).toContain('1,960.00');
+});
+it('explicit target review sticks to saved strategy, not stale contribution',()=>{
+ const h=[...first,{role:'user',text:follow}];
+ const r=local('What is my target strategy?',h);expect(r.route.kind).toBe('local');expect(r.answer).toContain('Saved asset targets');expect(r.answer).toContain('80.0%');expect(r.answer).not.toContain('4,000.00');
+});
+it('new independent investment budget needs explicit amount and selection, not a previous BTC order amount',()=>{
+ const r=local('Check my portfolio allocation',first);expect(r.route.kind).toBe('local');expect(r.answer).not.toContain('1,600.00');
+});
+
+it('complete private-mode chat UI: BTC order, portfolio correction, repeated allocation and new BTC amount; cloud unavailable',async()=>{
+ mock.ctx={...fixture(),quotes:{},categories:[]};
+ mock.connection.mockRejectedValue(new Error('synthetic provider unavailable'));
+ mock.cloud.mockRejectedValue(new Error('cloud must not receive private portfolio queries'));
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const urls:string[]=[];
+ vi.stubGlobal('fetch',async(input:string|URL)=>{
+  const url=String(input);urls.push(url);
+  if(url.includes('api.coingecko.com/api/v3/simple/price?ids=bitcoin'))return Response.json({bitcoin:{myr:206000,last_updated_at:Math.floor(Date.now()/1000)}});
+  if(url.includes('api.coingecko.com/api/v3/coins/bitcoin/market_chart'))return Response.json({prices:[[Date.now()-7*86400000,198000],[Date.now()-60000,206000]]});
+  return new Response('',{status:503});
+ });
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(CoachView,{compact:true})));
+  async function send(q:string){
+   const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
+   await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
+   await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+   const replies=host.querySelectorAll('.gem-ai-prose');const latest=replies[replies.length-1]!;
+   expect(latest).toBeDefined();return latest;
+  }
+  expect((await send(initial)).textContent).toContain('1,600.00');
+  const before=urls.length;
+  for(const q of [follow,review,review]){
+   const reply=await send(q);expect(reply.textContent).toContain('1,960.00');expect(reply.textContent).toContain('2,040.00');expect(reply.querySelector('table')).not.toBeNull();
+   expect(reply.textContent).not.toContain('1,600.00');
+  }
+  expect(urls.length).toBe(before);
+  const entry=await send('What buy limit should I set for BTC?');
+  expect(entry.textContent).toContain('1,960.00');expect(entry.textContent).not.toContain('1,600.00');
+  expect(entry.querySelectorAll('tbody tr')).toHaveLength(3);
+  // Only public ticker and quote currency go to the public market feed.
+  expect(urls.every(u=>!u.includes('4000')&&!u.includes('1960')&&!u.includes('Flexible')&&!u.includes('allocation'))).toBe(true);
+  expect(mock.cloud).not.toHaveBeenCalled();
+ }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});
+it('a fresh portfolio review can be followed by an explicit new total without reusing a BTC order budget',()=>{
+ const h=[...first,{role:'user',text:'Show my portfolio allocation'},{role:'coach',text:'Saved targets'}];
+ const r=local('How about 4k MYR?',h);expect(r.route.kind).toBe('local');expect(r.answer).toContain('1,960.00');
+ expect(capitalDeploymentRequest('How about 4k MYR?',first)).toBeNull();
+});
+it('does not hijack other private portfolio facts as DCA or allocation reviews',()=>{
+ for(const q of ['Check my portfolio value','Check my portfolio performance','Check my portfolio holdings','Check my portfolio return']){
+  expect(capitalDeploymentRequest(q,first)).toBeNull();
+ }
+});

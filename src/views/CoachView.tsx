@@ -628,11 +628,14 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         // account. Market tools never receive this context or its contents.
         // A fresh compound request keeps its local calculation, but an entry
         // follow-up should not repeat an old allocation table or generic advice.
-        const directCapital=capitalDeploymentRequest(q);
-        const currentLocal=answerVaultQuestion(q,active.context,Date.now(),[]);
-        const capital=directCapital??capitalDeploymentRequest(route.state.anchorQuestion??'');
-        const budget=capital?deploymentMarketBudget(capital,active.context):undefined;
-        store.pushCoachMessageTo(threadId,{role:'coach',text:composeMarketAnswer(currentLocal,marketPlan,evidence,budget),source:'rules',at:Date.now()});
+        const capital=capitalDeploymentRequest(q,coachMessages)??capitalDeploymentRequest(route.state.anchorQuestion??'');
+        const currentLocal=capital?.entryOnly ? null : answerVaultQuestion(q,active.context,Date.now(),coachMessages);
+        const budget=capital&&!capital.review?deploymentMarketBudget(capital,active.context):undefined;
+        // A new portfolio contribution supersedes an inherited market budget.
+        // Only an explicit asset-specific budget in THIS question overrides it.
+        const direct=resolveMarketDecision(q,[],active.context.prefs.baseCurrency);
+        const effectivePlan=budget?{...marketPlan,orderBudget:direct.kind==='market'?direct.plan.orderBudget:undefined}:marketPlan;
+        store.pushCoachMessageTo(threadId,{role:'coach',text:composeMarketAnswer(currentLocal,effectivePlan,evidence,budget),source:'rules',at:Date.now()});
       } catch {
         const active=activeVaultContext.current;
         if(active?.context&&active.subject===subject)
@@ -674,7 +677,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           const marketEvidence=selectedMarket?await marketTools.run(selectedMarket):null;
           if(activeVaultContext.current?.subject!==subject||!activeVaultContext.current?.context)return;
           const currentVault=activeVaultContext.current.context;
-          const capital=semantic?.kind==='market'?capitalDeploymentRequest(semantic.state.anchorQuestion??''):null;
+          const capital=selectedMarket?(capitalDeploymentRequest(q,coachMessages)??(semantic?.kind==='market'?capitalDeploymentRequest(semantic.state.anchorQuestion??''):null)):null;
           const budget=capital?deploymentMarketBudget(capital,currentVault):undefined;
           const reply = selectedMarket&&marketEvidence?composeMarketAnswer(null,selectedMarket,marketEvidence,budget)
             :semantic?.kind==='clarify'?semantic.message
