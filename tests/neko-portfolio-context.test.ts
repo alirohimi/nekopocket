@@ -8,11 +8,11 @@ import {answerVaultQuestion,localVaultIntent} from '../src/ai/localVaultAnswers'
 import {capitalDeploymentRequest,deploymentMarketBudget} from '../src/ai/localCapitalDeployment';
 import {routeCoachMarket} from '../src/ai/coachMarketRouter';
 import {composeMarketAnswer,type MarketEvidence} from '../src/ai/marketIntelligence';
-const mock=vi.hoisted(()=>({ctx:null as any,cloud:vi.fn(),connection:vi.fn(),seq:0}));
+const mock=vi.hoisted(()=>({ctx:null as any,cloud:vi.fn(),connection:vi.fn(),agentPlan:vi.fn(),agentExplain:vi.fn(),seq:0}));
 vi.mock('../src/auth/AuthProvider',()=>({useOptionalAuthStore:()=>({user:{id:'synthetic-owner'}})}));
 vi.mock('../src/services/nekoAiClient',async original=>({
  ...await original<typeof import('../src/services/nekoAiClient')>(),
- privateNekoAi:true,nekoAiClient:{connection:mock.connection,chat:mock.cloud,models:vi.fn()}
+ privateNekoAi:true,hybridNekoAgent:true,nekoAiClient:{connection:mock.connection,chat:mock.cloud,agentPlan:mock.agentPlan,agentExplain:mock.agentExplain,models:vi.fn()}
 }));
 vi.mock('../src/hooks/useLiveData',()=>({useLiveData:()=>mock.ctx}));
 vi.mock('../src/store/store',async()=>{
@@ -152,4 +152,46 @@ it('does not hijack other private portfolio facts as DCA or allocation reviews',
  for(const q of ['Check my portfolio value','Check my portfolio performance','Check my portfolio holdings','Check my portfolio return']){
   expect(capitalDeploymentRequest(q,first)).toBeNull();
  }
+});
+
+it('hybrid private-mode UI follows AI-selected intent, retains exact order values and keeps private numbers on-device',async()=>{
+ mock.ctx={...fixture(),quotes:{},categories:[]};
+ mock.connection.mockResolvedValue({source:'default',ref:'synthetic-ref',provider:null,model:'nekopocket-default'});
+ mock.agentPlan.mockReset().mockResolvedValueOnce({lookup:{name:'select_finance_task',args:{purpose:'entry'}}}).mockResolvedValueOnce({lookup:{name:'select_finance_task',args:{purpose:'order_instructions'}}});
+ mock.agentExplain.mockReset().mockResolvedValue({reply:'Open Spot trading and select Buy, then Limit. Enter the price and total for each order.'});
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const urls:string[]=[];
+ vi.stubGlobal('fetch',async(input:string|URL)=>{
+  const url=String(input);urls.push(url);
+  if(url.includes('api.coingecko.com/api/v3/simple/price?ids=bitcoin'))return Response.json({bitcoin:{myr:206786,last_updated_at:Math.floor(Date.now()/1000)}});
+  if(url.includes('api.coingecko.com/api/v3/coins/bitcoin/market_chart'))return Response.json({prices:[[Date.now()-7*86400000,198954.49],[Date.now()-60000,206786]]});
+  return new Response('',{status:503});
+ });
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(CoachView,{compact:true})));
+  await act(async()=>{await new Promise(r=>setTimeout(r,25));});
+  async function send(q:string){
+   const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
+   await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
+   await act(async()=>{await new Promise(r=>setTimeout(r,25));});
+   const replies=host.querySelectorAll('.gem-ai-prose');return replies[replies.length-1]!;
+  }
+  const firstQ='I want to buy btc for 1900 myr but i need price to set limit buy for this month contribution';
+  const first=await send(firstQ);expect(first.textContent).toContain('1,900.00');expect(first.textContent).toContain('Example limit order prices');
+  const firstCells=first.querySelectorAll('tbody tr:first-child td');
+  const firstPrice=Number(firstCells[1].textContent!.replace(/[^0-9.]/g,''));
+  const quantity=(Math.floor(950/firstPrice*1e8)/1e8).toFixed(8);
+  const count=urls.length;
+  const followQ='How to set buy limit on hata? How do i input each one of them?';
+  const reply=await send(followQ);expect(reply.textContent).toContain('Open Spot trading');expect(reply.textContent).toContain(quantity);expect(reply.textContent).not.toContain('Example limit order prices');
+  expect(reply.querySelectorAll('tbody tr')).toHaveLength(3);expect(urls.length).toBe(count);
+  expect(mock.agentPlan.mock.calls).toEqual([['synthetic-ref','nekopocket-default',firstQ],['synthetic-ref','nekopocket-default',followQ]]);
+  expect(mock.agentExplain.mock.calls[0]).toEqual(['synthetic-ref','nekopocket-default',followQ,{purpose:'order_instructions',hasOrder:true,quotes:[],instrument:{symbol:'BTC',currency:'MYR'}}]);
+  expect(JSON.stringify(mock.agentExplain.mock.calls.map(c=>c[3]))).not.toMatch(/1900|budget|holdings|orderArtifact|Flexible portfolio/);
+  const local=await send('Please align with my montly portofolio i want to distribute 4k myr total');
+  expect(local.textContent).toContain('1,960.00');
+  expect(mock.agentPlan.mock.calls).toHaveLength(2);
+ }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
 });

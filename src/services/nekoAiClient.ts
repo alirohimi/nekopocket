@@ -1,3 +1,4 @@
+import { validAgentEvidence, type AgentEvidence } from '../../supabase/functions/neko-ai/hybridAgent.mjs'
 import type { CloudTurn } from '../ai/coachCloudContext'
 import type { AdminAiProbe } from '../lib/platformAiConfig'
 import { cloudEndpoints, getSupabase } from './supabase'
@@ -6,6 +7,7 @@ export type NekoProvider = 'openai' | 'claude' | 'gemini'
 export const providerLabel = {openai:'OpenAI',claude:'Claude',gemini:'Gemini'}
 export type NekoConnection = { source:'off' | 'default' | 'personal', provider:NekoProvider | null, ref:string | null, model?:string }
 export const privateNekoAi = import.meta.env.VITE_PRIVATE_NEKO_AI === 'true'
+export const hybridNekoAgent = import.meta.env.VITE_NEKO_HYBRID_AGENT === 'true'
 const route='/api/neko-ai'
 export class NekoAiQuotaError extends Error {
   readonly code = 'quota'
@@ -58,6 +60,12 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     models:()=>request<{ref:string,models:{id:string}[]}>('/models'),
     test:(ref:string)=>request<{modelCount:number}>('/test','POST',{ref}),
     adminTest:(input:AdminAiProbe)=>request<{ok:boolean}>('/admin-test','POST',input),
+    agentPlan:(ref:string,model:string,text:string)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',toolPolicy:'hybrid-agent-v1'}),
+    agentExplain:async(ref:string,model:string,text:string,agentEvidence:AgentEvidence)=>{
+      const safe=validAgentEvidence(agentEvidence);
+      if(!safe)throw new Error('Invalid public agent evidence. Nothing was sent.');
+      return request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',agentEvidence:safe});
+    },
     chat:(ref:string,model:string,text:string,vaultTools=false,context?:{history:CloudTurn[];confirmed:true},marketTools=false,semanticMarket=false)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',...(vaultTools?{toolPolicy:semanticMarket&&!context?.history.length?'local-vault-v4':marketTools?'local-vault-v3':'local-vault-v2'}:{}),...(context?.confirmed===true&&context.history.length?{history:context.history,historyPolicy:'explicit-cloud-history-v1'}:{})}),
   }
 }

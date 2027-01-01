@@ -1,6 +1,7 @@
 // Read-only public market intelligence. The dispatcher accepts instruments and
 // currencies, not a user message or vault. Provider evidence is kept on-device.
 import type { EntryBudget } from './localCapitalDeployment';
+import { calculateOrderArtifact } from './orderArtifact';
 import { validMarketIntentTool } from '../../supabase/functions/neko-ai/marketIntentTool.mjs';
 import { validMarketTool } from '../../supabase/functions/neko-ai/marketTool.mjs';
 import { yahooChartUrl } from '../services/marketData';
@@ -247,17 +248,11 @@ function entryAnalysis(plan:MarketPlan,results:readonly MarketEvidence[],budget?
  const id=plan.id,selected=plan.entrySymbol?results.find(r=>r.asset.symbol===plan.entrySymbol):results.length===1?results[0]:undefined,q=selected?.quote;
  if(!plan.timing)return '';
  if(!q||q.status!=='recent')return id?'Tanpa harga terkini yang terverifikasi, aku tidak akan menghitung level limit.':'Without a verified recent quote, I would not calculate limit levels.';
- const direct=plan.orderBudget;
- const allocated=direct?.symbol===selected?.asset.symbol&&direct.currency===q.currency?direct.amount:
-  !direct&&selected?.asset.symbol==='BTC'&&budget?.currency===q.currency?budget.bitcoin:null;
- const total=allocated!=null&&allocated>0?allocated:null;
- // Illustrative staged limit orders; nearer level increases fill chance,
- // deeper levels preserve cash. Historical samples are context, not support.
- const low=selected?.history?.range7d?.low;
- const useObservedLow=low!==undefined&&low<=q.price*.985&&low>=q.price*.955;
- const levels=[q.price*.99,useObservedLow?low:q.price*.98,q.price*.95];
- const cash=total===null?null:[Math.floor(Math.round(total*100)/2)/100,Math.floor(Math.round(total*100)/4)/100,0];
- if(cash&&total!==null)cash[2]=Math.round((total-cash[0]-cash[1])*100)/100;
+ const artifact=calculateOrderArtifact(plan,results,budget);
+ if(!artifact)return id?'Level limit tidak tersedia untuk harga ini.':'Limit levels are unavailable for this quote.';
+ const levels=artifact.rows.map(r=>r.price),useObservedLow=artifact.observedLow;
+ const cash=artifact.rows.every(r=>r.budget!==null)?artifact.rows.map(r=>r.budget!):null;
+ const total=cash?cash.reduce((s,n)=>s+n,0):null;
  const currency=q.currency;
  const title=id?'### Contoh tiga harga buy limit':'### Example limit order prices';
  const header=cash?(id?'| Order | Harga limit | Dana |':'| Order | Limit price | Budget |'):(id?'| Order | Harga limit |':'| Order | Limit price |');

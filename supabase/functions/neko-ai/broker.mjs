@@ -1,3 +1,4 @@
+import { validAgentTask, validAgentEvidence, parseAgentTaskText } from './hybridAgent.mjs'
 import { validMarketIntentTool } from './marketIntentTool.mjs'
 import { validMarketTool } from './marketTool.mjs'
 import { validatedCloudHistory } from './cloudContext.mjs'
@@ -93,13 +94,15 @@ export function makeBroker({store,defaultConnection,adapters}) {
       return {modelCount:list.length}
     },
     async chat(subject,body){
-      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy'].includes(f))
+      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy','agentEvidence'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
-      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4'].includes(body.toolPolicy))fail('invalid_message')
+      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1'].includes(body.toolPolicy))fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       const history=validatedCloudHistory(body)
-      if(history===null||(body.toolPolicy==='local-vault-v4'&&history.length))fail('invalid_message')
+      const agentEvidence=Object.hasOwn(body,'agentEvidence')?validAgentEvidence(body.agentEvidence):undefined
+      if(Object.hasOwn(body,'agentEvidence')&&(!agentEvidence||body.toolPolicy!==undefined||history?.length))fail('invalid_message')
+      if(history===null||(['local-vault-v4','hybrid-agent-v1'].includes(body.toolPolicy)&&history.length))fail('invalid_message')
       let c=await checked(subject,body.ref)
       const shared=c.source==='default'
       let model=body.model
@@ -114,16 +117,18 @@ export function makeBroker({store,defaultConnection,adapters}) {
         c=await checked(subject,body.ref)
       }
       try {
-        const allowTools=['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4'].includes(body.toolPolicy)
+        const allowTools=['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1'].includes(body.toolPolicy)
         const expanded=body.toolPolicy!=='local-vault-v1'
         const semantic=body.toolPolicy==='local-vault-v4'
-        const market=body.toolPolicy==='local-vault-v3'||semantic
-        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
+        const agentPlan=body.toolPolicy==='hybrid-agent-v1'
+        const market=body.toolPolicy==='local-vault-v3'||semantic||agentPlan
+        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(agentEvidence?{agentEvidence}:{}),...(agentPlan?{agentPlan:true}:{}),...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
         if(typeof reply!=='string'){
-          const lookup=allowTools?((semantic?validMarketIntentTool(reply):null)??(market?validMarketTool(reply,body.text):null)??validVaultTool(reply,body.text,expanded)):null
+          const lookup=allowTools?((agentPlan?validAgentTask(reply):null)??(semantic?validMarketIntentTool(reply):null)??(market?validMarketTool(reply,body.text):null)??validVaultTool(reply,body.text,expanded)):null
           if(!lookup)fail('provider_unavailable')
           return lookup
         }
+        if(agentPlan){const task=parseAgentTaskText(reply);if(task)return task;fail('provider_response_invalid')}
         if(reply==='NEKO_CLARIFY'){
           const spending=/\b(?:spend(?:ing)?|expenses?|transaction|pengeluaran|belanja|transaksi|paling dikit|paling sedikit|lowest|highest)\b/i.test(body.text)
           return spending?(indonesia(body.text)

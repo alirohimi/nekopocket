@@ -1,0 +1,13 @@
+export type AgentPurpose='quote'|'history'|'entry'|'order_instructions'|'order_explain'|'order_quantity'|'order_compare'|'general';
+export type AgentTask={name:'select_finance_task';args:{purpose:AgentPurpose}};
+export type PublicQuote={symbol:string;currency:string;price:number;asOf:number;source:string;status:'recent'|'last-trade'|'stale'|'reference';change?:number;low7d?:number;high7d?:number;change7d?:number;change30d?:number};
+export type AgentEvidence={purpose:AgentPurpose;hasOrder:boolean;quotes:PublicQuote[];method?:'near_observed_low_deep'|'near_dip_deep';instrument?:{symbol:string;currency:string}};
+export const agentTaskName:'select_finance_task';
+export const agentPurposes:AgentPurpose[];
+export const agentTaskDescription:string;
+export const agentTaskSchema:object;
+export function validAgentTask(call:unknown):AgentTask|null;
+export function validAgentEvidence(value:unknown):AgentEvidence|null;
+export function parseAgentTaskText(text:unknown):AgentTask|null;
+export const agentPlanPrompt:string;
+export function agentNarrativePrompt(evidence:unknown,question?:string):string;

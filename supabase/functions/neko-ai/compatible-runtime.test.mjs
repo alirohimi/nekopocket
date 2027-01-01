@@ -7,7 +7,7 @@ const updated='2026-12-28T12:38:15.921Z', expectedRef='admin-existing-'+Date.par
 const env={NEKO_AI_ENABLED:'true',NEKO_AI_ORIGIN:origin,NEKO_AI_SUPABASE_URL:'https://fixture.supabase.co',NEKO_AI_SUPABASE_PUBLIC_KEY:'fixture-public',NEKO_AI_SUPABASE_SERVICE_KEY:'fixture-service',NEKO_AI_ENVELOPE_KEY:btoa('x'.repeat(32)),NEKO_AI_USE_EXISTING_GEMINI:'true'}
 function fixture(row={}){
  const upstream=[],events=[],personal=new Map()
- let denyQuota=false,providerStatus=200,toolResponse=null
+ let denyQuota=false,providerStatus=200,toolResponse=null,textResponse='NEKO_FINANCE\nBuild an emergency fund.'
  const fetcher=async(url,init)=>{
   const u=new URL(url);const headers=new Headers(init.headers),auth=headers.get('authorization')
   if(u.pathname==='/auth/v1/user')return Response.json({id:auth==='Bearer fixture-admin'?a:b,email_confirmed_at:'ok',is_anonymous:false})
@@ -22,13 +22,13 @@ function fixture(row={}){
   upstream.push({url,authorization:auth,body:JSON.parse(init.body??'{}')})
   if(providerStatus!==200)return new Response('private error and fixture-old-key',{status:providerStatus,headers:{'Retry-After':'60'}})
   if(toolResponse)return Response.json({choices:[{message:{tool_calls:[{type:'function',function:{name:toolResponse.name,arguments:JSON.stringify(toolResponse.args)}}]},finish_reason:'tool_calls'}]})
-  return Response.json({choices:[{message:{content:'NEKO_FINANCE\nBuild an emergency fund.'},finish_reason:'stop'}]})
+  return Response.json({choices:[{message:{content:textResponse},finish_reason:'stop'}]})
  }
  const use=(path,body,token='fixture-admin')=>handleNekoAi(new Request(origin+'/api/neko-ai/'+path,{
   method:body===undefined?'GET':path==='connection'?'PUT':'POST',
   headers:{authorization:'Bearer '+token,origin,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})
  }),env,fetcher)
- return {use,upstream,events,setStatus:n=>providerStatus=n,deny:()=>denyQuota=true,setTool:value=>toolResponse=value}
+ return {use,upstream,events,setStatus:n=>providerStatus=n,deny:()=>denyQuota=true,setTool:value=>toolResponse=value,setText:value=>textResponse=value}
 }
 const chat={ref:expectedRef,model:'nekopocket-default',text:'How do I build a budget?',policy:'text-only-v1',allowSend:true,toolPolicy:'local-vault-v2'}
 const adminProbe={provider:'openai-compat',baseUrl:base,model:savedModel,key:null,expectedRef}
@@ -124,3 +124,39 @@ test('v4 authenticated runtime returns only the semantic descriptor and rejects 
  assert.equal((await f.use('chat',{...request,historyPolicy:'explicit-cloud-history-v1',history:[{role:'user',text:'BTC'},{role:'assistant',text:'private details'}]})).status,400)
  assert.equal(f.upstream.length,before)
 })
+
+test('hybrid protocol accepts semantic selection, rejects private metadata, and only forwards public continuation facts',async()=>{
+ const f=fixture();
+ const descriptor={name:'select_finance_task',args:{purpose:'order_instructions'}};
+ f.setTool(descriptor);
+ const prompt='How to enter each prior buy limit on Hata?';
+ const p={...chat,text:prompt,toolPolicy:'hybrid-agent-v1'};
+ let r=await f.use('chat',p);assert.equal(r.status,200);assert.deepEqual(await r.json(),{lookup:descriptor});
+ assert.ok(f.upstream[0].body.tools.some(t=>t.function.name===descriptor.name));
+ assert.equal(f.upstream[0].body.messages.at(-1).content,prompt);
+ const {toolPolicy,...rest}=p;
+ const c={...rest,agentEvidence:{purpose:'order_instructions',hasOrder:true,quotes:[]}};
+ for(const bad of [{...c,vault:{balance:123}},{...c,agentEvidence:{...c.agentEvidence,budget:1900}},{...c,toolPolicy:'hybrid-agent-v1'},{...c,agentEvidence:{...c.agentEvidence,quotes:[{symbol:'BTC',currency:'MYR',price:1,asOf:1,source:'CoinGecko',status:'recent',orderBudget:1900}]}}]){
+   r=await f.use('chat',bad);assert.equal(r.status,400);
+ }
+ assert.equal(f.upstream.length,1);
+ f.setTool(null);
+ r=await f.use('chat',c);assert.equal(r.status,200);assert.equal(f.upstream.length,2);
+ assert.equal(f.upstream[1].body.tools,undefined);
+ assert.match(f.upstream[1].body.messages[0].content,/order_instructions/);
+ assert.doesNotMatch(JSON.stringify(f.upstream),/1900|orderBudget|balance.:123/);
+});
+
+test('hybrid planner accepts only a valid tool or exact task tag; ordinary generated prose cannot masquerade as selection',async()=>{
+ const f=fixture();
+ const p={...chat,text:'How to set buy limit on Hata?',toolPolicy:'hybrid-agent-v1'};
+ const r=await f.use('chat',p);
+ assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:'provider_response_invalid'});
+});
+
+test('hybrid planner normalizes exact classification text fallback without another model request',async()=>{
+ const f=fixture();f.setText('NEKO_TASK order_instructions');
+ const r=await f.use('chat',{...chat,text:'How do I input those on Hata?',toolPolicy:'hybrid-agent-v1'});
+ assert.equal(r.status,200);assert.deepEqual(await r.json(),{lookup:{name:'select_finance_task',args:{purpose:'order_instructions'}}});
+ assert.equal(f.upstream.length,1);
+});

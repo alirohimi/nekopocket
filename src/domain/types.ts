@@ -647,6 +647,8 @@ export interface CoachMessage {
    * Unlike cloudConversationRef, these never make a turn shareable. */
   marketSubject?: {symbol:string;currency:string;detail:'quote'|'history'|'timing'};
   marketIntent?: {reference:'active';operation:'quote'|'history'|'entry'};
+  /** Verified local entry artifact. Never included in cloud conversation history. */
+  orderArtifact?: import('../ai/orderArtifact').OrderArtifact;
   at: number;
 }
 
