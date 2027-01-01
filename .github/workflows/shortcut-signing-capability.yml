@@ -1,0 +1,23 @@
+name: Apple Shortcut signing capability check
+on:
+  push:
+    branches: [qa/native-shortcut-cloud-signing-20270101]
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - name: Generate a harmless local-only demo (no accounts, credentials, endpoint or network action)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, plistlib
+          demo = {'WFWorkflowName':'Signing Capability Demo','WFWorkflowClientVersion':'5206.0.6.501','WFWorkflowMinimumClientVersion':900,'WFWorkflowMinimumClientVersionString':'900','WFWorkflowIcon':{'WFWorkflowIconStartColor':431817727,'WFWorkflowIconGlyphNumber':59511},'WFWorkflowTypes':[],'WFWorkflowInputContentItemClasses':[],'WFWorkflowActions':[{'WFWorkflowActionIdentifier':'is.workflow.actions.comment','WFWorkflowActionParameters':{'WFCommentActionText':'Purely local cloud signing capability demo. No network action or personal data.'}}]}
+          with open(os.path.join(os.environ['RUNNER_TEMP'],'demo.unsigned.shortcut'),'wb') as f: plistlib.dump(demo,f,fmt=plistlib.FMT_BINARY)
+          PY
+          /usr/bin/shortcuts sign --mode anyone --input "$RUNNER_TEMP/demo.unsigned.shortcut" --output "$RUNNER_TEMP/demo.signed.shortcut"
+          test "$(head -c 4 "$RUNNER_TEMP/demo.signed.shortcut")" = AEA1
+          echo 'Apple CLI signing succeeded.'
