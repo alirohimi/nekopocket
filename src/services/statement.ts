@@ -354,13 +354,22 @@ const STATEMENT_ALIASES: Array<[RegExp, string]> = [
 const EXPLICIT_MOVEMENT =
   /^(?:(?:ibk |online |bank |fund )?(?:transfer|transf|tfr)(?: from| to| between)? (?:my |own )(?:bank )?a(?:ccounts?|\/c)\b|(?:my |own )(?:bank )?a(?:ccounts?|\/c) (?:fund )?(?:transfer|transf|tfr)\b|(?:credit card|card balance) (?:bill )?(?:payment|repayment|settlement)\b|(?:repayment|settlement) (?:of |to )?credit card\b)/i;
 
+// An explicit funding/reload is a movement between own balances, not the
+// later retail purchase. Avoid broad rules for QR, provider name alone or fees.
+const EXPLICIT_WALLET_FUNDING = /\b(?:tng(?:[ -]*ewallet)?|touch[ -]*n[ -]*go(?:[ -]*ewallet)?|grabpay(?:[ -]*wallet)?|shopeepay(?:[ -]*wallet)?|boost(?:[ -]*wallet)?|wise)\s+(?:wallet\s+)?(?:top[ -]*up|reload|add money)\b/i;
+const EXPLICIT_INVESTMENT_FUNDING = /\b(?:stash[ -]*away|hata|wahed|fsm[ -]*one)\s+(?:investment\s+)?(?:contribution|deposit|top[ -]*up)\b/i;
+const EXPLICIT_CASH_WITHDRAWAL = /\b(?:atm\s+(?:cash\s+)?withdrawal|cash\s+withdrawal\s+atm)\b/i;
+
 function classifyStatementExpense(line: ParsedStatementLine, cats: Category[]): void {
   const description = line.description?.trim() ?? '';
   const merchant = line.merchant.trim();
   // A header that explicitly describes a money movement is meaningful; plain
   // transfers, DuitNow and QR are often real purchases and must remain included.
   const narrative = description || merchant;
-  const isMovement = EXPLICIT_MOVEMENT.test(narrative) && !/\b(?:fee|fees|surcharge|surcharges|charge|charges)\b/i.test(narrative);
+  const isMovement = [narrative, merchant].some(value =>
+    EXPLICIT_MOVEMENT.test(value) || EXPLICIT_WALLET_FUNDING.test(value) ||
+    EXPLICIT_INVESTMENT_FUNDING.test(value) || EXPLICIT_CASH_WITHDRAWAL.test(value)
+  ) && !/\b(?:fee|fees|surcharge|surcharges|charge|charges)\b/i.test(`${narrative} ${merchant}`);
   if (isMovement) {
     line.category = 'Other';
     line.categoryReview = 'movement';

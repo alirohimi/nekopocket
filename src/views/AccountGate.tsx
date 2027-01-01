@@ -11,6 +11,7 @@
 // lands back on this app and RecoveryGate handles the rest.
 // ============================================================================
 
+import { InstallApp } from '../components/InstallApp';
 import { ReportDemoLink } from '../components/ReportDemoLink';
 import { useId, useState, type FormEvent } from 'react';
 import { SIGNUP_PENDING_NOTICE, useAuthStore } from '../auth/AuthProvider';
@@ -200,6 +201,7 @@ export function AccountGate() {
           {mode === 'signin' ? 'New here? Create an account' : 'Already have one? Sign in'}
         </button>
 
+        <InstallApp />
         <ReportDemoLink />
         <p className="muted small" style={{ marginTop: 12 }}>
           <IShield size={13} /> Supabase handles sign-in. Your financial vault is

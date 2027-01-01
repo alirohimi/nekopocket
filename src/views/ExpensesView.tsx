@@ -21,6 +21,8 @@ import {
 } from '../services';
 import { CURRENCIES, currencyInfo, formatMoney } from '../domain/enums';
 import { IReceipt, IScan, ICheck, ISearch, IFilter } from '../icons';
+import { statementTextDigest, uniqueStatementMatches, commitReviewedStatement, type ReviewedStatementRow } from '../domain/expenseReconcile';
+import { ExpenseCaptureInbox } from '../components/ExpenseCaptureInbox';
 import { sortExpenses, type SortKey, type SortDir } from './expensesSort';
 import { SpendingBreakdown } from '../components/SpendingBreakdown';
 import { ThemedSelect } from '../components/ThemedSelect';
@@ -37,7 +39,7 @@ const DIR_LABELS: Record<SortKey, Record<SortDir, string>> = {
   category: { desc: 'Z → A', asc: 'A → Z' },
 };
 
-type CaptureTab = 'manual' | 'ocr' | 'pdf';
+type CaptureTab = 'manual' | 'ocr' | 'pdf' | 'inbox';
 export type ActivityEntry = CaptureTab | 'history';
 export type ExpenseShortcut = { mode: 'manual' | 'ocr' };
 
@@ -279,6 +281,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
   const [pdfDisabled, setPdfDisabled] = useState<Set<number>>(new Set());
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfImporting, setPdfImporting] = useState(false);
+  const [statementAccount, setStatementAccount] = useState('');
 
   // One-shot refresh rehydration. Runs on mount: if the encrypted blob still
   // holds a pending import (a refresh happened mid-import), restore it. The
@@ -366,6 +369,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
     setPdfBusy(true);
     setPdfRows(null);
     setPdfMeta(null);
+    setStatementAccount('');
     setPdfError(null);
     setPdfDisabled(new Set());
     setPdfProgress(null);
@@ -469,6 +473,7 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
   const discardPdf = () => {
     setPdfRows(null);
     setPdfMeta(null);
+    setStatementAccount('');
     setPdfDisabled(new Set());
     setPdfError(null);
     store.setPendingImport(null); // drop the in-flight checkpoint
@@ -483,48 +488,62 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
   const selectedCount = importIdx.length;
   const importExpenseLabel = `${selectedCount} expense${selectedCount === 1 ? '' : 's'}`;
   const skippedLabel = `${incomingCount} incoming payment${incomingCount === 1 ? '' : 's'} skipped`;
-  const reviewSummary = `${importExpenseLabel} will be added${incomingCount ? ` · ${skippedLabel}` : ''}${movementsExcluded ? ` · ${movementsExcluded} transfer or card repayment${movementsExcluded === 1 ? '' : 's'} skipped` : ''}`;
+  const reviewSummary = `${importExpenseLabel} selected (exact repeats skipped)${incomingCount ? ` · ${skippedLabel}` : ''}${movementsExcluded ? ` · ${movementsExcluded} transfer or card repayment${movementsExcluded === 1 ? '' : 's'} skipped` : ''}`;
+
+  const captureAccounts = [...new Set((vault.captureInbox ?? []).filter(item => item.state === 'pending').map(item => item.event.accountAlias))];
+  const selectedStatementAccount = captureAccounts.includes(statementAccount) ? statementAccount : '';
+  const reviewRows = (rates?: Awaited<ReturnType<typeof fxService.latest>>): ReviewedStatementRow[] => importIdx.map(i => {
+    const row = pdfRows![i];
+    const currency = row.currency || base;
+    const fxRate = currency === base ? 1 : rates ? fxService.toBase(1, currency, rates) : NaN;
+    return {
+      rowIndex: i,
+      // Do not link a user-included internal transfer.
+      matchEligible: row.categoryReview !== 'movement',
+      expense: {
+        originalAmount: row.amount,
+        originalCurrency: currency,
+        fxRate,
+        category: row.category && row.category !== 'Income' ? row.category : 'Other',
+        aiTier: row.aiTier ?? 'dictionary',
+        merchant: row.merchant.trim() || 'Unknown',
+        paymentMethod: 'bank',
+        source: 'import',
+        note: `Imported from ${pdfMeta!.fileName} (${pdfMeta!.parser})` +
+          (row.raw ? ` · ${row.raw.slice(0, 120)}` : '') +
+          (currency !== base && rates ? ' · FX conversion is indicative; check posted settlement.' : ''),
+        timestamp: row.date,
+      },
+    };
+  });
+  const suggestedCaptureMatches = uniqueStatementMatches(vault.captureInbox ?? [], pdfRows && pdfMeta ? reviewRows() : [], selectedStatementAccount);
 
   const importRows = async () => {
     if (!pdfRows || !pdfMeta || !selectedCount || pdfImporting) return;
     setPdfImporting(true);
-    // Fetch FX once for any foreign currencies present.
-    const foreign = [...new Set(importIdx.map((i) => pdfRows[i].currency).filter((c): c is string => !!c))]
-      .filter((c) => c !== base);
-    let rates = null;
-    if (foreign.length > 0) {
-      try {
-        rates = await fxService.latest(base);
-      } catch {
-        rates = null; // offline: import in original currency, rate 1
-      }
+    setPdfError(null);
+    try {
+      // Fingerprint the actual document text, not a filename or random import ID:
+      // retries and renamed copies must reconcile to the same original row.
+      const text = vault.pendingImport?.text;
+      if (!text) throw new Error('Re-open the original statement before saving.');
+      const documentId = await statementTextDigest(text);
+      const foreign = importIdx.some(i => (pdfRows[i].currency || base) !== base);
+      const rates = foreign ? await fxService.latest(base) : undefined;
+      const rows = reviewRows(rates);
+      // Validate against the current review before the single encrypted-store transition.
+      commitReviewedStatement(vault.expenses, vault.captureInbox ?? [], documentId, rows, base, selectedStatementAccount, Date.now());
+      store.commitStatementReview(documentId, rows, selectedStatementAccount);
+      toast('Statement review saved. Repeated statement rows are skipped.');
+      setPdfRows(null);
+      setPdfMeta(null);
+      setPdfDisabled(new Set());
+      setStatementAccount('');
+    } catch (error) {
+      setPdfError(error instanceof Error ? error.message : 'Could not save the statement review.');
+    } finally {
+      setPdfImporting(false);
     }
-    const inputs: Parameters<typeof store.addExpenses>[0] = importIdx.map((i) => {
-      const row = pdfRows[i];
-      const currency = row.currency || base;
-      const rate =
-        currency === base || !rates ? 1 : fxService.toBase(1, currency, rates);
-      return {
-        originalAmount: row.amount,
-        originalCurrency: currency,
-        fxRate: isFinite(rate) ? rate : 1,
-        category: row.category && row.category !== 'Income' ? row.category : 'Other',
-        aiTier: row.aiTier ?? 'dictionary',
-        merchant: row.merchant.trim() || 'Unknown',
-        paymentMethod: 'bank' as const,
-        source: 'import' as const,
-        note: `Imported from ${pdfMeta.fileName} (${pdfMeta.parser})` +
-          (row.raw ? ` · ${row.raw.slice(0, 120)}` : ''),
-        timestamp: row.date,
-      };
-    });
-    store.addExpenses(inputs);
-    store.setPendingImport(null); // import finished — clear the checkpoint
-    toast(`Imported ${importExpenseLabel}${incomingCount ? ` · ${skippedLabel}` : ''}`);
-    setPdfRows(null);
-    setPdfMeta(null);
-    setPdfDisabled(new Set());
-    setPdfImporting(false);
   };
 
   return (
@@ -567,12 +586,17 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
             >
               Import statement
             </button>
+            <button type="button" className={captureTab === 'inbox' ? 'on' : ''} onClick={() => setCaptureTab('inbox')}>
+              Expense inbox
+            </button>
           </div>
         </div>
 
         <div hidden={captureTab !== 'manual'}>
           <TransactionForm key={receiptDraft?.version} draft={receiptDraft?.fields} onSaved={showSavedTransaction} />
         </div>
+
+        {captureTab === 'inbox' && <ExpenseCaptureInbox key={store.scope} />}
 
         {captureTab === 'ocr' && (
           <div>
@@ -664,6 +688,17 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
                 {pdfMeta.parser === 'llm' && pdfMeta.llmError && (
                   <div className="small muted" style={{ marginBottom: 8 }}>{pdfMeta.llmError}</div>
                 )}
+                {captureAccounts.length > 0 && (
+                  <div className="notice">
+                    <label className="field">
+                      <span>Match Apple Pay captures to this statement account</span>
+                      <ThemedSelect value={selectedStatementAccount} onChange={setStatementAccount}
+                        aria-label="Statement account for matching"
+                        options={[{value:'',label:'Do not match Apple Pay' },...captureAccounts.map(account=>({value:account,label:account}))]} />
+                    </label>
+                    <p className="small muted">Select only the account shown on this statement. Check the suggested matches and currency before importing; uncertain captures stay pending.</p>
+                  </div>
+                )}
                 {pdfRows.map((row, i) => {
                   const off = pdfDisabled.has(i);
                   const isRowIncome = row.direction === 'in';
@@ -696,6 +731,9 @@ export function ExpensesView({ initialCapture = 'manual', shortcut }: { initialC
                             aria-label="Direction"
                           />
                         </div>
+                        {suggestedCaptureMatches.has(i) && (
+                          <p className="small" style={{ margin: '2px 0 4px' }}>Matches pending Apple Pay · importing links this payment</p>
+                        )}
                         {!isRowIncome && row.categoryReview && (
                           <p className="small muted" style={{ margin: '2px 0 4px' }}>
                             {row.categoryReview === 'movement'

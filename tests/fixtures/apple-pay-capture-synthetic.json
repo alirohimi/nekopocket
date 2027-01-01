@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "source": "apple-pay",
+      "sourceEventId": "e66f78e5-f3f9-41ec-9e29-e55e5a11a201",
+      "accountAlias": "Test debit",
+      "amountMinor": 1500,
+      "currency": "MYR",
+      "capturedAt": "2027-01-01T03:30:00.000Z",
+      "merchant": "SYNTHETIC COFFEE"
+    }
+  ]
+}

@@ -48,6 +48,8 @@ export interface Expense {
   source: ExpenseSource;
   note?: string;
   receiptText?: string;    // raw OCR text, if captured
+  /** Exact document + original row identity. Encrypted with the expense. */
+  statementImportRowKey?: string;
 }
 
 /** A category the user can extend with custom entries. */
@@ -556,6 +558,8 @@ export interface VaultBlob {
   createdAt: number;
   updatedAt: number;
   expenses: Expense[];
+  /** Observations are not posted spending. Persisted only in the encrypted vault. */
+  captureInbox?: import('./expenseCapture').CaptureEntry[];
   categories: Category[];
   accounts: InvestmentAccount[];
   holdings: InvestmentHolding[];

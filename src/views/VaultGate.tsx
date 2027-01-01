@@ -10,6 +10,7 @@
 //   - DB unreachable: shows a retry screen.
 // ============================================================================
 
+import { InstallApp } from '../components/InstallApp';
 import { ReportDemoLink } from '../components/ReportDemoLink';
 import { useState } from 'react';
 import { useVaultStore } from '../store/store';
@@ -61,6 +62,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
           <button className="btn" type="button" disabled={busy} onClick={() => void startSession()}>
             {busy ? 'Starting…' : 'Start session'}
           </button>
+          <InstallApp />
           <ReportDemoLink />
           {(localErr || error) && <div className="err" role="alert">{localErr ?? error}</div>}
         </div>
@@ -110,6 +112,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
             {busy ? 'Creating…' : 'Create vault'}
           </button>
           <div className="err">{localErr ?? error ?? ''}</div>
+          <InstallApp />
           <p className="muted small" style={{ marginTop: 14 }}>
             <IShield size={13} /> Data is decrypted only in your browser. The
             database never sees plaintext.
@@ -163,6 +166,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
         </button>
 
         <div className="err">{localErr ?? error ?? ''}</div>
+          <InstallApp />
 
         {auth.cloudAvailable && (localErr ?? error) && (
           <div className="notice" style={{ marginTop: 12 }}>

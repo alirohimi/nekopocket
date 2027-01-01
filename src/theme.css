@@ -2064,3 +2064,16 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 .gem-reading summary { cursor: pointer; width: fit-content; }
 .gem-reading ul { margin: 4px 0 0; padding-inline-start: 18px; }
 .gem-reading a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+
+/* PWA install: user-initiated; guide remains on the page, not an intrusive popup. */
+.install-app{margin:12px 0;display:grid;gap:8px}
+.install-app-button{width:100%;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center}
+.install-app-guide{padding:12px 14px;border:1px solid var(--line, #596174);border-radius:12px;text-align:left;line-height:1.55;font-size:.9rem;overflow-wrap:anywhere}
+.install-app-guide ol{padding-left:1.25rem;margin:.55rem 0 .8rem}
+.install-app-guide li+li{margin-top:.5rem}
+.install-app-guide p{margin:.5rem 0 .8rem}
+.capture-inbox{display:grid;gap:10px}
+.capture-inbox-summary{justify-content:space-between;align-items:center;flex-wrap:wrap}
+.capture-inbox-entry{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line,#596174);overflow-wrap:anywhere}
+.capture-inbox-actions{display:grid;gap:6px;text-align:right;flex-shrink:0}
+@media(max-width:370px){.capture-inbox-entry{flex-wrap:wrap}.capture-inbox-actions{text-align:left}}

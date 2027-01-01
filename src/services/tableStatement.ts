@@ -85,12 +85,10 @@ const TX_ROW_RE =
  */
 export function looksLikeTableStatement(text: string): boolean {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  let hits = 0;
-  for (const l of lines) {
-    if (TX_ROW_RE.test(l)) hits++;
-    if (hits >= 2) return true;
-  }
-  return false;
+  // A single signed amount followed by an unsigned balance is sufficient.
+  // Falling back to the generic parser for a one-transaction statement
+  // would mistake the closing balance for the purchased amount.
+  return lines.some(line => TX_ROW_RE.test(line));
 }
 
 /**

@@ -54,6 +54,8 @@ import type {
   CoachThread,
   MonthCloseDraft,
 } from '../domain/types';
+import { commitReviewedStatement, type ReviewedStatementRow } from '../domain/expenseReconcile';
+import { mergeCaptureEvents, dismissCaptureEvent, type CaptureEvent } from '../domain/expenseCapture';
 import { applyStashAwayStatements, type StashAwayStatementPick } from '../insights/stashawayStatementSave';
 import { saveMonthClose } from '../insights/monthEndClose';
 import { emptyVault, healVault, withoutUndefined } from '../domain/seed';
@@ -189,6 +191,9 @@ export interface VaultStore {
   /** Entitlements derived from `tier`. Call `has('feature')` to gate UI. */
   entitlements: ReturnType<typeof makeEntitlements>;
 
+  importCaptureEvents: (events: CaptureEvent[]) => void;
+  dismissCapture: (key: string) => void;
+  commitStatementReview: (documentId: string, rows: ReviewedStatementRow[], accountAlias: string) => void;
   addExpense: (input: NewExpenseInput) => string;
   /** Batch insert (PDF/CSV statement import). One persist per batch. */
   addExpenses: (inputs: NewExpenseInput[]) => string[];
@@ -888,6 +893,41 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   );
 
   // ---- data mutators (guard: only when unlocked) ----
+
+  const importCaptureEvents = useCallback((events: CaptureEvent[]) => {
+    setVault(prev => {
+      if (!prev || scopeRef.current !== scope) return prev;
+      const current = prev.captureInbox ?? [];
+      const { entries } = mergeCaptureEvents(current, events);
+      if (entries === current) return prev;
+      const next = { ...prev, captureInbox: entries, updatedAt: Date.now() };
+      void persist(next);
+      return next;
+    });
+  }, [scope, persist]);
+
+  const dismissCapture = useCallback((key: string) => {
+    setVault(prev => {
+      if (!prev || scopeRef.current !== scope) return prev;
+      const current = prev.captureInbox ?? [];
+      const entries = dismissCaptureEvent(current, key);
+      if (entries === current) return prev;
+      const next = { ...prev, captureInbox: entries, updatedAt: Date.now() };
+      void persist(next);
+      return next;
+    });
+  }, [scope, persist]);
+
+  const commitStatementReview = useCallback((documentId: string, rows: ReviewedStatementRow[], accountAlias: string) => {
+    setVault(prev => {
+      if (!prev || scopeRef.current !== scope) return prev;
+      const result = commitReviewedStatement(prev.expenses, prev.captureInbox ?? [], documentId,
+        rows, prev.prefs.baseCurrency, accountAlias, Date.now());
+      const next = { ...prev, expenses: result.expenses, captureInbox: result.inbox, pendingImport: null, updatedAt: Date.now() };
+      void persist(next);
+      return next;
+    });
+  }, [scope, persist]);
 
   const addExpense = useCallback(
     (input: NewExpenseInput): string => {
@@ -2028,6 +2068,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     llmConfig,
     tier,
     entitlements,
+    importCaptureEvents,
+    dismissCapture,
+    commitStatementReview,
     addExpense,
     addExpenses,
     deleteExpense,

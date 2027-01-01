@@ -18,6 +18,7 @@ import { appTabUrl, isRememberablePortfolioSection, type PageSection } from './n
 import { InvestmentsView } from './views/InvestmentsView';
 import { SettingsView } from './views/SettingsView';
 import { CoachView } from './views/CoachView';
+import { InstallApp, InstallAppProvider } from './components/InstallApp';
 import { FloatingAgent } from './components/FloatingAgent';
 import { currencyInfo } from './domain/enums';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -254,7 +255,10 @@ function Shell() {
           </div>
         )}
         {tab === 'dashboard' && (
-          <ErrorBoundary context="Home"><DashboardView onOpenTab={openFromHome} onImport={openImport} /></ErrorBoundary>
+          <>
+            <InstallApp />
+            <ErrorBoundary context="Home"><DashboardView onOpenTab={openFromHome} onImport={openImport} /></ErrorBoundary>
+          </>
         )}
         {tab === 'expenses' && (
           <ErrorBoundary context="Activity"><ExpensesView initialCapture={initialCapture} shortcut={expenseShortcut} /></ErrorBoundary>
@@ -273,6 +277,7 @@ function Shell() {
               </div>
               <div className="card more-card">
                 <MoreRow item={moreItem('settings')} onOpen={openTab} />
+                <InstallApp />
               </div>
             </div>
           </>
@@ -321,7 +326,7 @@ export default function App() {
     <AuthProvider>
       <VaultProvider>
         <ToastProvider>
-          <LiveDataProvider><Shell /></LiveDataProvider>
+          <LiveDataProvider><InstallAppProvider><Shell /></InstallAppProvider></LiveDataProvider>
         </ToastProvider>
       </VaultProvider>
     </AuthProvider>
