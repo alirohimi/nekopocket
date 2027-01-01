@@ -8,7 +8,7 @@ import {answerVaultQuestion,localVaultIntent} from '../src/ai/localVaultAnswers'
 import {capitalDeploymentRequest,deploymentMarketBudget} from '../src/ai/localCapitalDeployment';
 import {routeCoachMarket} from '../src/ai/coachMarketRouter';
 import {composeMarketAnswer,type MarketEvidence} from '../src/ai/marketIntelligence';
-const mock=vi.hoisted(()=>({ctx:null as any,cloud:vi.fn(),connection:vi.fn(),agentPlan:vi.fn(),agentExplain:vi.fn(),seq:0}));
+const mock=vi.hoisted(()=>({ctx:null as any,cloud:vi.fn(),connection:vi.fn(),agentPlan:vi.fn(),agentExplain:vi.fn(),seq:0,initialMessages:[] as any[]}));
 vi.mock('../src/auth/AuthProvider',()=>({useOptionalAuthStore:()=>({user:{id:'synthetic-owner'}})}));
 vi.mock('../src/services/nekoAiClient',async original=>({
  ...await original<typeof import('../src/services/nekoAiClient')>(),
@@ -18,7 +18,7 @@ vi.mock('../src/hooks/useLiveData',()=>({useLiveData:()=>mock.ctx}));
 vi.mock('../src/store/store',async()=>{
  const {useState}=await import('react');
  return {useVaultStore:()=>{
-  const [messages,setMessages]=useState<any[]>([]),[pending,setPending]=useState<string[]>([]);
+  const [messages,setMessages]=useState<any[]>(mock.initialMessages),[pending,setPending]=useState<string[]>([]);
   return {vault:mock.ctx,categories:[],coachMessages:messages,activeCoachThread:'synthetic-thread',coachThreads:[],
     coachPendingThreads:pending,entitlements:new Set(['llm-coach']),llmConfig:null,
     markCoachPending:()=>setPending(['synthetic-thread']),clearCoachPending:()=>setPending([]),
@@ -218,4 +218,45 @@ it('private crash review after an older order stays in the vault, including miss
   expect(missing).toMatch(/incomplete/i);
   expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
  }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});
+
+
+it('keeps optional cloud history compact in the header without replacing the message feed or changing consent',async()=>{
+ mock.ctx={...fixture(),quotes:{},categories:[]};
+ mock.connection.mockResolvedValue({source:'default',ref:'synthetic-ref',provider:null,model:'nekopocket-default'});
+ const scope=JSON.stringify(['synthetic-ref','nekopocket-default']);
+ mock.initialMessages=[
+  {id:'prior-private-user',role:'user',text:'Private question',at:1},
+  {id:'prior-private-answer',role:'coach',text:'Private vault answer',at:2},
+  {id:'prior-cloud-user',role:'user',text:'What is inflation?',cloudConversationRef:scope,at:3},
+  {id:'prior-cloud-answer',role:'coach',text:'Prices rise. '.repeat(120),cloudConversationRef:scope,at:4},
+ ];
+ mock.cloud.mockClear();
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(CoachView,{compact:true,initialDraft:'How do interest rates work?'})));
+  await act(async()=>new Promise(r=>setTimeout(r,20)));
+  const main=host.querySelector('.gem-main')!;
+  const details=main.querySelector<HTMLDetailsElement>('details.gem-cloud-history')!;
+  const feed=main.querySelector('.gem-scroll-wrap')!;
+  const composer=main.querySelector('.gem-bottom')!;
+  expect(details).not.toBeNull();
+  expect([...main.children].map(e=>e.className)).toEqual(['gem-top','gem-scroll-wrap','gem-bottom']);
+  expect(details.closest('.gem-top')).not.toBeNull();
+  expect(feed.parentElement).toBe(main);
+  expect(composer.parentElement).toBe(main);
+  expect(details.open).toBe(false);
+  expect(details.textContent).toContain('What is inflation?');
+  expect(details.querySelector('.gem-cloud-history-preview')?.textContent).not.toContain('Private vault answer');
+  await act(async()=>{details.open=true;});
+  const box=details.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  expect(box.checked).toBe(false);
+  await act(async()=>box.click());
+  expect(box.checked).toBe(true);
+  const input=composer.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'How do inflation expectations work?');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  expect(box.checked).toBe(false);
+  expect(mock.cloud).not.toHaveBeenCalled();
+ }finally{await act(async()=>root.unmount());host.remove();mock.initialMessages=[];vi.unstubAllGlobals();}
 });

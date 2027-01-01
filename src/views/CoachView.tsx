@@ -976,6 +976,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       />
 
       <div className="gem-main">
+        {/* Keep optional controls in the top grid row; never displace the feed. */}
+        <div className="gem-top">
         {/* Top bar inside chat canvas */}
         <header className="gem-head">
           <div className="gem-head-left">
@@ -1018,23 +1020,31 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             </button>
           </div>
         </header>
+        <div className="gem-privacy-controls">
         {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (hybridNekoAgent&&hybridEligible(routeCoachMarket(draft,coachMessages,ctx?.prefs.baseCurrency??'MYR',null),findActiveOrderArtifact(coachMessages),draft)&&!localVaultIntent(draft,coachMessages)) || (resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
-          <label className="small muted" style={{padding:'0.5rem 0.75rem'}}>
-            <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} style={{marginRight:'0.5rem'}} />
-            Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. {hybridNekoAgent?'Public market evidence may be used; no vault data or attachments are included.':'No vault data or attachments are included.'}
+          <label className="gem-consent gem-provider-consent">
+            <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} />
+            <span>Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. {hybridNekoAgent?'Public market evidence may be used; no vault data or attachments are included.':'No vault data or attachments are included.'}</span>
           </label>}
 
         {privateNekoAi && !attach && !!draft.trim() && shareableHistory.length>0 && resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
-          <details className="small muted" style={{padding:'0.5rem 0.75rem'}}>
-            <summary>Continue with previous cloud conversation (optional)</summary>
-            <p>Only these previously shared cloud turns can be included. Private vault answers and other chats are excluded.</p>
-            <div style={{maxHeight:'9rem',overflowY:'auto',whiteSpace:'pre-wrap'}}>
-              {shareableHistory.map((m,i)=><p key={i}><strong>{m.role==='user'?'You':'Neko'}:</strong> {m.text}</p>)}
+          <details className="gem-cloud-history">
+            <summary>Previous cloud messages (optional)</summary>
+            <div className="gem-cloud-history-content">
+              <p className="gem-cloud-history-note">Only previously shared messages in this chat. Private vault answers are excluded.</p>
+              <div className="gem-cloud-history-preview" tabIndex={0} aria-label="Cloud messages available to include" role="region">
+                {shareableHistory.map((m,i)=><div className="gem-cloud-history-turn" key={i}>
+                  <strong>{m.role==='user'?'You':'Neko'}</strong>
+                  {m.role==='assistant'?<Markdown text={m.text} className="md" />:<p>{m.text}</p>}
+                </div>)}
+              </div>
+              <label className="gem-consent"><input type="checkbox" checked={historyApproved} onChange={e=>setHistoryConsent(e.target.checked&&accountId?{subject:accountId,scope:cloudScope,thread:activeCoachThread,fingerprint:historyFingerprint,text:draft.trim()}:null)} /><span>Include these turns with this message.</span></label>
             </div>
-            <label><input type="checkbox" checked={historyApproved} onChange={e=>setHistoryConsent(e.target.checked&&accountId?{subject:accountId,scope:cloudScope,thread:activeCoachThread,fingerprint:historyFingerprint,text:draft.trim()}:null)} /> Include these turns with this message.</label>
           </details>
         )}
-                {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
+        </div>
+        </div>
+        {/* Scrollable message canvas (wrap anchors the scroll FAB) */}
         <div className="gem-scroll-wrap">
         <div className="gem-scroll" ref={scrollRef} onScroll={onFeedScroll}
           role={compact ? 'region' : undefined} aria-label={compact ? 'Chat messages' : undefined}
