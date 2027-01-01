@@ -438,3 +438,6 @@ enabled = true
 # Native Apple Pay pilot (disabled until explicit staging enablement).
 [functions.apple-pay-native]
 verify_jwt = false
+
+[functions.apple-pay-live]
+verify_jwt = false
