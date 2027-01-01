@@ -62,9 +62,12 @@ export function answerVaultQuestion(question: string, data: CoachContext, now: n
   if (intent === 'portfolio') {
     const value = data.valuation?.totalValueBase ??
       (data.portfolio?.baseCurrency === currency ? data.portfolio.totalValueBase : undefined);
+    const rows=data.valuation?.accounts.filter(a=>!a.account.isSubView)??[];
+    const pending=rows.reduce((s,a)=>s+(a.contributionReconciliation?.pendingBase??0),0),review=rows.reduce((s,a)=>s+(a.contributionReconciliation?.reviewBase??0),0);
+    const note=(pending>0?(id?` Termasuk kontribusi ${money(pending)} sebagai estimasi kas yang belum cocok dengan saldo broker.`:` Includes ${money(pending)} of unreconciled contributions as estimated cash.`):'')+(review>0?(id?` Kontribusi ${money(review)} masih perlu rekonsiliasi; P/L belum dapat dipastikan.`:` ${money(review)} of contributions still needs reconciliation; P/L is not verified.`):'');
     return value != null && Number.isFinite(value)
-      ? id ? `Nilai portofolio yang ditampilkan di NekoPocket: **${money(value)}**. Ini mengikuti valuasi yang tersedia di aplikasi, bukan saldo baru dari broker.`
-        : `The portfolio value shown in NekoPocket is **${money(value)}**. This uses the app’s available valuation, not a fresh broker balance.`
+      ? (id ? `Nilai portofolio yang ditampilkan di NekoPocket: **${money(value)}**. Ini mengikuti valuasi yang tersedia di aplikasi, bukan saldo baru dari broker.`
+        : `The portfolio value shown in NekoPocket is **${money(value)}**. This uses the app’s available valuation, not a fresh broker balance.`)+note
       : id ? 'Nilai portofolio belum tersedia di NekoPocket.' : 'No portfolio value is available in NekoPocket yet.';
   }
   if (intent === 'allocation') {

@@ -12,9 +12,11 @@ import type {
   InvestmentHolding,
   QuoteSnapshot,
   AssetClass,
+  Contribution,
 } from '../domain/types';
 import { currencyInfo } from '../domain/enums';
 import { autoTrackDrift } from '../insights/autotrack';
+import {reconcileContributions,contributionValuationAnchor} from '../insights/contributionAccounting';
 
 export interface HoldingLine {
   /** Exact NAV and drift multipliers used when this unit position was priced. */
@@ -162,6 +164,7 @@ export function buildPortfolio(
   base: string,
   rates: (code: string) => number,
   nowMs: number = Date.now(),
+  contributions:readonly Contribution[] = [],
 ): PortfolioSummary {
   // Index accounts by id so allocation lines can reach their net deposit & NAV factor.
   const depositById = new Map<string, number>();
@@ -173,7 +176,7 @@ export function buildPortfolio(
   for (const a of accounts) {
     const d = typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
       ? a.initialDepositBase : 0;
-    if (d > 0) depositById.set(a.id, d);
+    if (d > 0) depositById.set(a.id, Math.max(0,d-(contributionValuationAnchor(a,nowMs)?.kind==='broker'?reconcileContributions(a,contributions,nowMs).pendingBase:0)));
     if (typeof a.navFactor === 'number' && Number.isFinite(a.navFactor) && a.navFactor > 0) {
       navFactorById.set(a.id, a.navFactor);
     }

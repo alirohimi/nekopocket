@@ -1,3 +1,4 @@
+import { capitalAfterContributionRemoval } from '../insights/contributionAccounting';
 // ============================================================================
 // OmniFlow — store (app-level state).
 //
@@ -262,6 +263,7 @@ export interface VaultStore {
    *  invested capital (initialDepositBase += amountBase). One persist. */
   addContribution: (input: Omit<Contribution, 'id'>) => string;
   deleteContribution: (id: string) => void;
+  setContributionValuationIncluded: (id:string, included:boolean)=>void;
   // ---- emergency reserve (separate line from the portfolio) ----
   addEmergencyItem: (input: Omit<EmergencyFundItem, 'id'>) => string;
   deleteEmergencyItem: (id: string) => void;
@@ -1229,7 +1231,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           ...prev,
           accounts: prev.accounts.map((a) => {
             if (a.id !== id) return a;
-            const merged = { ...a, ...clean, lastUpdated: Date.now() };
+            const merged = { ...a, ...clean, lastUpdated: Date.now(), ...(clean.initialDepositBase!=null&&clean.initialDepositBase!==a.initialDepositBase?{capitalBasisUpdatedAt:Date.now(),capitalBasisRevision:(a.capitalBasisRevision??0)+1}:{}) };
             if (wantsClearBroker) {
               delete merged.brokerValueBase;
               delete merged.brokerValueAt;
@@ -1298,7 +1300,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           currentPriceLocal: input.currentPriceLocal ?? input.averageEntryPrice,
           currentPriceBase: input.currentPriceBase ?? input.averageEntryPrice,
         };
-        const next = { ...prev, holdings: [...prev.holdings, h], updatedAt: Date.now() };
+        const now=Date.now();
+        const next = { ...prev, holdings: [...prev.holdings, h],accounts:prev.accounts.map(a=>a.id===h.accountId?{...a,holdingsUnitsUpdatedAt:now}:a),updatedAt:now };
         void persist(next);
         return next;
       });
@@ -1392,7 +1395,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
                 return copy;
               })
             : prev.accounts;
-        const next = { ...prev, accounts, holdings, updatedAt: Date.now() };
+        const now=Date.now();
+        const next = { ...prev, accounts:target?accounts.map(a=>a.id===target.accountId?{...a,holdingsUnitsUpdatedAt:now}:a):accounts, holdings, updatedAt:now };
         void persist(next);
         return next;
       });
@@ -1409,8 +1413,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         // currentPriceLocal: undefined was writing undefined prices into
         // the cloud vault — one half of the white-screen bug).
         const clean = withoutUndefined(patch);
+        const prior=prev.holdings.find(h=>h.id===id);
+        const unitsChanged=prior&&(['units','accountId','symbol','assetClass','allocationPct','isAllocation'] as const).some(k=>k in clean&&clean[k]!==prior[k]);
+        const now=Date.now();
         const next = {
           ...prev,
+          accounts:unitsChanged?prev.accounts.map(a=>a.id===prior.accountId||a.id===clean.accountId?{...a,holdingsUnitsUpdatedAt:now}:a):prev.accounts,
           holdings: prev.holdings.map((h) => {
             if (h.id !== id) return h;
             const merged = { ...h, ...clean };
@@ -1614,10 +1622,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const id = entId('ci');
       setVault((prev) => {
         if (!prev) return prev;
-        const c: Contribution = { ...withoutUndefined(input), id };
+        const c: Contribution = { ...withoutUndefined(input), id, recordedAt:Date.now(), capitalBasisRevision:prev.accounts.find(a=>a.id===input.accountId)?.capitalBasisRevision??0 };
         const contribs = [...(prev.contributions ?? []), c];
         const cap =
-          typeof c.amountBase === 'number' && Number.isFinite(c.amountBase) && c.amountBase > 0
+          c.capitalAlreadyIncluded!==true && typeof c.amountBase === 'number' && Number.isFinite(c.amountBase) && c.amountBase > 0
             ? c.amountBase
             : 0;
         const accounts = prev.accounts.map((a) =>
@@ -1639,7 +1647,27 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     [persist],
   );
-  const deleteContribution = useCallback((id: string) => setEnt('contributions', (a) => a.filter((x) => (x as Contribution).id !== id)), []);
+  const deleteContribution = useCallback((id:string)=>{
+    setVault(prev=>{
+      if(!prev)return prev;
+      const row=prev.contributions?.find(c=>c.id===id);
+      if(!row)return prev;
+      const next={...prev,contributions:prev.contributions!.filter(c=>c.id!==id),accounts:prev.accounts.map(a=>{
+        if(a.id!==row.accountId)return a;
+        const nextCapital=capitalAfterContributionRemoval(a,row);
+        if(nextCapital===a.initialDepositBase)return a;
+        return {...a,initialDepositBase:nextCapital,lastUpdated:Date.now()};
+      }),updatedAt:Date.now()};
+      void persist(next);return next;
+    });
+  },[persist]);
+  const setContributionValuationIncluded=useCallback((id:string,included:boolean)=>{
+    setVault(prev=>{
+      if(!prev||!prev.contributions?.some(c=>c.id===id&&c.valuationIncluded!==included))return prev;
+      const next={...prev,contributions:prev.contributions.map(c=>c.id===id?{...c,valuationIncluded:included}:c),updatedAt:Date.now()};
+      void persist(next);return next;
+    });
+  },[persist]);
 
   // ---- Emergency reserve (nested module, not an array key) ----
   const addEmergencyItem = useCallback(
@@ -2200,6 +2228,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     deleteAutoInvest,
     addContribution,
     deleteContribution,
+    setContributionValuationIncluded,
     addEmergencyItem,
     deleteEmergencyItem,
     setEmergency,

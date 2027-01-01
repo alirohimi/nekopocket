@@ -338,6 +338,10 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
   const target: Record<string,number>|undefined=chosen==='custom'||!chosen?ctx.prefs.targetAllocation:strategy?.allocation;
   const entries=Object.entries(target??{});
   const eligibleHoldings=eligibleInvestmentHoldings(ctx);
+  const reviewPending=ctx.valuation?.accounts.some(a=>!a.account.isSubView&&(a.contributionReconciliation?.reviewBase??0)>0)??false;
+  if(!eligibleHoldings&&reviewPending)return id?'Rekonsiliasi contribution dengan saldo broker terlebih dahulu di Contributions; aku tidak akan menebak pembagian baru.':'Reconcile the contribution against your broker balance in Contributions first; I won’t guess a new deposit split.';
+  const pending=eligibleHoldings?.inputs.filter(h=>h.isPendingContribution).reduce((s,h)=>s+h.valueBase,0)??0;
+  const contributionNote=pending>0?(id?' Termasuk kontribusi '+formatMoney(pending,base,{locale:'id-ID'})+' sebagai estimasi kas yang belum terrekonsiliasi.':' Includes '+formatMoney(pending,base,{locale:'en-US'})+' of unreconciled contributions as estimated cash.'):'';
   if(req.review&&!eligibleHoldings)return id?'Alokasi investasi belum tersedia di NekoPocket. Periksa nilai posisi dan saldo yang tercatat.':'No allocation is available in NekoPocket yet. Check the recorded holdings and balances.';
   const validTarget=entries.length>0&&!entries.some(([k,v])=>!Object.prototype.hasOwnProperty.call(labels,k)||!Number.isFinite(v)||v<0)&&entries.some(([,v])=>v>0);
   if(req.review&&!validTarget&&eligibleHoldings){
@@ -394,7 +398,7 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
     return reason+(first>=0?(id?`Alokasi deposit ${money(amount)} berdasarkan saldo platform yang tercatat:`:`Your ${money(amount)} contribution using recorded platform balances:`):'')+
       '\n\n'+(id?'| Platform | Saat ini | Target | Deposit | Setelah |':'| Platform | Current | Target | Deposit | After |')+'\n| --- | ---: | ---: | ---: | ---: |\n'+rows.join('\n')+
       `\n| **Total** | ${money(plan.totalCurrentBase)} | 100% | **${money(amount)}** | 100% |`+
-      '\n\n'+(id?`Nilai investasi tercatat: **${money(plan.totalCurrentBase)}**. Portofolio kelolaan dihitung sebagai satu tujuan deposit; pembagian internal hanya estimasi, bukan instruksi pembelian per aset. Dana darurat tidak dihitung. Nilai dapat berasal dari laporan, input manual, atau estimasi pasar. Tidak ada transaksi yang dilakukan.`:`Recorded investment value: **${money(plan.totalCurrentBase)}**. A managed portfolio is one deposit destination; its internal allocation is an estimate, not individual orders. Emergency reserves are excluded. Balances may be statement, manual or market estimates. No transactions are placed.`)+fxNote;
+      '\n\n'+(id?`Nilai investasi tercatat: **${money(plan.totalCurrentBase)}**. Portofolio kelolaan dihitung sebagai satu tujuan deposit; pembagian internal hanya estimasi, bukan instruksi pembelian per aset. Dana darurat tidak dihitung. Nilai dapat berasal dari laporan, input manual, atau estimasi pasar. Tidak ada transaksi yang dilakukan.`:`Recorded investment value: **${money(plan.totalCurrentBase)}**. A managed portfolio is one deposit destination; its internal allocation is an estimate, not individual orders. Emergency reserves are excluded. Balances may be statement, manual or market estimates. No transactions are placed.`)+fxNote+contributionNote;
   }
   const practical=req.rounding?practicalAllocation(plan.buckets.map(b=>b.addBase),amount,req.rounding.increment):undefined;
   const deposits=practical?.amounts??rounded(plan.buckets.map(b=>b.addBase),amount);
@@ -445,5 +449,5 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
   if(rows.length)reply+=(id?'**Rencana distribusi ke posisi yang tercatat**':'**Suggested distribution to your recorded holdings**')+'\n\n'+rows.join('\n')+'\n\n';
   reply+=id?'Ini simulasi berdasarkan target yang kamu pilih, tanpa jual aset, dan tidak melakukan transaksi. Dana darurat dan akun sub-view tidak dihitung.':'This is a simulation using your selected targets, without selling assets or placing trades. Emergency reserves and duplicate sub-views are excluded.';
   if(eligibleHoldings.stale||eligibleHoldings.statement)reply+=id?' Sebagian valuasi merupakan nilai terakhir atau estimasi posisi, bukan saldo broker live.':' Some valuations use last-known or estimated holding values, not fresh broker balances.';
-  return reply;
+  return reply+contributionNote;
 }

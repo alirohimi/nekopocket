@@ -91,8 +91,8 @@ function useLiveDataState(): LiveData {
     if (!store.vault || !fx || !base || fx.base !== base) return null;
     const rateToBase = (code: string): number =>
       code === base ? 1 : fxService.toBase(1, code, fx);
-    return buildPortfolio(accounts, holdings, quotes, base, rateToBase);
-  }, [store.vault, fx, quotes, base, accounts, holdings]);
+    return buildPortfolio(accounts, holdings, quotes, base, rateToBase, Date.now(), contributions??[]);
+  }, [store.vault, fx, quotes, base, accounts, holdings, contributions]);
 
   // Start an offline match at the first genuine quote without losing its P&L.
   useEffect(() => {

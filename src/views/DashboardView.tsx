@@ -132,7 +132,11 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
       .slice(0, 5);
   }, [vault.expenses]);
 
-  const ret = pnl?.totalReturnPct ?? live.portfolio?.totalReturnPct ?? null;
+  const valued=live.valuation?.accounts.filter(a=>!a.account.isSubView);
+  const unresolved=valued?.some(a=>(a.contributionReconciliation?.reviewBase??0)>0)??false;
+  const capital=valued?.reduce((s,a)=>s+a.capitalBase,0)??0;
+  const profit=valued?.filter(a=>a.capitalBase>0).reduce((s,a)=>s+a.valueBase-a.capitalBase,0)??0;
+  const ret=unresolved?null:capital>0?profit/capital*100:pnl?.totalReturnPct??live.portfolio?.totalReturnPct??null;
   const pacePct = expectedFromHistory > 0 ? Math.max(0, Math.min(100, (spentThisMonth / expectedFromHistory) * 100)) : 0;
 
   // Portfolio meta line: only surface live/cached/uncounted counts when there
@@ -266,7 +270,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
               <div className="kpi-card-top">
                 <h2 className="kpi-card-lbl">Net worth</h2>
                 {ret != null && (
-                  <span className={`kpi-pct-pill ${ret >= 0 ? 'up' : 'down'}`} title="Portfolio return vs cost">
+                  <span className={`kpi-pct-pill ${ret >= 0 ? 'up' : 'down'}`} title={valued?.some(a=>(a.contributionReconciliation?.pendingBase??0)>0)?"Estimated return · includes unreconciled contribution cash":"Portfolio return vs cost"}>
                     {ret >= 0 ? '+' : ''}{ret.toFixed(1)}%
                   </span>
                 )}
@@ -276,6 +280,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                 Invested {formatMoney(nw.investments, base)} · Assets {formatMoney(nw.assets, base)}
                 {liabilities.length > 0 && ` · Debts −${formatMoney(nw.liabilities, base)}`}
               </div>
+              {unresolved&&<div className="small muted">Return awaiting contribution reconciliation.</div>}
               <ValuationDetails valuation={live.valuation} currency={base} />
             </section>
           )}

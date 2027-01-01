@@ -142,6 +142,7 @@ export interface DeploymentHoldingInput {
   valueBase: number;
   accountType?: string;
   allocationPct?: number;
+  isPendingContribution?: boolean;
 }
 
 export interface CapitalDeploymentBucket {
@@ -329,10 +330,11 @@ export function computeCapitalDeployment(
     const add = addForBucket.get(key) ?? 0;
     const post = cur + add;
     const hs = bucketHoldings.get(key) ?? [];
-    const hsTotal = hs.reduce((s, x) => s + x.valueBase, 0);
+    const destinations=hs.filter(h=>!h.isPendingContribution);
+    const hsTotal = destinations.reduce((s, x) => s + x.valueBase, 0);
 
     const mappedHoldings = hs.map((h) => {
-      const share = hsTotal > 0 ? h.valueBase / hsTotal : hs.length > 0 ? 1 / hs.length : 0;
+      const share = h.isPendingContribution?0:hsTotal > 0 ? h.valueBase / hsTotal : destinations.length > 0 ? 1 / destinations.length : 0;
       const hAdd = add * share;
       if (hAdd > 0) {
         addByHolding[h.id] = (addByHolding[h.id] ?? 0) + hAdd;
@@ -370,7 +372,7 @@ export function computeCapitalDeployment(
       addSharePct: addAmount > 0 ? (add / addAmount) * 100 : 0,
       postBase: post,
       postPct: totalPostBase > 0 ? (post / totalPostBase) * 100 : 0,
-      holdings: mappedHoldings,
+      holdings: destinations.length?mappedHoldings:[],
     };
   });
 

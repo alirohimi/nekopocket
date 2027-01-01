@@ -287,7 +287,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
         const isEmergency = reservedIds.has(l.account.id) || l.account.accountType === 'cash';
         const deposit = l.capitalBase > 0 ? l.capitalBase : l.costBase;
         const val = l.valueBase;
-        const profit = deposit > 0 ? val - deposit : null;
+        const profit = deposit > 0 && !(l.contributionReconciliation?.reviewBase??0) ? val - deposit : null;
         const retPct = deposit > 0 && profit != null ? (profit / deposit) * 100 : null;
         return {
           account: l.account,
@@ -295,6 +295,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
           brokerLocked: !l.statementValuationDate && l.provenance.source !== 'broker-statement' && Number.isFinite(l.account.brokerValueBase) && (l.account.brokerValueBase ?? 0) > 0,
           statementValuationDate: l.statementValuationDate,
           provenance: l.provenance,
+          contributionReconciliation:l.contributionReconciliation,
           depositBase: deposit,
           valueBase: val,
           pnlBase: profit,
@@ -304,6 +305,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       });
   }, [displayPnl, reservedIds]);
   const includesStatementEstimates = accountRows.some(r => r.provenance.source === 'market-estimate');
+  const pendingContributionBase=accountRows.reduce((sum,r)=>sum+(r.contributionReconciliation?.pendingBase??0),0);
+  const reviewContributionBase=accountRows.reduce((sum,r)=>sum+(r.contributionReconciliation?.reviewBase??0),0);
   const includesStatementValues = accountRows.some(r => r.statementValuationDate || r.provenance.source === 'broker-statement');
 
   const brokerLockedAccounts = useMemo(
@@ -387,7 +390,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     () => accountRows.reduce((s, r) => s + r.depositBase, 0) + simAddTotal,
     [accountRows, simAddTotal],
   );
-  const totalPnlBase = totalDepositBase > 0 ? totalCurrentBase - totalDepositBase : null;
+  const totalPnlBase = totalDepositBase > 0 && reviewContributionBase===0 ? totalCurrentBase - totalDepositBase : null;
   const totalPnlPct = totalDepositBase > 0 && totalPnlBase != null ? (totalPnlBase / totalDepositBase) * 100 : null;
 
   const investTotalBase = useMemo(
@@ -418,7 +421,12 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     if (projected) return projected.valueBase;
     const accLine = accLines.get(h.accountId);
     const found = accLine?.lines.find((l) => l.holding.id === h.id);
-    if (found) return found.ok ? found.valueBase : 0;
+    if (found) {
+      const row=accountRows.find(r=>r.account.id===h.accountId);
+      const pending=row?.contributionReconciliation?.pendingBase??0;
+      const raw=accLine?.lines.reduce((sum,l)=>sum+l.valueBase,0)??0;
+      return found.ok?(pending>0&&raw>0&&row?found.valueBase*Math.max(0,row.valueBase-pending)/raw:found.valueBase):0;
+    }
     const q = live.quotes[h.symbol];
     const { valueBase, ok } = valueInBase(h, q, base, rateToBase);
     return ok ? valueBase : 0;
@@ -437,6 +445,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       byCls[cls] = (byCls[cls] ?? 0) + v;
       total += v;
     }
+    for(const r of investRows){const amount=r.contributionReconciliation?.pendingBase??0;if(amount>0){byCls.cash=(byCls.cash??0)+amount;total+=amount;}}
     const equityTargetKeys = Object.keys(activeTargetWeights).filter((k) =>
       k === 'equity' || k === 'equity-us' || k === 'equity-local' || k === 'etf',
     );
@@ -453,7 +462,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     };
     return { total, pct, byCls };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan, activeTargetWeights, deploymentInputs]);
+  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan, activeTargetWeights, deploymentInputs,investRows,accountRows]);
 
   const pieSlices = useMemo<PieSlice[]>(() => {
     if (activePie === 'account') {
@@ -470,14 +479,15 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       (h) => !subViewAccountIds.has(h.accountId) && (!excludeReserve || !emergencyAccountIds.has(h.accountId)),
     );
     if (activePie === 'holding') {
-      return filteredHoldings
+      return [...filteredHoldings
         .map((h) => ({
           key: h.id,
           label: h.symbol,
           valueBase: holdingValueBase(h) + deployDeltaForHolding(h.id),
           color: colorForClass(effectiveAssetClass(h.symbol, h.assetClass), 0),
         }))
-        .filter((s) => s.valueBase > 0);
+        .filter((s) => s.valueBase > 0),
+        ...visibleAccountRows.filter(r=>(r.contributionReconciliation?.pendingBase??0)>0).map(r=>({key:'pending-contribution:'+r.account.id,label:'Unreconciled contribution · '+r.account.platformName,valueBase:r.contributionReconciliation!.pendingBase,color:colorForClass('cash',0)}))];
     }
     const byClass = new Map<string, { valueBase: number; sub: { label: string; valueBase: number }[] }>();
     for (const h of filteredHoldings) {
@@ -488,6 +498,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       row.sub.push({ label: h.symbol, valueBase: v });
       byClass.set(cls, row);
     }
+    for(const r of visibleAccountRows){const amount=r.contributionReconciliation?.pendingBase??0;if(amount>0){const cash=byClass.get('cash')??{valueBase:0,sub:[]};cash.valueBase+=amount;cash.sub.push({label:'Unreconciled contribution',valueBase:amount});byClass.set('cash',cash);}}
     return [...byClass.entries()]
       .filter(([, v]) => v.valueBase > 0)
       .map(([cls, v]) => ({
@@ -510,7 +521,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       const scopeDep = excludeReserve
         ? investRows.reduce((s, r) => s + r.depositBase + deployDeltaFor(r.account.id), 0)
         : totalDepositBase;
-      const scopePnl = scopeDep > 0 ? scopeVal - scopeDep : null;
+      const scopePnl = scopeDep > 0 && !visibleAccountRows.some(r=>(r.contributionReconciliation?.reviewBase??0)>0) ? scopeVal - scopeDep : null;
       const scopeRet = scopeDep > 0 && scopePnl != null ? (scopePnl / scopeDep) * 100 : null;
       return {
         tag: excludeReserve ? 'Portfolio Only (No Reserve)' : 'Overall View',
@@ -530,7 +541,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     const accRow = activePie === 'account' ? visibleAccountRows.find((r) => r.account.id === slice.key) : null;
     const val = slice.valueBase;
     const dep = accRow ? accRow.depositBase + deployDeltaFor(accRow.account.id) : 0;
-    const profit = dep > 0 ? val - dep : null;
+    const profit = dep > 0 && !(accRow?.contributionReconciliation?.reviewBase??0) ? val - dep : null;
     const ret = dep > 0 && profit != null ? (profit / dep) * 100 : null;
     return {
       tag: accRow ? (accRow.isEmergency ? 'Emergency Buffer' : 'Investment Account') : activePie === 'holding' ? 'Holding' : 'Asset Class',
@@ -1532,10 +1543,11 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
         <div className="kpi-card">
           <div className="kpi-card-top">
             <p className="kpi-card-lbl">Total Portfolio Value</p>
-            <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Projected' : includesStatementEstimates ? 'Includes estimates' : includesStatementValues ? 'Includes statements' : 'Tracked'}</span>
+            <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Projected' : pendingContributionBase>0 ? 'Includes unreconciled contributions' : includesStatementEstimates ? 'Includes estimates' : includesStatementValues ? 'Includes statements' : 'Tracked'}</span>
           </div>
           <p className="kpi-card-val">{fmtDisplay(totalCurrentBase)}</p>
           <p className="kpi-card-sub">{otherCurrenciesLine(totalCurrentBase)}</p>
+          {pendingContributionBase>0&&<p className="small muted">{fmtDisplay(pendingContributionBase)} logged, not yet reflected in broker valuation.</p>}
         </div>
 
         <div className="kpi-card">
@@ -1569,7 +1581,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             )}
           </div>
           <p className="kpi-card-sub">
-            {totalPnlBase != null ? otherCurrenciesLine(totalPnlBase) : 'Add holdings & deposits to track P&L'}
+            {reviewContributionBase>0 ? 'P&L awaiting broker reconciliation · '+fmtDisplay(reviewContributionBase) : pendingContributionBase>0 ? 'Estimated P&L · includes unreconciled contribution cash' : totalPnlBase != null ? otherCurrenciesLine(totalPnlBase) : 'Add holdings & deposits to track P&L'}
           </p>
         </div>
 
@@ -1830,7 +1842,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
               ) : (
                 <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>
                   <div className="small muted" style={{ textAlign: 'center' }}>
-                    {!deploymentInputs ? 'Account valuations are missing or incomplete. Refresh or update your balances and holdings before calculating the deposit.' : activeStrategyKey === 'custom'
+                    {!deploymentInputs ? (reviewContributionBase>0?'Reconcile the contribution against your broker balance in Contributions before calculating a new deposit.':'Account valuations are missing or incomplete. Refresh or update your balances and holdings before calculating the deposit.') : activeStrategyKey === 'custom'
                       ? 'Set your weights under Portfolio tools → Target allocation (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
                       : 'Select a target strategy preset on the left to calculate your deposit split.'}
                   </div>
@@ -1848,7 +1860,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             <div>
               <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>Complete Portfolio Breakdown</h2>
               <div className="small muted">
-                {deployEnabled && rebalancerPlan ? 'Projected post-deployment snapshot' : 'Current live valuation across Investments & Emergency Buffer'}
+                {deployEnabled && rebalancerPlan ? 'Projected post-deployment snapshot' : 'Recorded and estimated valuation across Investments & Emergency Buffer'}
               </div>
             </div>
             <span className="kpi-tag">Currency: {displayCur} ({currencyInfo(displayCur).symbol})</span>
@@ -1874,7 +1886,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                   if (group.rows.length === 0) return null;
                   const subDep = group.rows.reduce((s, r) => s + r.depositBase + deployDeltaFor(r.account.id), 0);
                   const subVal = group.rows.reduce((s, r) => s + r.valueBase + deployDeltaFor(r.account.id), 0);
-                  const subPnl = subDep > 0 ? subVal - subDep : null;
+                  const subPnl = subDep > 0 && !group.rows.some(r=>(r.contributionReconciliation?.reviewBase??0)>0) ? subVal - subDep : null;
                   const subRet = subDep > 0 && subPnl != null ? (subPnl / subDep) * 100 : null;
                   const subAlloc = totalCurrentBase > 0 ? (subVal / totalCurrentBase) * 100 : 0;
                   return (
@@ -1883,7 +1895,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                         const dAdd = deployDeltaFor(r.account.id);
                         const val = r.valueBase + dAdd;
                         const dep = r.depositBase + dAdd;
-                        const profit = dep > 0 ? val - dep : null;
+                        const profit = dep > 0 && !(r.contributionReconciliation?.reviewBase??0) ? val - dep : null;
                         const ret = dep > 0 && profit != null ? (profit / dep) * 100 : null;
                         const alloc = totalCurrentBase > 0 ? (val / totalCurrentBase) * 100 : 0;
                         return (
@@ -2224,7 +2236,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                           const hasDeposit = typeof a.initialDepositBase === 'number' && a.initialDepositBase > 0;
                           const reserved = reservedIds.has(a.id);
                           const effCost = line ? (line.capitalBase || (line.costBase > 0 ? line.costBase : null)) : null;
-                          const effPnl = line && effCost != null && line.valueBase > 0 ? (line.pnlBase ?? line.valueBase - effCost) : null;
+                          const effPnl = line && effCost != null && line.valueBase > 0 && !(line.contributionReconciliation?.reviewBase??0) ? (line.pnlBase ?? line.valueBase - effCost) : null;
                           const effRet = effPnl != null && effCost && effCost > 0 ? (effPnl / effCost) * 100 : null;
                           const pnlGood = effPnl != null && effPnl >= 0;
                           const pnlBad = effPnl != null && effPnl < 0;
@@ -2285,6 +2297,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                               )}
                               {(a.accountType === 'robo' || a.accountType === 'cash') && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={() => openCostBasis()} />}
                               {line && <div className="small muted">{valuationLabel(line.provenance)}</div>}
+                              {!!line?.contributionReconciliation?.pendingBase&&<div className="small muted">+{formatMoney(line.contributionReconciliation.pendingBase,base)} unreconciled contribution (estimated cash)</div>}
+                              {!!line?.contributionReconciliation?.reviewBase&&<div className="small muted">Reconcile {formatMoney(line.contributionReconciliation.reviewBase,base)} before using P&L.</div>}
                               <div className="acc-value">
                                 {line && line.valueBase > 0 ? (
                                   <span className="val">
@@ -2487,7 +2501,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
           <div className="grid-2">
             <div>
               <h3 className="section-title" style={{ marginTop: 0 }}>Contributions</h3>
-              <ContributionPanel fx={live.fx} />
+              <ContributionPanel fx={live.fx} valuation={live.valuation} />
             </div>
             <div>
               <h3 className="section-title" style={{ marginTop: 0 }}>Auto-invest</h3>

@@ -597,6 +597,45 @@ describe('addContribution (real provider)', () => {
     await unmount();
   });
 
+  it('removes only the chosen contribution and reverses capital atomically, idempotently', async () => {
+    const {storeRef,unmount}=await unlockFreshVault('user-ai-delete-ci');
+    const accId=storeRef.current!.addAccount({platformName:'Synthetic',accountType:'robo',initialDepositBase:5000});
+    await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+    let first='',second='';
+    await act(async()=>{
+      first=storeRef.current!.addContribution({accountId:accId,amount:200,currency:'MYR',amountBase:200,fxRate:1,date:Date.now()});
+      second=storeRef.current!.addContribution({accountId:accId,amount:300,currency:'MYR',amountBase:300,fxRate:1,date:Date.now()});
+    });
+    await act(async()=>{storeRef.current!.deleteContribution(first);storeRef.current!.deleteContribution(first);});
+    expect(storeRef.current!.vault!.accounts.find(a=>a.id===accId)?.initialDepositBase).toBe(5300);
+    expect(storeRef.current!.vault!.contributions!.map(c=>c.id)).toEqual([second]);
+    await unmount();
+  });
+  it('does not subtract a historical contribution from a subsequently reset authoritative capital balance',async()=>{
+    const {storeRef,unmount}=await unlockFreshVault('user-ai-delete-reconciled');
+    const accId=storeRef.current!.addAccount({platformName:'Synthetic',accountType:'robo',initialDepositBase:5000});
+    await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+    let id='';
+    await act(async()=>{id=storeRef.current!.addContribution({accountId:accId,amount:200,currency:'MYR',amountBase:200,fxRate:1,date:Date.now()});});
+    await act(async()=>{storeRef.current!.updateAccount(accId,{initialDepositBase:6000});});
+    await act(async()=>{storeRef.current!.deleteContribution(id);});
+    expect(storeRef.current!.vault!.accounts.find(a=>a.id===accId)?.initialDepositBase).toBe(6000);
+    expect(storeRef.current!.vault!.contributions).toHaveLength(0);
+    await unmount();
+  });
+
+  it('can log history already included in an authoritative capital balance without adding or subtracting it again',async()=>{
+    const {storeRef,unmount}=await unlockFreshVault('user-ai-history-only');
+    const accId=storeRef.current!.addAccount({platformName:'Synthetic',accountType:'robo',initialDepositBase:5000});
+    await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+    let id='';
+    await act(async()=>{id=storeRef.current!.addContribution({accountId:accId,amount:200,currency:'MYR',amountBase:200,fxRate:1,date:Date.now(),capitalAlreadyIncluded:true,valuationIncluded:true});});
+    expect(storeRef.current!.vault!.accounts.find(a=>a.id===accId)?.initialDepositBase).toBe(5000);
+    expect(storeRef.current!.vault!.contributions!.length).toBe(1);
+    await act(async()=>{storeRef.current!.deleteContribution(id);});
+    expect(storeRef.current!.vault!.accounts.find(a=>a.id===accId)?.initialDepositBase).toBe(5000);
+    await unmount();
+  });
   it('zero amountBase is a safe no-op on capital but still logs the row', async () => {
     const { storeRef, unmount } = await unlockFreshVault('user-ai-zc');
     const accId = storeRef.current!.addAccount({ platformName: 'Z', accountType: 'cash' });

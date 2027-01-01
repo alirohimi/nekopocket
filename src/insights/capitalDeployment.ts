@@ -21,7 +21,9 @@ export function eligibleDeploymentHoldings(ctx:DeploymentContext) {
     if(valuation&&!value)return null;
     if(value?.statementValuationDate||value?.provenance.source==='broker-statement')statement=true;
     if(value?.provenance.stale||value?.provenance.source==='market-estimate')stale=true;
+    if((value?.contributionReconciliation?.reviewBase??0)>0)return null;
     const total=value?.valueBase??current?.valueBase;
+    const pending=value?.contributionReconciliation?.pendingBase??0;
     if(total==null||!Number.isFinite(total)||total<0)return null;
     if(!holdings.length){if(total>0)return null;continue;}
     if(!current||!Array.isArray(current.lines))return null;
@@ -35,8 +37,15 @@ export function eligibleDeploymentHoldings(ctx:DeploymentContext) {
     }
     const sum=raw.reduce((s,v)=>s+v,0);
     if(!Number.isFinite(sum)||(sum<=0&&total>0))return null;
-    const scale=sum>0?total/sum:0;
+    if(pending<0||pending>total+.005)return null;
+    const scale=sum>0?Math.max(0,total-pending)/sum:0;
     holdings.forEach((h,i)=>inputs.push({id:h.id,accountId:account.id,accountName:account.platformName,symbol:h.symbol,assetClass:h.assetClass,valueBase:raw[i]*scale,accountType:account.accountType,allocationPct:h.isAllocation?h.allocationPct:undefined}));
+    if(pending>0){
+      const id='pending-contribution:'+account.id;
+      if(ids.has(id)||(ctx.holdings??[]).some(h=>h.id===id))return null;
+      ids.add(id);
+      inputs.push({id,accountId:account.id,accountName:account.platformName,symbol:'Unreconciled contribution',assetClass:'cash',valueBase:pending,accountType:account.accountType,allocationPct:0,isPendingContribution:true});
+    }
   }
   return inputs.length&&inputs.some(h=>h.valueBase>0)?{inputs,stale,statement}:null;
 }
@@ -93,7 +102,7 @@ export function computeAccountAwareDeployment(holdings:DeploymentHoldingInput[],
     const group=groups.get(a.accountId)!;
     const configured=group.every(h=>h.allocationPct!=null&&Number.isFinite(h.allocationPct)&&h.allocationPct!>=0)
       &&group.some(h=>h.allocationPct!>0);
-    const mix=group.map(h=>configured?h.allocationPct!:h.valueBase);
+    const mix=group.map(h=>h.isPendingContribution?0:configured?h.allocationPct!:h.valueBase);
     const mixTotal=mix.reduce((s,v)=>s+v,0);
     if(!(mixTotal>0)&&addBase>0)return null;
     const sleeveDeposits=cents(mix.map(v=>mixTotal>0?addBase*v/mixTotal:0),addBase);

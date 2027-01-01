@@ -195,7 +195,7 @@ export function portfolioPnl(
   // manual initialDepositBase is missing but who received settled cycles.
   const capFromContribs = new Map<string, number>();
   for (const c of contributions ?? []) {
-    if (!Number.isFinite(c.amountBase)) continue;
+    if (!Number.isFinite(c.amountBase)||c.capitalAlreadyIncluded===true) continue;
     capFromContribs.set(c.accountId, (capFromContribs.get(c.accountId) ?? 0) + c.amountBase);
   }
 

@@ -15,6 +15,8 @@ export function ValuationDetails({ valuation, currency }: {
           <li key={row.account.id}>
             {row.account.platformName}: <strong>{formatMoney(row.valueBase, currency)}</strong>
             <span className="muted"> · {valuationLabel(row.provenance)}</span>
+            {!!row.contributionReconciliation?.pendingBase&&<span className="muted"> · {formatMoney(row.contributionReconciliation.pendingBase,currency)} unreconciled (estimated cash)</span>}
+            {!!row.contributionReconciliation?.reviewBase&&<span className="muted"> · {formatMoney(row.contributionReconciliation.reviewBase,currency)} needs broker reconciliation</span>}
           </li>
         ))}
       </ul>

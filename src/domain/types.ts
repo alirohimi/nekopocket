@@ -125,6 +125,11 @@ export interface InvestmentAccount {
    *  holdings' summed cost basis — matching what the user actually put in.
    *  Optional so old encrypted blobs heal cleanly. */
   initialDepositBase?: number;
+  /** Timestamp of an explicit absolute capital reset (not a contribution or quote). */
+  capitalBasisUpdatedAt?: number;
+  capitalBasisRevision?: number;
+  /** Last user edit of units/holding composition; quote refreshes do not set this. */
+  holdingsUnitsUpdatedAt?: number;
   /** Optional: the account's current value exactly as the broker displays it,
    *  in base currency (e.g. StashAway's "Current value" for this account).
    *  When set, P&L uses THIS value instead of the live-quote-derived value,
@@ -332,6 +337,13 @@ export interface Contribution {
   amountBase: number;     // base currency
   fxRate: number;
   date: number;           // epoch ms
+  /** Creation time, distinct from investment date (used for safe capital reversal). */
+  recordedAt?: number;
+  capitalBasisRevision?: number;
+  /** History-only: already included in the recorded absolute capital balance. */
+  capitalAlreadyIncluded?: boolean;
+  /** User explicitly verified the amount is included in tracked holdings/value. */
+  valuationIncluded?: boolean;
   note?: string;
 }
 

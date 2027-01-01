@@ -858,6 +858,7 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   let accountsDetail: CoachBrief['accountsDetail'] = [];
   let holdingsDetail: CoachBrief['holdingsDetail'] = [];
   let effectiveNetWorth: number | null = null;
+  let effectivePortfolioReturn: number|null|undefined;
   if (portfolio) {
     const effectiveRows = ctx.valuation?.accounts ?? portfolioPnl(portfolio, accounts, ctx.contributions ?? [], {
       now: nowMs,
@@ -870,6 +871,13 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
     effectiveNetWorth = ctx.valuation?.totalValueBase ?? effectiveRows
       .filter((l) => !l.account.isSubView)
       .reduce((s, l) => s + (Number.isFinite(l.valueBase) ? l.valueBase : 0), 0);
+    if(ctx.valuation){
+      const actual=ctx.valuation.accounts.filter(l=>!l.account.isSubView);
+      const capital=actual.filter(l=>l.capitalBase>0).reduce((n,l)=>n+l.capitalBase,0);
+      const gains=actual.filter(l=>l.capitalBase>0).reduce((n,l)=>n+(l.pnlBase??0),0);
+      if(actual.some(l=>(l.contributionReconciliation?.reviewBase??0)>0))effectivePortfolioReturn=null;
+      else if(capital>0)effectivePortfolioReturn=gains/capital*100;
+    }
     accountsDetail = effectiveRows.map((l) => ({
       id: l.account.id,
       platformName: l.account.platformName,
@@ -881,10 +889,10 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
       // Cost-basis return is the UI's primary per-account figure; fall back
       // to the capital-based return when no cost basis is recorded.
       returnPct:
-        l.costReturnPct != null && Number.isFinite(l.costReturnPct)
-          ? round(l.costReturnPct, 1)
-          : l.returnPct != null && Number.isFinite(l.returnPct)
-            ? round(l.returnPct, 1)
+        l.returnPct != null && Number.isFinite(l.returnPct)
+          ? round(l.returnPct, 1)
+          : l.costReturnPct != null && Number.isFinite(l.costReturnPct)
+            ? round(l.costReturnPct, 1)
             : null,
     }));
     const totalForWeight = portfolio.totalValueBase > 0 ? portfolio.totalValueBase : totalVal;
@@ -998,7 +1006,7 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   return {
     baseCurrency: prefs.baseCurrency,
     netWorthBase: round(effectiveNetWorth ?? portfolio?.totalValueBase ?? totalVal, 2),
-    portfolioReturnPct: portfolio?.totalReturnPct != null ? round(portfolio.totalReturnPct, 1) : null,
+    portfolioReturnPct: effectivePortfolioReturn!==undefined?(effectivePortfolioReturn===null?null:round(effectivePortfolioReturn,1)):portfolio?.totalReturnPct != null ? round(portfolio.totalReturnPct, 1) : null,
     allocationPct,
     topHolding: topH && totalVal > 0
       ? { symbol: topH.symbol, pct: round((topH.val / totalVal) * 100, 1) }
@@ -1179,7 +1187,7 @@ const INTENTS: Intent[] = [
         return `You don't have any holdings tracked yet, so your net worth is ${money(0, b.baseCurrency)}. Add a portfolio (Luno, IBKR, StashAway, or manual) under Portfolio and I'll start weighing it in.`;
       const ret =
         b.portfolioReturnPct != null
-          ? ` Since your average cost basis, that's ${b.portfolioReturnPct >= 0 ? '+' : ''}${b.portfolioReturnPct}% — the return you'd keep if markets froze today. The number that matters is your cost basis, not today's tick.`
+          ? ` Against your recorded basis, that's ${b.portfolioReturnPct >= 0 ? '+' : ''}${b.portfolioReturnPct}%  in the available valuation, which may include estimates.`
           : '';
       return `Your tracked portfolio is worth ${money(b.netWorthBase, b.baseCurrency)} across ${b.openAccounts.length || 'your'} account(s).${ret} I'd judge you by the pace, not the size: consistent contributions beat lump-sum luck.`;
     },

@@ -24,6 +24,8 @@ import { CURRENCIES, currencyInfo, formatMoney } from '../domain/enums';
 import { ThemedSelect } from '../components/ThemedSelect';
 import { dueAutoInvests, advanceNextDue, periodsBetween, autoInvestMonthlyTotal } from '../insights';
 import type { AutoInvest, AutoInvestPeriod, Contribution } from '../domain/types';
+import type {InvestmentValuation} from '../insights/portfolioStatementValue';
+import {capitalAfterContributionRemoval} from '../insights/contributionAccounting';
 
 const PERIODS: { v: AutoInvestPeriod; label: string }[] = [
   { v: 'weekly', label: 'Weekly' },
@@ -79,7 +81,7 @@ export function AutoInvestPanel({ fx }: { fx: RatesForBase | null }) {
     if (!Number.isFinite(amt) || amt <= 0) { toast('Enter a positive amount.', 'err'); return; }
     const cur = planCur || base;
     const rate = cur === base ? 1 : rateFor(cur);
-    if (!Number.isFinite(rate)) { toast(`No FX rate for ${cur} yet — try again in a moment.`, 'err'); return; }
+    if (!Number.isFinite(rate) || rate <= 0) { toast(`No FX rate for ${cur} yet — try again in a moment.`, 'err'); return; }
     let nextDue: number;
     if (planStart.trim()) {
       const ts = new Date(planStart + 'T00:00:00').getTime();
@@ -127,9 +129,11 @@ export function AutoInvestPanel({ fx }: { fx: RatesForBase | null }) {
     if (!Number.isFinite(amt) || amt <= 0) { toast('Enter a positive amount.', 'err'); return; }
     const cur = manCur || base;
     const rate = cur === base ? 1 : rateFor(cur);
-    if (!Number.isFinite(rate)) { toast(`No FX rate for ${cur} yet — try again in a moment.`, 'err'); return; }
+    if (!Number.isFinite(rate) || rate <= 0) { toast(`No FX rate for ${cur} yet — try again in a moment.`, 'err'); return; }
     const dateMs = manDate.trim() ? new Date(manDate + 'T00:00:00').getTime() : Date.now();
     const when = Number.isFinite(dateMs) ? dateMs : Date.now();
+    if(when>Date.now()){toast('Log only money already invested. Pick today or an earlier date.', 'err');return;}
+    if(!Number.isFinite(amt*rate)||amt*rate<0.01){toast('Amount in base currency is invalid.', 'err');return;}
     store.addContribution({
       accountId: acc.id,
       amount: amt,
@@ -139,7 +143,7 @@ export function AutoInvestPanel({ fx }: { fx: RatesForBase | null }) {
       date: when,
       note: manNote.trim() || 'Contribution',
     });
-    toast(`Logged ${formatMoney(amt, cur)} → ${acc.platformName} on ${new Date(when).toLocaleDateString()}. P&L updated.`);
+    toast(`Logged ${formatMoney(amt, cur)} → ${acc.platformName} on ${new Date(when).toLocaleDateString()}. Reconcile against your broker value.`);
     setManAmt(''); setManNote('');
   };
 
@@ -274,7 +278,7 @@ export function AutoInvestPanel({ fx }: { fx: RatesForBase | null }) {
 // keeps the profit/loss number honest. Replaces the auto-settle flow: the
 // client logs each investment themselves.
 // ============================================================================
-export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
+export function ContributionPanel({ fx,valuation }: { fx: RatesForBase | null;valuation?:InvestmentValuation|null }) {
   const store = useVaultStore();
   const { toast } = useToast();
   const { vault } = store;
@@ -284,6 +288,7 @@ export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
   const [manCur, setManCur] = useState('');
   const [manDate, setManDate] = useState('');
   const [manNote, setManNote] = useState('');
+  const [alreadyCapital, setAlreadyCapital]=useState(false);
 
   if (!vault) return null;
   const base = vault.prefs.baseCurrency;
@@ -303,9 +308,11 @@ export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
     if (!Number.isFinite(amt) || amt <= 0) { toast('Enter a positive amount.', 'err'); return; }
     const cur = manCur || base;
     const rate = cur === base ? 1 : rateFor(cur);
-    if (!Number.isFinite(rate)) { toast(`No FX rate for ${cur} yet — try again in a moment.`, 'err'); return; }
+    if (!Number.isFinite(rate) || rate <= 0) { toast(`No FX rate for ${cur} yet — try again in a moment.`, 'err'); return; }
     const dateMs = manDate.trim() ? new Date(manDate + 'T00:00:00').getTime() : Date.now();
     const when = Number.isFinite(dateMs) ? dateMs : Date.now();
+    if(when>Date.now()){toast('Log only money already invested. Pick today or an earlier date.', 'err');return;}
+    if(!Number.isFinite(amt*rate)||amt*rate<0.01){toast('Amount in base currency is invalid.', 'err');return;}
     store.addContribution({
       accountId: acc.id,
       amount: amt,
@@ -314,9 +321,10 @@ export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
       fxRate: rate,
       date: when,
       note: manNote.trim() || 'Contribution',
+      ...(alreadyCapital&&(acc.initialDepositBase??0)>0?{capitalAlreadyIncluded:true}:{})
     });
-    toast(`Logged ${formatMoney(amt, cur)} → ${acc.platformName} on ${new Date(when).toLocaleDateString()}. P&L updated.`);
-    setManAmt(''); setManNote('');
+    toast(`Logged ${formatMoney(amt, cur)} → ${acc.platformName} on ${new Date(when).toLocaleDateString()}. Reconcile against your broker value.`);
+    setManAmt(''); setManNote('');setAlreadyCapital(false);
   };
 
   const accSel = (value: string, onChange: (v: string) => void, label: string) => (
@@ -356,12 +364,11 @@ export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
 
       <div className="small muted" style={{ marginBottom: 10 }}>
         Log the money you actually put into each portfolio — pick the account, amount,
-        currency and the date it was invested. Each entry grows invested capital, so
-        P&L always measures against what you really put in.
+        currency and investment date. The deposit increases capital immediately. Until reflected in your broker balance, it is shown as unreconciled, not a market gain or loss.
       </div>
 
       <div className="cols">
-        {accSel(manAcc, setManAcc, 'Account / portfolio')}
+        {accSel(manAcc, v=>{setManAcc(v);setAlreadyCapital(false);}, 'Account / portfolio')}
         <label className="field"><span>Amount</span>
           <input type="number" inputMode="decimal" value={manAmt} onChange={(e) => setManAmt(e.target.value)} placeholder="1000" />
         </label>
@@ -369,12 +376,16 @@ export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
           {curSel(manCur || base, setManCur)}
         </label>
         <label className="field"><span>Investment date</span>
-          <input type="date" value={manDate} onChange={(e) => setManDate(e.target.value)} />
+          <input type="date" value={manDate} onChange={(e) => setManDate(e.target.value)} style={{minWidth:0,maxWidth:'100%'}} />
         </label>
         <label className="field"><span>Note (optional)</span>
           <input value={manNote} onChange={(e) => setManNote(e.target.value)} placeholder="Q3 top-up" />
         </label>
       </div>
+      {(accounts.find(a=>a.id===manAcc)?.initialDepositBase??0)>0&&<label className="small muted" style={{display:'flex',alignItems:'center',gap:8,marginTop:8}}>
+        <input type="checkbox" checked={alreadyCapital} onChange={e=>setAlreadyCapital(e.target.checked)} style={{width:18,height:18,minHeight:18,flexShrink:0}} />
+        Already included in total invested (log history only)
+      </label>}
       <button className="btn sm" style={{ width: '100%', marginTop: 12 }} onClick={addManual}>
         <IPlus size={16} /> Log contribution
       </button>
@@ -391,29 +402,28 @@ export function ContributionPanel({ fx }: { fx: RatesForBase | null }) {
                   <div className="small" style={{ fontWeight: 650, marginBottom: 4 }}>
                     {a.platformName} · {rows.length} contribution{rows.length === 1 ? '' : 's'} · {formatMoney(sum, base)} invested
                   </div>
-                  {rows.slice(0, 10).map((c) => (
-                    <div className="item" key={c.id} style={{ padding: '8px 12px' }}>
+                  {rows.slice(0, 10).map((c) => {
+                    const status=valuation?.accounts.find(v=>v.account.id===a.id)?.contributionReconciliation?.statuses[c.id];
+                    return <div className="item" key={c.id} style={{ padding: '8px 12px',flexWrap:'wrap' }}>
                       <div className="grow">
                         <div className="meta">
-                          {new Date(c.date).toLocaleDateString()} · {c.note ?? (c.planId ? 'plan' : 'manual')}
+                          {new Date(c.date).toLocaleDateString()} · {c.note ?? (c.planId ? 'plan' : 'manual')}{c.capitalAlreadyIncluded?' · History only':''}
                         </div>
+                        {status&&<div className="small muted">{status==='covered'?'Reflected in valuation':status==='pending-estimate'?'Unreconciled · included as estimated cash':'Awaiting broker reconciliation'}</div>}
+                        {status&&status!=='covered'&&<button type="button" title="Use only after updating and confirming the broker balance or holdings include this contribution" className="btn ghost sm" onClick={()=>{store.setContributionValuationIncluded(c.id,true);toast('Marked reflected. Confirm the deposit is already in your broker balance or holdings.');}}>Mark reflected</button>}
+                        {c.valuationIncluded===true&&<button type="button" className="btn ghost sm" onClick={()=>store.setContributionValuationIncluded(c.id,false)}>Undo reconciliation</button>}
                       </div>
                       <div className="amt">{formatMoney(c.amountBase, base)}</div>
                       <DelButton
                         label={`Remove contribution ${c.id}`}
                         onConfirm={() => {
-                          const acc = accounts.find((x) => x.id === c.accountId);
-                          if (acc && acc.initialDepositBase != null) {
-                            store.updateAccount(c.accountId, {
-                              initialDepositBase: Math.max(0, acc.initialDepositBase - c.amountBase),
-                            });
-                          }
+                          const nextCapital=capitalAfterContributionRemoval(a,c);
                           store.deleteContribution(c.id);
-                          toast('Contribution removed; capital adjusted.');
+                          toast(nextCapital!==a.initialDepositBase?'Contribution removed; capital adjusted.':'Contribution removed; existing capital basis preserved.');
                         }}
                       />
-                    </div>
-                  ))}
+                    </div>;
+                  })}
                 </div>
               );
             })}
