@@ -1,4 +1,4 @@
-import { computeCapitalDeployment, type DeploymentHoldingInput } from '../insights/rebalance';
+import { computeAccountAwareDeployment, eligibleDeploymentHoldings } from '../insights/capitalDeployment';
 import { FAMED_STRATEGIES } from '../domain/types';
 import { formatMoney } from '../domain/enums';
 import type { CoachContext } from './coach';
@@ -134,37 +134,8 @@ function rounded(values:number[],total:number):number[]{
   return floors.map(v=>v/100);
 }
 export function eligibleInvestmentHoldings(ctx:CoachContext){
-  const portfolio=ctx.portfolio,base=ctx.prefs.baseCurrency;
-  if(!portfolio||portfolio.baseCurrency!==base||!Array.isArray(portfolio.byAccount))return null;
-  const excluded=new Set((ctx.emergency?.items??[]).filter(item=>item.kind==='account'&&item.accountId).map(item=>item.accountId));
-  const inputs:DeploymentHoldingInput[]=[];
-  let stale=portfolio.staleQuoteCount>0,statement=false;
-  const ids=new Set<string>();
-  for(const account of ctx.accounts??[]){
-    if(account.isSubView||account.accountType==='cash'||excluded.has(account.id))continue;
-    const holdings=(ctx.holdings??[]).filter(h=>h.accountId===account.id);
-    const current=portfolio.byAccount.find(row=>row.account.id===account.id);
-    const value=ctx.valuation?.accounts.find(row=>row.account.id===account.id);
-    const overlay=!!value?.statementValuationDate||value?.provenance.source==='broker-statement';
-    if(overlay)statement=true;
-    if(value?.provenance.stale)stale=true;
-    const total=overlay?ctx.baselinePnl?.accounts.find(row=>row.account.id===account.id)?.valueBase:value?.valueBase??current?.valueBase;
-    if(!holdings.length){if((total??0)>0)return null;continue;}
-    if(!current||!Array.isArray(current.lines))return null;
-    const raw:number[]=[];
-    for(const h of holdings){
-      if(!h.id||ids.has(h.id))return null;
-      ids.add(h.id);
-      const line=current.lines.find(row=>row.holding.id===h.id);
-      if(!line||!line.ok||!Number.isFinite(line.valueBase)||line.valueBase<0)return null;
-      raw.push(line.valueBase);
-    }
-    const sum=raw.reduce((s,v)=>s+v,0);
-    if(!Number.isFinite(sum)||!(sum>0)||(overlay&&total==null)||(total!=null&&(!Number.isFinite(total)||total<0)))return null;
-    const scale=total!=null&&total>0?total/sum:1;
-    holdings.forEach((h,i)=>inputs.push({id:h.id,accountId:account.id,accountName:safe(account.platformName),symbol:safe(h.symbol),assetClass:h.assetClass,valueBase:raw[i]*scale}));
-  }
-  return inputs.length&&inputs.some(h=>h.valueBase>0)?{inputs,stale,statement}:null;
+  const data=eligibleDeploymentHoldings(ctx);
+  return data ? {...data,inputs:data.inputs.map(h=>({...h,accountName:safe(h.accountName),symbol:safe(h.symbol)}))} : null;
 }
 export function answerCapitalDeployment(req:Request,ctx:CoachContext):string{
  let budget:EntryBudget|undefined;
@@ -205,9 +176,29 @@ function renderCapitalDeployment(req:Request,ctx:CoachContext,onBudget:(budget:E
   if(!entries.length||entries.some(([k,v])=>!Object.prototype.hasOwnProperty.call(labels,k)||!Number.isFinite(v)||v<0)||!entries.some(([,v])=>v>0))return id?'Target alokasi portofoliomu belum lengkap. Pilih strategi atau atur target di Investments → Target Strategy dulu supaya aku bisa membagi deposit berdasarkan portofoliomu.':'Your portfolio allocation target is not set or is incomplete. Choose a strategy or set your targets in Investments → Target Strategy, then I can split the deposit using your own portfolio.';
   const eligibleHoldings=eligibleInvestmentHoldings(ctx);
   if(!eligibleHoldings)return id?'Valuasi posisi portofolio yang memenuhi syarat belum lengkap. Periksa holdings dan nilainya terlebih dahulu; aku tidak akan menebak pembagian deposit.':'The valuation of your eligible holdings is unavailable or incomplete. Review your holdings and values first; I won’t guess a deposit split.';
-  const plan=computeCapitalDeployment(eligibleHoldings.inputs,Object.fromEntries(entries),amount);
+  const plan=computeAccountAwareDeployment(eligibleHoldings.inputs,Object.fromEntries(entries),amount);
   if(!plan||!Number.isFinite(plan.totalCurrentBase)||!Number.isFinite(plan.totalPostBase))return id?'Rencana deposit belum dapat dihitung.':'The deposit plan could not be calculated.';
   const money=(n:number)=>formatMoney(n,base,{locale:id?'id-ID':'en-US'}),pct=(n:number)=>n.toFixed(1)+'%';
+  if(plan.mode==='account'){
+    const deposits=rounded(plan.byAccount.map(a=>a.addBase),amount);
+    const first=plan.byAccount.findIndex(a=>a.addBase>0);
+    const rows=plan.byAccount.map((a,i)=>`| ${safe(a.accountName)} | ${money(a.currentBase)} (${pct(a.currentPct)}) | ${pct(a.targetPct??0)} | **${money(deposits[i])}** | ${pct(a.postPct)} |`);
+    let bitcoin=0,crypto=0,hasBitcoin=false,hasCrypto=false;
+    plan.byAccount.forEach((a,i)=>{
+      const shares=rounded(a.items.map(h=>h.addBase),deposits[i]);
+      a.items.forEach((h,j)=>{
+        if(h.bucketKey==='crypto'){
+          hasCrypto=true;crypto+=shares[j];
+          if(a.items.every(it=>it.bucketKey==='crypto'&&/^(?:BTC|BITCOIN)(?:[-/ ]?(?:MYR|USD|USDT|USDC|IDR|SGD|EUR))?$/i.test(it.symbol.trim()))){hasBitcoin=true;bitcoin+=shares[j];}
+        }
+      });
+    });
+    onBudget({currency:base,bitcoin:hasBitcoin?bitcoin:null,crypto:hasCrypto?crypto:null});
+    return (first>=0?(id?`Alokasi deposit ${money(amount)} berdasarkan saldo platform yang tercatat:`:`Your ${money(amount)} contribution using recorded platform balances:`):'')+
+      '\n\n'+(id?'| Platform | Saat ini | Target | Deposit | Setelah |':'| Platform | Current | Target | Deposit | After |')+'\n| --- | ---: | ---: | ---: | ---: |\n'+rows.join('\n')+
+      `\n| **Total** | ${money(plan.totalCurrentBase)} | 100% | **${money(amount)}** | 100% |`+
+      '\n\n'+(id?`Nilai investasi tercatat: **${money(plan.totalCurrentBase)}**. Portofolio kelolaan dihitung sebagai satu tujuan deposit; pembagian internal hanya estimasi, bukan instruksi pembelian per aset. Dana darurat tidak dihitung. Nilai dapat berasal dari laporan, input manual, atau estimasi pasar. Tidak ada transaksi yang dilakukan.`:`Recorded investment value: **${money(plan.totalCurrentBase)}**. A managed portfolio is one deposit destination; its internal allocation is an estimate, not individual orders. Emergency reserves are excluded. Balances may be statement, manual or market estimates. No transactions are placed.`)+fxNote;
+  }
   const deposits=rounded(plan.buckets.map(b=>b.addBase),amount);
   const name=chosen==='custom'||!chosen?(id?'Target pribadi':'Your custom targets'):strategy?.name??(id?'Target tersimpan':'Saved targets');
   const ranked=plan.buckets.map((b,i)=>({b,deposit:deposits[i]})).filter(x=>x.deposit>0).sort((x,y)=>y.deposit-x.deposit);

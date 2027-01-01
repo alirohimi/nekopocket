@@ -1,3 +1,4 @@
+import { computeAccountAwareDeployment, eligibleDeploymentHoldings } from '../insights/capitalDeployment';
 // ============================================================================
 // Investments — Executive Portfolio Allocation, Rebalancer & Account CRUD.
 // Clean 4-KPI header, Capital Rebalancer simulator, interactive Donut/Pie +
@@ -24,7 +25,7 @@ import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
-import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, predictedBrokerValueBase } from '../insights';
+import { computeEmergency, effectiveAssetClass, predictedBrokerValueBase } from '../insights';
 import { recordAutoTrackSample, calibrationSanity, autoTrackDrift } from '../insights/autotrack';
 import { isMarketQuote, calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
 import { parseBrokerScreenshot, type ParsedBrokerAccountRow } from '../ai/brokerSync';
@@ -144,7 +145,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const [newCapitalStr, setNewCapitalStr] = useState('5000');
   const newCapitalBase = useMemo(() => {
     const n = parseFloat(newCapitalStr);
-    return Number.isFinite(n) && n > 0 ? n : 0;
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
   }, [newCapitalStr]);
 
   // ---- Account + Holding form state ----
@@ -355,47 +356,14 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     return activeStrategyMeta ? { ...activeStrategyMeta.allocation } : {};
   }, [activeStrategyKey, activeStrategyMeta, vault.prefs.targetAllocation]);
 
-  // Multi-asset fresh-capital rebalancer aligned with Target Strategy (e.g. 80/15/5 across CSPX, GLD, BTC)
-  const rebalancerPlan = useMemo(() => {
-    if (investRows.length === 0) return null;
-    const inputs: Array<{
-      id: string;
-      accountId: string;
-      accountName: string;
-      symbol: string;
-      assetClass: string;
-      valueBase: number;
-    }> = [];
-    for (const r of investRows) {
-      const accHoldings = vault.holdings.filter((h) => h.accountId === r.account.id);
-      if (accHoldings.length === 0) continue;
-      const line = accLines.get(r.account.id);
-      const rawPerHolding = accHoldings.map((h) => {
-        const found = line?.lines.find((x) => x.holding.id === h.id);
-        if (found) return found.ok ? found.valueBase : 0;
-        const q = live.quotes[h.symbol];
-        const rBase = live.fx ? fxService.toBase(1, h.holdingCurrency, live.fx) : (h.holdingCurrency === base ? 1 : 0);
-        const res = valueInBase(h, q, base, (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0) || rBase);
-        return res.ok ? res.valueBase : 0;
-      });
-      const rawSum = rawPerHolding.reduce((s, v) => s + v, 0);
-      // A statement value is an account total, not a price for the old
-      // allocation sleeves. Leave the holding-based simulator unchanged.
-      const legacyValue = (r.statementValuationDate || r.provenance.source === 'broker-statement') ? (pnl?.accounts.find(x => x.account.id === r.account.id)?.valueBase ?? 0) : r.valueBase;
-      const scale = rawSum > 0 && legacyValue > 0 ? legacyValue / rawSum : 1;
-      accHoldings.forEach((h, i) => {
-        inputs.push({
-          id: h.id,
-          accountId: r.account.id,
-          accountName: r.account.platformName,
-          symbol: h.symbol,
-          assetClass: h.assetClass,
-          valueBase: rawPerHolding[i] * scale,
-        });
-      });
-    }
-    return computeCapitalDeployment(inputs, activeTargetWeights, newCapitalBase);
-  }, [investRows, vault.holdings, accLines, live.quotes, live.fx, base, activeTargetWeights, newCapitalBase, pnl]);
+  // Both Portfolio and Neko chat use the same selected account valuation and planner.
+  const deploymentInputs = useMemo(() => eligibleDeploymentHoldings({
+    portfolio: live.portfolio, valuation: live.valuation, prefs: vault.prefs,
+    accounts: vault.accounts, holdings: vault.holdings, emergency: vault.emergency,
+  }), [live.portfolio, live.valuation, vault.prefs, vault.accounts, vault.holdings, vault.emergency]);
+  const rebalancerPlan = useMemo(() => deploymentInputs
+    ? computeAccountAwareDeployment(deploymentInputs.inputs, activeTargetWeights, newCapitalBase)
+    : null, [deploymentInputs, activeTargetWeights, newCapitalBase]);
 
   const deployDeltaFor = (accId: string): number => {
     if (!deployEnabled || !rebalancerPlan) return 0;
@@ -446,6 +414,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
 
   // Allocation-aware holding value lookup (respects StashAway calibrated sleeves).
   const holdingValueBase = (h: InvestmentHolding): number => {
+    const projected = deployEnabled && rebalancerPlan ? deploymentInputs?.inputs.find(row => row.id === h.id) : undefined;
+    if (projected) return projected.valueBase;
     const accLine = accLines.get(h.accountId);
     const found = accLine?.lines.find((l) => l.holding.id === h.id);
     if (found) return found.ok ? found.valueBase : 0;
@@ -483,7 +453,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     };
     return { total, pct, byCls };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan, activeTargetWeights]);
+  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan, activeTargetWeights, deploymentInputs]);
 
   const pieSlices = useMemo<PieSlice[]>(() => {
     if (activePie === 'account') {
@@ -528,7 +498,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
         sub: v.sub,
       }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePie, excludeReserve, visibleAccountRows, emergencyAccountIds, subViewAccountIds, vault.holdings, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan]);
+  }, [activePie, excludeReserve, visibleAccountRows, emergencyAccountIds, subViewAccountIds, vault.holdings, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan, deploymentInputs]);
 
   const totalPieValue = useMemo(() => pieSlices.reduce((s, x) => s + x.valueBase, 0), [pieSlices]);
 
@@ -1718,7 +1688,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                   <input
                     type="number"
                     min={0}
-                    step={100}
+                    max={1e12}
+                    step={0.01}
                     value={newCapitalStr}
                     onChange={(e) => setNewCapitalStr(e.target.value)}
                     aria-label="New capital to deploy"
@@ -1751,8 +1722,11 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                 </div>
 
                 {rebalancerPlan && rebalancerPlan.buckets.length > 0 && (
-                  <div className="subpanel" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <span className="small muted" style={{ fontWeight: 700 }}>ALLOCATION PLAN BY TARGET CLASS</span>
+                  <details className="subpanel" open={rebalancerPlan.mode === 'class' ? true : undefined}>
+                    <summary className="small" style={{fontWeight:700,cursor:'pointer'}}>{rebalancerPlan.mode === 'account' ? 'Estimated asset mix (optional)' : 'Allocation plan by target class'}</summary>
+                  <div style={{ padding: '12px 0 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <span className="small muted" style={{ fontWeight: 700 }}>{rebalancerPlan.mode === 'account' ? 'ESTIMATED ASSET MIX AFTER DEPOSIT' : 'ALLOCATION PLAN BY TARGET CLASS'}</span>
+                    {rebalancerPlan.mode === 'account' && <span className="small muted">Deposits are planned by account. Internal holdings are estimated; the managed portfolio determines actual purchases.</span>}
                     {rebalancerPlan.buckets.map((b, i) => {
                       const col = BUCKET_PALETTE[i % BUCKET_PALETTE.length];
                       const syms = b.holdings.map((h) => h.symbol).filter((v, idx, arr) => arr.indexOf(v) === idx);
@@ -1783,11 +1757,13 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                       );
                     })}
                   </div>
+                  </details>
                 )}
               </div>
 
               {rebalancerPlan ? (
                 <div className="grid-2" style={{ alignContent: 'start' }}>
+                  <div className="small muted" style={{gridColumn:'1 / -1'}}>{rebalancerPlan.mode === 'account' ? 'Deposit plan · recorded account balances (statement, manual or market estimate)' : 'Asset-class plan · check managed portfolio purchase weights before depositing'}</div>
                   {rebalancerPlan.byAccount.map((acc, idx) => {
                     const accentCol = idx === 0 ? 'var(--accent)' : idx === 1 ? 'var(--warn)' : 'var(--good)';
                     const softBg = idx === 0 ? 'var(--accent-soft)' : idx === 1 ? 'var(--warn-soft)' : 'var(--surface-2)';
@@ -1814,11 +1790,14 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                         </div>
                         {activeItems.length > 0 && (
                           <div className="small" style={{ marginTop: 6, color: 'var(--text-2)', lineHeight: 1.4 }}>
-                            {activeItems.map((it) => `${it.symbol}: ${fmtDisplay(it.addBase)}`).join(' · ')}
+                            {rebalancerPlan.mode === 'account' ? 'Estimated internal mix: ' : ''}{activeItems.map((it) => `${it.symbol}: ${fmtDisplay(it.addBase)}`).join(' · ')}
                           </div>
                         )}
                         <div className="small muted" style={{ marginTop: 4 }}>
-                          New Value: {fmtDisplay(acc.postBase)} ({acc.postPct.toFixed(1)}%)
+                          Current balance: {fmtDisplay(acc.currentBase)}
+                        </div>
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          New Value: {fmtDisplay(acc.postBase)} ({acc.postPct.toFixed(1)}%){acc.targetPct != null && ` · Target ${acc.targetPct.toFixed(1)}%`}
                         </div>
                       </div>
                     );
@@ -1851,7 +1830,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
               ) : (
                 <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>
                   <div className="small muted" style={{ textAlign: 'center' }}>
-                    {activeStrategyKey === 'custom'
+                    {!deploymentInputs ? 'Account valuations are missing or incomplete. Refresh or update your balances and holdings before calculating the deposit.' : activeStrategyKey === 'custom'
                       ? 'Set your weights under Portfolio tools → Target allocation (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
                       : 'Select a target strategy preset on the left to calculate your deposit split.'}
                   </div>

@@ -140,6 +140,8 @@ export interface DeploymentHoldingInput {
   symbol: string;
   assetClass: string;
   valueBase: number;
+  accountType?: string;
+  allocationPct?: number;
 }
 
 export interface CapitalDeploymentBucket {
@@ -171,6 +173,7 @@ export interface CapitalDeploymentAccount {
   postBase: number;
   currentPct: number;
   postPct: number;
+  targetPct?: number;
   items: Array<{
     holdingId: string;
     symbol: string;
@@ -210,7 +213,7 @@ export function effectiveAssetClass(symbol: string, assetClass: string): string 
   return assetClass;
 }
 
-function resolveTargetBucketKey(assetClass: string, targetKeys: string[]): string | null {
+export function resolveTargetBucketKey(assetClass: string, targetKeys: string[]): string | null {
   if (targetKeys.includes(assetClass)) return assetClass;
   if (EQUITY_CLASSES.has(assetClass)) {
     if (targetKeys.includes('equity')) return 'equity';
