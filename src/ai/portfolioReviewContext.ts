@@ -1,3 +1,4 @@
+import {boundedCoachHistory} from './privateThread';
 // Scope ("my investments") is separate from purpose ("review", "stress", "add
 // money"). A clarification fills a missing slot; it must not invent a new task.
 type Turn={role:string;text:string};
@@ -61,7 +62,7 @@ function advance(q:string,prior:Frame|null):Frame|null{
 }
 export function resolvePortfolioReviewFrame(q:string,history:readonly Turn[]):PortfolioReviewFrame|null{
  let prior:Frame|null=null;
- for(const t of history.filter(t=>t.role==='user').slice(-12))prior=advance(t.text,prior);
+ for(const t of boundedCoachHistory(history).filter(t=>t.role==='user'))prior=advance(t.text,prior);
  const current=advance(q,prior);
  if(current?.scope!=='investments')return null;
  if(current.response==='recommendations'||current.purpose==='resilience')return current;

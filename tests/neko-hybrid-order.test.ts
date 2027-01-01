@@ -26,3 +26,14 @@ describe('private authoritative order artifact',()=>{
   expect(calculateOrderArtifact({...route.plan,orderBudget:undefined},evidence)?.rows.every(r=>r.budget===null)).toBe(true);
  });
 });
+
+it('keeps the verified order across a failed instruction or explanation response, never a new price request',()=>{
+ const a=calculateOrderArtifact(route.plan,evidence)!;
+ const h=[{role:'user',text:q},{role:'coach',source:'rules',text:'Order plan',orderArtifact:a}];
+ const recover=[...h,{role:'user',text:'How do I input each one on Hata?'},{role:'coach',source:'system',text:'Which part are you referring to?'}];
+ expect(findActiveOrderArtifact(recover)?.rows).toEqual(a.rows);
+ expect(findActiveOrderArtifact([...recover,{role:'user',text:'Why those prices?'},{role:'coach',source:'system',text:'Try again.'}])?.rows).toEqual(a.rows);
+ for(const text of ['What is BTC price now?','I want to buy BTC for 3000 MYR at a new limit price','What did I spend this week?','How do I buy ETH instead?']){
+  expect(findActiveOrderArtifact([...recover,{role:'user',text},{role:'coach',source:'system',text:'Try again.'}])).toBeNull();
+ }
+});

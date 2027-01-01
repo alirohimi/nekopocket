@@ -295,15 +295,16 @@ describe('allocation refinement is a private continuation, not a new question',(
  const anchor='I have 4k myr to invest, how to distribute?';
  function allocationFixture(){
   const ctx=fixture();
-  ctx.valuation!.accounts[0].valueBase=50866.76;
-  ctx.valuation!.accounts[1].valueBase=7338.38;
+  // Synthetic account balances preserve the rounding edge case without recording private balances.
+  ctx.valuation!.accounts[0].valueBase=59366.76;
+  ctx.valuation!.accounts[1].valueBase=8838.38;
   return ctx;
  }
  const history=()=>[{role:'user',text:anchor},{role:'coach',text:answerVaultQuestion(anchor,allocationFixture(),now)!}];
  it.each(['Please round up/down the value','Round it off','Can you give me round numbers?','Make the amounts easier to transfer','Tolong bulatkan nominalnya'])('rounds previous amounts and preserves the total: %s',q=>{
   const r=local(q,history(),allocationFixture());
-  expect(r.route.kind).toBe('local');expect(r.answer).toMatch(/2[,.]000[,.]00/);expect(r.answer).toMatch(/4[,.]000[,.]00/);
-  expect(r.answer).not.toMatch(/2,007\.61|1,992\.39|Which part/);
+  expect(r.route.kind).toBe('local');expect(r.answer).toMatch(/2[,.]008[,.]00/);expect(r.answer).toMatch(/4[,.]000[,.]00/);
+  expect(r.answer).toMatch(/1[,.]992[,.]00/);expect(r.answer).not.toMatch(/Which part/);
  });
  it('honors an explicit increment rather than treating it as new capital',()=>{
   const r=local('Round to nearest 10',history(),allocationFixture());
@@ -316,7 +317,7 @@ describe('allocation refinement is a private continuation, not a new question',(
  it('retains the rounded BTC contribution for entry guidance',()=>{
   const h=[...history(),{role:'user',text:'Please round up/down the value'},{role:'coach',text:'Rounded plan'}];
   const req=capitalDeploymentRequest('What buy limit should I set for BTC?',h);
-  expect(req?.amount).toBe(4000);expect(deploymentMarketBudget(req!,allocationFixture())?.bitcoin).toBe(2000);
+  expect(req?.amount).toBe(4000);expect(deploymentMarketBudget(req!,allocationFixture())?.bitcoin).toBe(1992);
  });
  it('rounds the exact previous local plan, even if current valuations change',()=>{
   const ctx=allocationFixture();
@@ -324,19 +325,63 @@ describe('allocation refinement is a private continuation, not a new question',(
   const answer=answerVaultQuestion(anchor,ctx,now,[],a=>{artifact=a;})!;
   expect(artifact).toBeDefined();
   const h=[{role:'user',text:anchor},{role:'coach',text:answer,source:'rules',capitalArtifact:artifact}];
-  ctx.valuation!.accounts[1].valueBase=9500;
+  ctx.valuation!.accounts[1].valueBase=11000;
   const r=local('Please round up/down the value',h,ctx);
-  expect(r.route.kind).toBe('local');expect(r.answer).toContain('2,000.00');expect(r.answer).toContain('previous');
+  expect(r.route.kind).toBe('local');expect(r.answer).toContain('2,008.00');expect(r.answer).toContain('previous');
   expect(r.answer).not.toContain('current recorded balances');
  });
  it('recovers the exact old rule-generated account table from an existing chat after upgrade',()=>{
   const ctx=allocationFixture();
   const text=answerVaultQuestion(anchor,ctx,now)!;
   const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules'}];
-  ctx.valuation!.accounts[1].valueBase=9500;
-  expect(local('Please round up/down the value',h,ctx).answer).toContain('2,000.00');
+  ctx.valuation!.accounts[1].valueBase=11000;
+  expect(local('Please round up/down the value',h,ctx).answer).toContain('2,008.00');
   const cloud=[{role:'user',text:anchor},{role:'coach',text,source:'system'}];
-  expect(local('Please round up/down the value',cloud,ctx).answer).toContain('3,800.00');
+  expect(local('Please round up/down the value',cloud,ctx).answer).toContain('3,845.00');
+ });
+ it('uses the actual original suggestion across a failed clarification and another retry',()=>{
+  const context=allocationFixture();
+  const text=answerVaultQuestion(anchor,context,now)!;
+  const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules'},
+    {role:'user',text:'Please round up/down the value'},{role:'coach',text:'Which part are you referring to? Tell me the topic so I can pick up without guessing.',source:'system'}];
+  context.valuation!.accounts[1].valueBase=11000;
+  const r=local('Please round up/down the value',h,context);
+  expect(r.route.kind).toBe('local');
+  expect(r.answer).toMatch(/2,007\.61.*2,008\.00/);
+  expect(r.answer).toMatch(/1,992\.39.*1,992\.00/);
+  expect(r.answer).toContain('4,000.00');expect(r.answer).not.toContain('3,845');
+ });
+ it('does not use an earlier suggestion when a new plan with the same budget failed',()=>{
+  const context=allocationFixture();
+  const text=answerVaultQuestion(anchor,context,now)!;
+  const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules'},
+    {role:'user',text:anchor},{role:'coach',text:'Unable to calculate',source:'system'}];
+  context.valuation!.accounts[1].valueBase=11000;
+  const r=local('Round the amounts',h,context);
+  expect(r.answer).toContain('3,845.00');expect(r.answer).not.toContain('2,008.00');
+ });
+ it('keeps a verified suggestion through long active threads and repeated follow-ups',()=>{
+  const context=allocationFixture();
+  const text=answerVaultQuestion(anchor,context,now)!;
+  const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules'}];
+  for(let i=0;i<16;i++)h.push({role:'user',text:'Round to nearest 10'},{role:'coach',text:'Which part are you referring to?',source:'system'});
+  context.valuation!.accounts[1].valueBase=11000;
+  const r=local('Just give me the amounts',h,context);
+  expect(r.route.kind).toBe('local');expect(r.answer).toContain('2,010.00');expect(r.answer).toContain('1,990.00');
+ });
+ it.each(['Round the amounts you suggested','Round based on your suggestion','Round the values based on the previous recommendation','What should I do now?','So how?','How much for each?'])('handles a related follow-up without a generic clarification: %s',q=>{
+  const r=local(q,history(),allocationFixture());expect(r.route.kind).toBe('local');expect(r.answer).toContain('4,000.00');
+ });
+ it('uses the rounded original BTC-only account amount for a later entry plan in migrated chats',()=>{
+  const ctx=allocationFixture();
+  const text=answerVaultQuestion(anchor,ctx,now)!;
+  const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules'},{role:'user',text:'Please round up/down the value'},{role:'coach',text:'Which part?',source:'system'}];
+  ctx.valuation!.accounts[1].valueBase=11000;
+  const req=capitalDeploymentRequest('What buy limit should I set for BTC?',h)!;
+  expect(deploymentMarketBudget(req,ctx)?.bitcoin).toBe(1992);
+  // A platform name is not sufficient evidence of asset identity.
+  ctx.holdings!.find(h=>h.accountId==='b')!.symbol='ETHMYR';
+  expect(deploymentMarketBudget(req,ctx)?.bitcoin).toBeNull();
  });
  it('uses only the active plan snapshot, never a cloud or unrelated reply',()=>{
   const h=[...history(),{role:'user',text:'What is my target strategy?'},{role:'coach',text:'My saved targets'}];
@@ -358,8 +403,8 @@ describe('allocation refinement is a private continuation, not a new question',(
     const replies=host.querySelectorAll('.gem-ai-prose');return replies[replies.length-1]?.textContent??'';
    }
    expect(await send(anchor)).toContain('2,007.61');
-   mock.ctx.valuation.accounts[1].valueBase=9500;
-   expect(await send('Please round up/down the value')).toContain('2,000.00');
+   mock.ctx.valuation.accounts[1].valueBase=11000;
+   expect(await send('Please round up/down the value')).toContain('2,008.00');
    expect(await send('Round to nearest 10')).toContain('2,010.00');
    expect(await send('Just give me the amounts')).toContain('1,990.00');
    expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
@@ -380,7 +425,7 @@ describe('allocation refinement is a private continuation, not a new question',(
   let artifact:CapitalAllocationArtifact|undefined;
   const text=answerVaultQuestion(anchor,ctx,now,[],a=>{artifact=a;})!;
   const h=[{role:'user',text:anchor},{role:'coach',text,source:'rules',capitalArtifact:artifact}];
-  ctx.valuation!.accounts[1].valueBase=9500;
+  ctx.valuation!.accounts[1].valueBase=11000;
   const answer=local('Why that split?',h,ctx).answer;
   expect(answer).toContain('2,007.61');expect(answer).toContain('1,992.39');expect(answer).toMatch(/target/i);
  });

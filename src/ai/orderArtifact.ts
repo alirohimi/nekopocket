@@ -1,3 +1,5 @@
+import {boundedCoachHistory} from './privateThread';
+import {fallbackOrderPurpose} from './orderContinuation';
 // Encrypted-thread data; never serialize an OrderArtifact into a cloud request.
 import type { MarketPlan } from './marketConversation';
 import type { MarketEvidence } from './marketIntelligence';
@@ -50,9 +52,27 @@ function legacyArtifact(turn:Turn):OrderArtifact|null{
  return validOrderArtifact({version:1,symbol:'BTC',currency:ref[1],asOf:Date.parse(ref[3].replace(' ','T')+':00Z'),reference:parse(ref[2]),observedLow:/7-day observed low|Terendah 7 hari/.test(t),rows:rows.map(r=>({price:parse(r[2]),budget:parse(r[4])}))});
 }
 export function findActiveOrderArtifact(history:readonly Turn[]):OrderArtifact|null{
- const latest=history[history.length-1];
- if(!latest||latest.role!=='coach'||latest.source!=='rules')return null;
- return latest.orderArtifact!==undefined?validOrderArtifact(latest.orderArtifact):legacyArtifact(latest);
+ // A successful local artifact remains active through recognized order
+ // explanations/procedural follow-ups, including their failed replies.
+ // New price/asset requests, unrelated topics, and unrecognized user turns
+ // terminate the scope. Never use an artifact from provider-generated prose.
+ const references:string[]=[];
+ for(const turn of [...boundedCoachHistory(history)].reverse()){
+   if(turn.role==='user'){
+     if(!fallbackOrderPurpose(turn.text,true))return null;
+     references.push(turn.text);continue;
+   }
+   if(turn.role!=='coach'||turn.source!=='rules')continue;
+   const a=turn.orderArtifact!==undefined?validOrderArtifact(turn.orderArtifact):legacyArtifact(turn);
+   if(!a){if(turn.orderArtifact!==undefined)return null;continue;}
+   const names:Record<string,string>={bitcoin:'BTC',ethereum:'ETH',solana:'SOL',ripple:'XRP',cardano:'ADA',dogecoin:'DOGE',litecoin:'LTC'};
+   for(const q of references){
+     const explicit=[...(q.match(/\b(?:btc|bitcoin|eth|ethereum|sol|solana|xrp|ripple|ada|cardano|bnb|doge|dogecoin|ltc|litecoin|cspx|gldm|gold)\b/gi)??[])].map(s=>names[s.toLowerCase()]??s.toUpperCase());
+     if(explicit.some(symbol=>symbol!==a.symbol)||[...q.matchAll(/\b([A-Z0-9]{2,12})\/(?:MYR|USD|USDT|IDR|SGD|EUR)\b/g)].some(m=>m[1]!==a.symbol))return null;
+   }
+   return a;
+ }
+ return null;
 }
 export function renderOrderFields(a:OrderArtifact,id:boolean):string{
  const amount=(n:number)=>new Intl.NumberFormat(id?'id-ID':'en-US',{minimumFractionDigits:2,maximumFractionDigits:n<1?6:2}).format(n);

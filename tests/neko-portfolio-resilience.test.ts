@@ -182,3 +182,9 @@ it('distinguishes recorded debt from missing debt information in advice',()=>{
  ctx.liabilities=undefined;
  expect(ask(q,[],ctx).a).toMatch(/debt.*not (?:recorded|verified|available)/i);
 });
+
+it('retains the risk purpose and retirement goal throughout a long active conversation',()=>{
+ const h=[...history,user('Is my overall assets good and resilience?'),coach('Scenario'),user('All is for retirement fund'),coach('Goal acknowledged')];
+ for(let i=0;i<16;i++)h.push(user('What should I do?'),coach('Clarify'));
+ const r=ask('12 years',h);expect(r.route.kind).toBe('local');expect(r.a).toMatch(/retirement/i);expect(r.a).toContain('12 years');
+});

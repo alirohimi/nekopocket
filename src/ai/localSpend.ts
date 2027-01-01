@@ -1,3 +1,4 @@
+import {boundedCoachHistory} from './privateThread';
 import { formatMoney } from '../domain/enums';
 import type { Expense } from '../domain/types';
 
@@ -139,7 +140,7 @@ function shortSpendFollowup(question: string): {mode:'low'|'peak'|null;period?:E
 export function resolveSpendFollowup(question: string, history: readonly Turn[]) {
   const current = shortSpendFollowup(question);
   if (!current) return null;
-  const prior = history.filter(turn => turn.role === 'user').slice(-8).reverse();
+  const prior = boundedCoachHistory(history).filter(turn => turn.role === 'user').reverse();
   let mode = current.mode;
   let period: SpendPeriod | undefined = current.period;
   for (const turn of prior) {

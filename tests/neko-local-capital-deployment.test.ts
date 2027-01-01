@@ -133,3 +133,16 @@ it('balanced practical rounding preserves exact total and excludes zero destinat
   }
  }
 });
+
+
+it('rounds the original asset-class plan from an older local chat, not revised market values',()=>{
+ const ctx=fixture();
+ const text=answerVaultQuestion(ask,ctx,now)!;
+ const history=[{role:'user',text:ask},{role:'coach',text,source:'rules'}];
+ ctx.portfolio!.byAccount[0].lines[0].valueBase=10000;
+ ctx.portfolio!.byAccount[0].valueBase=10000;
+ const r=answerVaultQuestion('Round the amounts',ctx,now,history)!;
+ expect(r).toContain('previous plan');expect(r).toContain('4,000.00');
+ const original=text.match(/\| Equities \|[^\n]+?MYR[^\d]*([\d,]+\.\d{2})/);
+ expect(original).not.toBeNull();expect(r).toContain(original![1]);expect(r).not.toContain('2,600.00');
+});

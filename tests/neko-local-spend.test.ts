@@ -124,3 +124,11 @@ it('answers the reported combined health question from on-device facts without i
  expect(answer).not.toContain('2,000');
  expect(answerVaultQuestion('What is a healthy portfolio allocation?',data,now)).toBeNull();
 });
+
+it('retains the actual spending period across a long chain of supported follow-ups',()=>{
+ const data={expenses:[row(18,date(11,5)),row(2,date(12,20))],prefs:{baseCurrency:'MYR'},portfolio:null} as unknown as Parameters<typeof answerVaultQuestion>[1];
+ const h=[{role:'user',text:'Berapa expenses saya terbesar dalam sehari bulan lalu?'},{role:'coach',text:'Private answer'}];
+ for(let i=0;i<16;i++)h.push({role:'user',text:'Paling dikit?'},{role:'coach',text:'Clarify'});
+ const r=answerVaultQuestion('Paling dikit?',data,now,h);
+ expect(r).toContain('bulan lalu');expect(r).toContain('18,00');expect(r).not.toContain('2,00');
+});

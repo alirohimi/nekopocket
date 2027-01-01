@@ -1,3 +1,4 @@
+import {boundedCoachHistory} from './privateThread';
 // Context is an application-owned state machine, reconstructed from encrypted
 // thread turns. Model text, quote values and private vault rows are not state.
 export type MarketAsset =
@@ -142,7 +143,7 @@ export function replayMarketState(history:readonly MarketTurn[],base:string,pars
  let state:MarketState|null=null;let preceding:string|null=null;let beforeUser:MarketState|null=null;
  // Thread history is already bounded and encrypted; never reach into another
  // thread implicitly. A failed coach reply does not erase the user objective.
- for(const t of history.slice(-200)){
+ for(const t of boundedCoachHistory(history)){
   if(t.role==='user'){
    preceding=t.text;beforeUser=state;
    // Unrecognized user language is not evidence to carry an old asset through
