@@ -1,3 +1,4 @@
+import { VaultArchives } from '../components/VaultArchives';
 import { NekoAiConnection } from '../components/NekoAiConnection';
 import { privateNekoAi, nekoAiClient } from '../services/nekoAiClient';
 // ============================================================================
@@ -328,6 +329,7 @@ export function SettingsView() {
               </p>
             </div>
 
+            {auth.cloudAvailable && <VaultArchives scope={store.scope} key={store.scope}/>}
             <div className="card">
               <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Plan</h2>
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>

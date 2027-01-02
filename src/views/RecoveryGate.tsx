@@ -20,6 +20,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { useAuthStore } from '../auth/AuthProvider';
 import { useVaultStore } from '../store/store';
 import { ILock, IShield } from '../icons';
+import { ArchiveLockedVault } from '../components/ArchiveLockedVault';
 
 type Stage = 'set' | 'reconcile';
 type ReconcileResult = 'idle' | 'preserved' | 'unavailable';
@@ -244,6 +245,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
               </label>
               <button type="submit" className="btn" style={{width:'100%'}} disabled={busy || !previous}>Reconnect my data</button>
             </form>
+            <ArchiveLockedVault onArchive={()=>store.archiveLockedVault(pw)} onReady={finish} disabled={busy}/>
             <button type="button" className="link" style={{ display: 'block', margin: '12px auto 0' }} disabled={busy} onClick={() => void leaveRecovery()}>
               Keep my data and sign out
             </button>

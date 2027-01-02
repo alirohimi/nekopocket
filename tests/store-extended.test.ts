@@ -59,6 +59,7 @@ const cloudRef = vi.hoisted(() => ({
     id: string,
   ) => Promise<import('../src/security/vault').VaultCipher | undefined>),
   saves: [] as Array<{ userId: string; cipher: import('../src/security/vault').VaultCipher }>,
+  archives: [] as Array<{ userId: string; cipher: import('../src/security/vault').VaultCipher }>,
 }));
 
 vi.mock('../src/auth/AuthProvider', () => {
@@ -100,6 +101,14 @@ vi.mock('../src/services/cloudVault', () => ({
     if (!row || row.iv !== expected.iv || row.v !== expected.v) return false;
     cloudRef.saves.push({ userId, cipher });
     cloudRef.strict = async (id: string) => id === userId ? cipher : undefined;
+    return true;
+  },
+  archiveCloudVault: async (userId: string, expected: import('../src/security/vault').VaultCipher, cipher: import('../src/security/vault').VaultCipher) => {
+    const row = await cloudRef.strict(userId);
+    if (!row || row.iv !== expected.iv || row.v !== expected.v) return false;
+    cloudRef.archives.push({userId,cipher:row});
+    cloudRef.saves.push({userId,cipher});
+    cloudRef.strict=async id=>id===userId?cipher:undefined;
     return true;
   },
   deleteCloudVault: async () => undefined,
@@ -922,6 +931,29 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
       expect(cloudRef.saves).toHaveLength(0);
       expect(localStorage.getItem(key)).toBeNull();
       expect(storeRef.current!.status).toBe('locked');
+    } finally {await act(async()=>root.unmount());container.remove();localStorage.removeItem(key)}
+  });
+
+  it('archives the exact locked ciphertext before opening a new vault with the authenticated password', async () => {
+    const user='synthetic-lost-old-key', next='synthetic-new-login';
+    const key='ofv:pass:'+user; localStorage.removeItem(key);
+    const encrypted=await encryptVault({...emptyVault(),coachLog:[{id:'old',role:'user',text:'Retained old data',at:123}]},PASSWORD);
+    cloudRef.saves=[]; cloudRef.archives=[];
+    cloudRef.strict=async id=>id===user?encrypted:undefined;
+    authRef.set({user:{id:user},accountPassword:next,accessToken:'fake-jwt',restoring:false});
+    const storeRef=React.createRef<VaultStore|null>(); const container=document.createElement('div');document.body.appendChild(container);const root=createRoot(container);
+    try {
+      await act(async()=>root.render(React.createElement(VaultProvider,null,React.createElement(Probe,{storeRef}))));
+      await waitFor(()=>!!storeRef.current?.error&&!storeRef.current?.openingAccount,6000,'locked account');
+      expect(cloudRef.archives).toHaveLength(0);
+      await act(async()=>{expect(await storeRef.current!.archiveLockedVault('not-authenticated')).toBe('locked')});
+      expect(cloudRef.archives).toHaveLength(0);
+      await act(async()=>{expect(await storeRef.current!.archiveLockedVault(next)).toBe('unlocked')});
+      expect(cloudRef.archives).toEqual([{userId:user,cipher:encrypted}]);
+      expect((await decryptVault<{coachLog?:unknown[]}>(cloudRef.saves[0].cipher,next)).coachLog??[]).toEqual([]);
+      expect(cloudRef.saves[0].cipher.v).toBe(encrypted.v+1);
+      expect(localStorage.getItem(key)).toBe(next);
+      expect((await decryptVault<{coachLog:{text:string}[]}>(cloudRef.archives[0].cipher,PASSWORD)).coachLog[0].text).toBe('Retained old data');
     } finally {await act(async()=>root.unmount());container.remove();localStorage.removeItem(key)}
   });
 

@@ -107,6 +107,32 @@ export async function replaceCloudVault(userId: string, expected: VaultCipher, c
   return data?.user_id === userId;
 }
 
+/** Atomic archive + new encrypted row. The RPC derives owner from auth.uid(). */
+export async function archiveCloudVault(userId:string, expected:VaultCipher, cipher:VaultCipher):Promise<boolean>{
+  if(!isCloudEnabled()||cipher.v!==expected.v+1)return false;
+  const sb=getSupabase()!;
+  const session=(await sb.auth.getSession()).data.session;
+  if(session?.user.id!==userId)return false;
+  const {data,error}=await sb.rpc('omniflow_archive_locked_vault',{
+    p_expected_v:expected.v,p_expected_iv:expected.iv,p_new_salt:cipher.salt,p_new_iv:cipher.iv,p_new_body:cipher.body
+  });
+  if(error)throw error;
+  return data===true;
+}
+export interface VaultArchive {v:number;archived_at:string}
+export async function listVaultArchives(userId:string):Promise<VaultArchive[]>{
+  const sb=getSupabase();if(!sb)return [];
+  const {data,error}=await sb.from('omniflow_vault_archives').select('v,archived_at').eq('user_id',userId).order('archived_at',{ascending:false});
+  if(error)throw error;
+  return (data??[]) as VaultArchive[];
+}
+export async function downloadVaultArchive(userId:string,v:number):Promise<VaultCipher>{
+  const sb=getSupabase();if(!sb)throw Error('Sign in first.');
+  const {data,error}=await sb.from('omniflow_vault_archives').select('v,salt,iv,body').eq('user_id',userId).eq('v',v).single();
+  if(error||!data)throw Error('Archive unavailable.');
+  return data as VaultCipher;
+}
+
 // ---------------------------------------------------------------------------
 // Keepalive flush (unload-time last save)
 // ---------------------------------------------------------------------------

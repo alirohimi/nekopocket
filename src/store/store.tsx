@@ -69,7 +69,7 @@ import { LLMConfig } from '../ai/categorize';
 import { resolveLlmConfig } from '../ai/resolveLlm';
 import { makeEntitlements, DEFAULT_TIER, type Tier } from '../entitlements';
 import { useAuthStore } from '../auth/AuthProvider';
-import { fetchCloudVaultStrict, saveCloudVault, replaceCloudVault, flushVaultKeepalive } from '../services/cloudVault';
+import { fetchCloudVaultStrict, saveCloudVault, replaceCloudVault, archiveCloudVault, flushVaultKeepalive } from '../services/cloudVault';
 import { classReferenceSymbol } from '../services';
 import {
   type LlmPolicyRow,
@@ -178,6 +178,7 @@ export interface VaultStore {
   /** Use an authenticated new password and a known old encryption key without changing auth again. */
   recoverVault: (previous: string, next: string) => Promise<VaultStatus>;
   unlockWithAccountPassword: (password: string) => Promise<VaultStatus>;
+  archiveLockedVault: (authenticatedPassword: string) => Promise<VaultStatus>;
   lock: () => void;
   /**
    * Change the account password. The password doubles as the vault key:
@@ -842,6 +843,33 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       return 'unavailable';
     }
   }, [cloudOn, scope, resolveCipher]);
+
+  // Called only following a signed-in user's explicit archive confirmation.
+  // The previous revision is never overwritten without the atomic backup.
+  const archiveLockedVault = useCallback(async (password:string):Promise<VaultStatus> => {
+    if(!cloudOn||status!=='locked'||!password||auth.accountPassword!==password||scopeRef.current!==scope)return 'locked';
+    try{
+      await chainRef.current;
+      const original=await resolveCipher();
+      if(!original||!aliveRef.current||scopeRef.current!==scope)return 'unavailable';
+      // If a concurrent recovery already made the password work, keep the data.
+      try{await decryptVault(original,password);return await unlock(password);}catch{/* old key still unavailable */}
+      const fresh=emptyVault();
+      fresh.prefs.llmKeyFinger=(await fingerprintSecret(password)).slice(0,8);
+      const encrypted={...(await encryptVault(fresh,password)),v:original.v+1};
+      if(!aliveRef.current||scopeRef.current!==scope)return 'locked';
+      if(!await archiveCloudVault(scope,original,encrypted)){
+        setError('Your encrypted data changed. Sign in again before continuing.');return 'unavailable';
+      }
+      if(!aliveRef.current||scopeRef.current!==scope)return 'locked';
+      passRef.current=password;cipherRef.current=encrypted;
+      setVault(fresh);setStatus('unlocked');setSyncState('synced');setError(null);
+      try{localStorage.setItem(`ofv:pass:${scope}`,password);}catch{/* ignore */}
+      return 'unlocked';
+    }catch{
+      setError('Could not confirm recovery. Your encrypted data has not been erased. Sign in again.');return 'unavailable';
+    }
+  },[auth.accountPassword,cloudOn,scope,status,resolveCipher,unlock]);
 
   const unlockWithAccountPassword = useCallback(async (password: string): Promise<VaultStatus> => {
     const result = await unlock(password);
@@ -2238,6 +2266,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     unlock,
     recoverVault,
     unlockWithAccountPassword,
+    archiveLockedVault,
     lock,
     changePassword,
     vault,

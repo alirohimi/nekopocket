@@ -16,10 +16,11 @@ import { useState } from 'react';
 import { useVaultStore } from '../store/store';
 import { useAuthStore } from '../auth/AuthProvider';
 import { IShield, ILock } from '../icons';
+import { ArchiveLockedVault } from '../components/ArchiveLockedVault';
 
 export function VaultGate({ onReady }: { onReady: () => void }) {
   const auth = useAuthStore();
-  const { status, error, openingAccount, unlock, recoverVault, createVault } = useVaultStore();
+  const { status, error, openingAccount, unlock, recoverVault, archiveLockedVault, createVault } = useVaultStore();
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -174,7 +175,9 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
 
         <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy || !pass} onClick={submit}>
           {busy ? 'Reconnecting…' : 'Reconnect my data'}
-        </button></>}
+        </button>
+        <ArchiveLockedVault onArchive={()=>archiveLockedVault(auth.accountPassword!)} onReady={onReady} disabled={busy}/>
+        </>}
         <button type="button" className={auth.accountPassword ? 'link' : 'btn'} style={{width:'100%', marginTop:12}} disabled={busy}
           onClick={() => void auth.signOut('local').catch(ex => setLocalErr(ex instanceof Error ? ex.message : String(ex)))}>
           {auth.accountPassword ? 'Return to sign in' : 'Sign in'}

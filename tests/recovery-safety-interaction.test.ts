@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   signOut: vi.fn(),
   unlock: vi.fn(),
   recover: vi.fn(),
+  archive: vi.fn(),
   erase: vi.fn(),
   create: vi.fn(),
 }));
@@ -16,7 +17,7 @@ vi.mock('../src/auth/AuthProvider', () => ({
   useAuthStore: () => ({ resetAccountPassword: state.reset, signOut: state.signOut }),
 }));
 vi.mock('../src/store/store', () => ({
-  useVaultStore: () => ({ unlock: state.unlock, unlockWithAccountPassword: state.unlock, recoverVault: state.recover, eraseAll: state.erase, createVault: state.create }),
+  useVaultStore: () => ({ unlock: state.unlock, unlockWithAccountPassword: state.unlock, recoverVault: state.recover, archiveLockedVault: state.archive, eraseAll: state.erase, createVault: state.create }),
 }));
 
 beforeAll(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
@@ -96,6 +97,25 @@ describe('Password recovery preserves the existing vault', () => {
     expect(state.recover).toHaveBeenCalledWith('synthetic-previous-password', 'synthetic-new-password');
     expect(state.reset).toHaveBeenCalledTimes(1);
     expect(state.erase).not.toHaveBeenCalled();
+  });
+
+  it('lets a user who does not remember their old password continue only after explicit archive confirmation', async () => {
+    state.archive.mockResolvedValue('unlocked');
+    const inputs = panel.querySelectorAll<HTMLInputElement>('input[type=password]');
+    await fill(inputs[0], 'synthetic-new-password');
+    await fill(inputs[1], 'synthetic-new-password');
+    await click(panel.querySelector<HTMLInputElement>('input[type=checkbox]')!);
+    await submit();
+    await click(button('I forgot my previous password'));
+    expect(panel.textContent).toMatch(/old data will remain encrypted/i);
+    expect(button('Archive old data and continue').disabled).toBe(true);
+    expect(state.archive).not.toHaveBeenCalled();
+    const ack=panel.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    await click(ack);
+    await click(button('Archive old data and continue'));
+    expect(state.archive).toHaveBeenCalledWith('synthetic-new-password');
+    expect(state.erase).not.toHaveBeenCalled();
+    expect(state.create).not.toHaveBeenCalled();
   });
 
 });
