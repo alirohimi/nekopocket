@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {privateFixture,NOW} from './contextual-finance-fixture';
-import {buildNaturalFinanceEvidence,renderNaturalFinanceReply,naturalConsentMatches,transportNaturalEvidence} from '../src/ai/naturalFinance';
+import {buildNaturalFinanceEvidence,renderNaturalFinanceReply,naturalConsentMatches,naturalDecisionFor,transportNaturalEvidence} from '../src/ai/naturalFinance';
 const state={frame:{v:1 as const,task:'portfolio_recommendations' as const,scope:'combined' as const,period:'current' as const},goal:'retirement' as const,years:15};
 describe('Natural Finance AI',()=>{
  it('shares only portfolio aggregates and verified goal, including pending investments precisely once',()=>{
@@ -95,4 +95,20 @@ it('does not push a stress-test script into ordinary investment feedback or goal
  const shock=buildNaturalFinanceEvidence({...state,frame:{...state.frame,task:'portfolio_resilience'}},privateFixture(),NOW)!;
  expect(shock.facts.scenario_loss).toBe(18600);
  expect(shock.facts.combined_scenario_loss_pct).toBe(20.67);
+});
+
+it('persisted financial summary permission is explicit, versioned and scoped to account and provider',()=>{
+ const p={v:1,subject:'account-a',scope:'connection-a',decision:'allow'};
+ expect(naturalDecisionFor(p,'account-a','connection-a')).toBe('allow');
+ expect(naturalDecisionFor({...p,decision:'private'},'account-a','connection-a')).toBe('private');
+ for(const bad of [null,undefined,true,{...p,v:2},{...p,decision:true},{...p,extra:'invalid'}])expect(naturalDecisionFor(bad,'account-a','connection-a')).toBeNull();
+ expect(naturalDecisionFor(p,'account-b','connection-a')).toBeNull();
+ expect(naturalDecisionFor(p,'account-a','connection-b')).toBeNull();
+});
+it('legacy and new encrypted vaults never imply sharing consent; explicit settings survive normalization',async()=>{
+ const {emptyVault,healVault}=await import('../src/domain/seed');
+ const old=emptyVault();
+ expect(naturalDecisionFor(healVault(old).blob.prefs.naturalAiContextConsent,'a','r')).toBeNull();
+ const granted=emptyVault({naturalAiContextConsent:{v:1,subject:'a',scope:'r',decision:'allow'}});
+ expect(naturalDecisionFor(healVault(JSON.parse(JSON.stringify(granted))).blob.prefs.naturalAiContextConsent,'a','r')).toBe('allow');
 });

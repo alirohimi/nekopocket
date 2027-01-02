@@ -10,6 +10,12 @@ import {assessPortfolioRisk} from './portfolioResilience';
 import {buildMarketInsights} from '../insights/marketInsights';
 import {budgetReport} from '../insights/budgets';
 import {formatMoney} from '../domain/enums';
+export type NaturalContextPreference={v:1;subject:string;scope:string;decision:'allow'|'private'};
+export function naturalDecisionFor(saved:unknown,subject:string,scope:string):NaturalContextPreference['decision']|null{
+ if(!saved||typeof saved!=='object'||Array.isArray(saved)||Object.keys(saved).length!==4||!subject||!scope)return null;
+ const value=saved as Partial<NaturalContextPreference>;
+ return value.v===1&&value.subject===subject&&value.scope===scope&&(value.decision==='allow'||value.decision==='private')?value.decision:null;
+}
 export type NaturalConsent={subject:string;scope:string;thread:string;epoch:number};
 export function naturalConsentMatches(saved:NaturalConsent|null,current:NaturalConsent):boolean{
  return !!saved&&!!current.subject&&!!current.scope&&saved.subject===current.subject&&saved.scope===current.scope&&saved.thread===current.thread&&saved.epoch===current.epoch;

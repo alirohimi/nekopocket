@@ -5,14 +5,14 @@ import {createRoot} from 'react-dom/client';
 import {CoachView} from '../src/views/CoachView';
 import {NekoAiProviderError,NekoAiQuotaError} from '../src/services/nekoAiClient';
 import {privateFixture} from './contextual-finance-fixture';
-const mock=vi.hoisted(()=>({ctx:null as any,connection:vi.fn(),plan:vi.fn(),cloud:vi.fn(),natural:vi.fn(),messages:[] as any[],seq:0}));
-vi.mock('../src/auth/AuthProvider',()=>({useOptionalAuthStore:()=>({user:{id:'synthetic-owner'}})}));
+const mock=vi.hoisted(()=>({ctx:null as any,connection:vi.fn(),plan:vi.fn(),cloud:vi.fn(),natural:vi.fn(),messages:[] as any[],seq:0,thread:'synthetic-thread',subject:'synthetic-owner'}));
+vi.mock('../src/auth/AuthProvider',()=>({useOptionalAuthStore:()=>({user:{id:mock.subject}})}));
 vi.mock('../src/services/nekoAiClient',async original=>({...await original<typeof import('../src/services/nekoAiClient')>(),privateNekoAi:true,hybridNekoAgent:true,contextualNekoAgent:true,naturalNekoAi:true,nekoAiClient:{connection:mock.connection,chat:mock.cloud,contextualPlan:mock.plan,naturalAnswer:mock.natural,models:vi.fn()}}));
 vi.mock('../src/hooks/useLiveData',()=>({useLiveData:()=>mock.ctx??{quotes:{},portfolio:null,valuation:null,fx:null}}));
 vi.mock('../src/store/store',async()=>{const {useState}=await import('react');return {useVaultStore:()=>{
- const [messages,setMessages]=useState<any[]>(mock.messages),[pending,setPending]=useState<string[]>([]);
- return {vault:mock.ctx,categories:[],coachMessages:messages,activeCoachThread:'synthetic-thread',coachThreads:[],coachPendingThreads:pending,entitlements:new Set(['llm-coach']),llmConfig:null,
- markCoachPending:()=>setPending(['synthetic-thread']),clearCoachPending:()=>setPending([]),pushCoachMessageTo:(_id:string,message:any)=>setMessages(current=>[...current,{id:'synthetic-'+(++mock.seq),...message}])};
+ const [messages,setMessages]=useState<any[]>(mock.messages),[pending,setPending]=useState<string[]>([]),[,refresh]=useState(0);
+ return {vault:mock.ctx,categories:[],coachMessages:messages,activeCoachThread:mock.thread,coachThreads:[],coachPendingThreads:pending,entitlements:new Set(['llm-coach']),llmConfig:null,
+ setPrefs:(patch:any)=>{mock.ctx={...mock.ctx,prefs:{...mock.ctx.prefs,...patch}};refresh(n=>n+1);},addCoachThread:()=>{mock.thread='synthetic-new-'+(++mock.seq);setMessages([]);refresh(n=>n+1);return mock.thread;},markCoachPending:()=>setPending([mock.thread]),clearCoachPending:()=>setPending([]),pushCoachMessageTo:(_id:string,message:any)=>setMessages(current=>[...current,{id:'synthetic-'+(++mock.seq),...message}])};
  }}});
 it('runs the real mounted UI: overview, reserve inclusion, advice, new spending topic; no private values leave the vault',async()=>{
  mock.ctx={...privateFixture(),quotes:{},categories:[]};
@@ -87,9 +87,12 @@ it('opt-in Natural AI lets the model write each answer from verified context and
  const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
  try{
   await act(async()=>{root.render(createElement(CoachView,{compact:true}));await new Promise(r=>setTimeout(r,20));});
-  const checkbox=host.querySelector<HTMLInputElement>('input[aria-label="Enable Natural AI for this chat"]')!;
-  expect(checkbox).toBeTruthy();expect(checkbox.checked).toBe(false);
-  await act(async()=>{checkbox.click()});
+  expect(host.querySelector('input[aria-label="Enable Natural AI for this chat"]')).toBeNull();
+  const allow=host.querySelector<HTMLButtonElement>('button[aria-label="Allow personalized AI"]')!;
+  expect(allow).toBeTruthy();
+  expect(mock.natural).toHaveBeenCalledTimes(0);
+  await act(async()=>allow.click());
+  expect(host.querySelector('button[aria-label="Allow personalized AI"]')).toBeNull();
   async function send(q:string){
    const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
@@ -101,9 +104,11 @@ it('opt-in Natural AI lets the model write each answer from verified context and
   expect(await send('Give me feedback based on all my portofolio')).toContain('Liquidity and concentration');
   expect(await send('Overall my portifolio is for my retirement')).toContain('That changes my perspective');
   expect(mock.natural).toHaveBeenCalledTimes(4);
-  await act(async()=>{checkbox.click()});
+  await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="AI privacy settings"]')!.click();});
+  await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Keep financial summaries private"]')!.click();});
   expect(await send('Check my overall portofolio')).toContain('60,000.00');
   expect(mock.natural).toHaveBeenCalledTimes(4);
+  expect(host.querySelector('button[aria-label="Allow personalized AI"]')).toBeNull();
  }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
 });
 it('repairs one ungrounded natural reply, and disabling consent prevents further summary calls',async()=>{
@@ -117,8 +122,7 @@ it('repairs one ungrounded natural reply, and disabling consent prevents further
  const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
  try{
   await act(async()=>{root.render(createElement(CoachView,{compact:true}));await new Promise(r=>setTimeout(r,20));});
-  const checkbox=host.querySelector<HTMLInputElement>('input[aria-label="Enable Natural AI for this chat"]')!;
-  await act(async()=>checkbox.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Allow personalized AI"]')!.click());
   async function send(q:string){
    const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
@@ -139,8 +143,43 @@ it('repairs one ungrounded natural reply, and disabling consent prevents further
   mock.natural.mockRejectedValueOnce(new NekoAiQuotaError());
   expect(await send('Check my overall portfolio')).toContain('Showing the on-device calculation instead');
   expect(mock.natural.mock.calls).toHaveLength(6);
-  await act(async()=>checkbox.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="AI privacy settings"]')!.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Keep financial summaries private"]')!.click());
   await send('Check my overall portfolio');
   expect(mock.natural.mock.calls).toHaveLength(6);
  }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});
+
+it('one-time explicit permission persists in encrypted preferences, applies automatically to new chats and reloads, but never new accounts or provider connections',async()=>{
+ mock.ctx={...privateFixture(),quotes:{},categories:[]};mock.messages=[];mock.thread='consent-original';mock.subject='synthetic-owner';
+ mock.connection.mockResolvedValue({source:'default',ref:'fixture-ref',provider:null,model:'nekopocket-default'});
+ mock.natural.mockReset();mock.natural.mockResolvedValue({reply:'Your investment balance is [[investment_total]]. Natural response.'});
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const host=document.body.appendChild(document.createElement('div'));let root=createRoot(host);
+ async function mount(){await act(async()=>{root.render(createElement(CoachView,{compact:true}));await new Promise(r=>setTimeout(r,20));});}
+ async function send(){
+  const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Check my overall portfolio');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();await new Promise(r=>setTimeout(r,30));});
+ }
+ try{
+  await mount();await send();expect(mock.natural).not.toHaveBeenCalled();
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Allow personalized AI"]')!.click());
+  expect(mock.ctx.prefs.naturalAiContextConsent).toMatchObject({v:1,subject:'synthetic-owner',decision:'allow'});
+  await send();expect(mock.natural).toHaveBeenCalledTimes(1);
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="New chat"]')!.click());
+  expect(host.querySelector('button[aria-label="Allow personalized AI"]')).toBeNull();
+  await send();expect(mock.natural).toHaveBeenCalledTimes(2);
+  await act(async()=>root.unmount());root=createRoot(host);await mount();
+  expect(host.querySelector('button[aria-label="Allow personalized AI"]')).toBeNull();
+  await send();expect(mock.natural).toHaveBeenCalledTimes(3);
+  mock.thread='';await mount();await send();expect(mock.natural).toHaveBeenCalledTimes(4);
+  mock.connection.mockResolvedValue({source:'default',ref:'different-ref',provider:null,model:'nekopocket-default'});
+  await act(async()=>{window.dispatchEvent(new Event('neko-ai-config-changed'));await new Promise(r=>setTimeout(r,20));});
+  expect(host.querySelector('button[aria-label="Allow personalized AI"]')).toBeTruthy();
+  await send();expect(mock.natural).toHaveBeenCalledTimes(4);
+  mock.subject='synthetic-other';await mount();
+  expect(host.querySelector('button[aria-label="Allow personalized AI"]')).toBeTruthy();
+  await send();expect(mock.natural).toHaveBeenCalledTimes(4);
+ }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();mock.thread='synthetic-thread';mock.subject='synthetic-owner';}
 });

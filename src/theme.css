@@ -2186,3 +2186,23 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 .guided-reconcile-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px;margin-top:16px}
 .guided-reconcile-success{display:grid;gap:12px}
 @media(max-width:380px){.guided-reconcile-row .btn{width:100%}.guided-reconcile-card .card-head{flex-wrap:wrap}}
+
+/* One-time encrypted AI context preference, kept out of the chat header. */
+.gem-natural-privacy {
+  display: grid; gap: 8px; margin-top: 8px; padding: 9px 11px;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px;
+  color: var(--muted); font-size: 12px; line-height: 1.35;
+}
+.gem-natural-privacy p { margin: 0; }
+.gem-natural-privacy strong { color: var(--text); }
+.gem-natural-privacy-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.gem-natural-privacy-actions button {
+  flex: 1; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line);
+  border-radius: 9px; color: var(--text); background: var(--bg-3);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.gem-natural-privacy-actions .gem-natural-allow { color: white; background: var(--accent); border-color: var(--accent); }
+.gem-natural-privacy-link {
+  border: 0; background: none; padding: 2px 4px; color: var(--accent);
+  font: inherit; text-decoration: underline; cursor: pointer;
+}

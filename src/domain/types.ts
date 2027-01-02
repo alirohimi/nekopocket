@@ -509,6 +509,9 @@ export interface UserPreferences {
    *  OFF: the coach answers fast and concise — no step-by-step analysis.
    *  Persisted in the encrypted vault, so it syncs across devices. */
   coachThinking?: boolean;
+  /** Explicit, versioned consent for selected financial summaries. Encrypted
+   *  with this account vault; never assume consent from a missing preference. */
+  naturalAiContextConsent?: {v:1;subject:string;scope:string;decision:'allow'|'private'};
   /** Portfolio strategy the user wants the coach to follow when advising
    *  allocation of new money. One of the FAMED_STRATEGIES keys, or
    *  'custom' (in which case `targetAllocation` is used as the target).

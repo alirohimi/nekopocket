@@ -1,4 +1,4 @@
-import {buildNaturalFinanceEvidence,transportNaturalEvidence,renderNaturalFinanceReply,naturalConsentMatches,type NaturalConsent} from '../ai/naturalFinance';
+import {buildNaturalFinanceEvidence,transportNaturalEvidence,renderNaturalFinanceReply,naturalConsentMatches,naturalDecisionFor,type NaturalContextPreference} from '../ai/naturalFinance';
 import {activeFinanceTask,taskForLocalAnswer,runFinancePlan,offlineFinancePlan,plannerText,validateEducationReply,type FinanceTaskState} from '../ai/contextualFinanceAgent';
 import {validContextualLookup} from '../../supabase/functions/neko-ai/contextualAgent.mjs';
 import { capitalDeploymentRequest, deploymentMarketBudget, type CapitalAllocationArtifact } from '../ai/localCapitalDeployment';
@@ -524,24 +524,28 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     return () => { activeVaultContext.current = null; };
   }, [accountId, ctx]);
 
-  // Context permission is local, explicit, scoped to one unlocked chat and
-  // selected connection. Never reuse consent across accounts/providers/locks.
-  const [naturalConsent,setNaturalConsent]=useState<NaturalConsent|null>(null);
-  const naturalConsentRef=useRef<NaturalConsent|null>(null);
+  // The one-time choice lives in the user's encrypted preferences. It
+  // applies across chats and sessions only for the same account, selected
+  // provider configuration and permission version. Every individual
+  // request still has a separate unlocked-vault and active-chat boundary.
+  const [showNaturalPrivacy,setShowNaturalPrivacy]=useState(false);
   const naturalIdentity={subject:accountId??'',scope:cloudScope,thread:activeCoachThread??'',epoch:vaultEpoch.current};
   const naturalIdentityRef=useRef(naturalIdentity);
   naturalIdentityRef.current=naturalIdentity;
-  const naturalAllowed=naturalNekoAi&&unlocked&&online&&naturalConsentMatches(naturalConsent,naturalIdentity);
-  function toggleNatural(enabled:boolean){
-    const threadId=activeCoachThread|| (enabled?store.addCoachThread():'');
-    const next=enabled&&accountId&&cloudScope&&unlocked?{...naturalIdentity,thread:threadId,epoch:vaultEpoch.current}:null;
-    naturalConsentRef.current=next;setNaturalConsent(next);
+  const naturalPreference=vault?.prefs.naturalAiContextConsent??null;
+  const naturalPreferenceRef=useRef<NaturalContextPreference|null>(naturalPreference);
+  naturalPreferenceRef.current=naturalPreference;
+  const naturalDecision=naturalDecisionFor(naturalPreference,naturalIdentity.subject,naturalIdentity.scope);
+  const naturalReady=naturalNekoAi&&unlocked&&!!accountId&&!!cloudScope;
+  const naturalAllowed=naturalReady&&online&&naturalDecision==='allow';
+  function chooseNatural(decision:NaturalContextPreference['decision']){
+    if(!naturalReady||!accountId||!cloudScope||!unlocked)return;
+    const next:NaturalContextPreference={v:1,subject:accountId,scope:cloudScope,decision};
+    naturalPreferenceRef.current=next;
+    store.setPrefs({naturalAiContextConsent:next});
+    setShowNaturalPrivacy(false);
   }
-  useEffect(()=>{
-    if(naturalConsentRef.current&&!naturalConsentMatches(naturalConsentRef.current,{...naturalIdentity,epoch:vaultEpoch.current})){
-      naturalConsentRef.current=null;setNaturalConsent(null);
-    }
-  },[accountId,cloudScope,activeCoachThread,unlocked]);
+  useEffect(()=>{setShowNaturalPrivacy(false);},[accountId,cloudScope,unlocked]);
   // Scroll feed to bottom on new messages / thread switch / pending state.
   useEffect(() => {
     const el = scrollRef.current;
@@ -677,7 +681,15 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const subject=accountId;
     const sendVaultEpoch=vaultEpoch.current;
     const isActive=()=>vaultEpoch.current===sendVaultEpoch&&activeVaultContext.current?.subject===subject&&!!activeVaultContext.current?.context;
-    const naturalStillAllowed=()=>naturalAllowed&&isActive()&&navigator.onLine!==false&&naturalConsentMatches(naturalConsentRef.current,{...naturalIdentityRef.current,epoch:vaultEpoch.current})&&naturalIdentityRef.current.thread===threadId;
+    const naturalStillAllowed=()=>{
+      const current={...naturalIdentityRef.current,epoch:vaultEpoch.current};
+      // Handle a lazily-created first thread before React renders the
+      // new identifier, without permitting later cross-chat responses.
+      if(!activeCoachThread&&!current.thread)current.thread=threadId;
+      return naturalAllowed&&isActive()&&navigator.onLine!==false
+       &&naturalConsentMatches({subject:subject??'',scope:cloudScope,thread:threadId,epoch:sendVaultEpoch},current)
+       &&naturalDecisionFor(naturalPreferenceRef.current,current.subject,current.scope)==='allow';
+    };
     const synthesizeLocal=async(verifiedText:string,state?:FinanceTaskState,artifact?:CapitalAllocationArtifact)=>{
       if(!naturalStillAllowed()||!state||!contextualRef)return {text:verifiedText,source:'rules' as const};
       const current=activeVaultContext.current?.context;
@@ -1179,13 +1191,6 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           </div>
         </header>
         <div className="gem-privacy-controls">
-        {naturalNekoAi&&unlocked&&!!cloudScope&&!!accountId&&(
-          <label className="gem-consent gem-provider-consent">
-            <input type="checkbox" aria-label="Enable Natural AI for this chat" checked={naturalConsentMatches(naturalConsent,{...naturalIdentity,epoch:vaultEpoch.current})} onChange={e=>toggleNatural(e.target.checked)} />
-            <span><strong>Natural AI</strong> · Share your message and relevant financial summaries with your AI provider for this chat. Raw vault records stay here. Never enter bank credentials; the provider’s privacy policy applies.</span>
-          </label>
-        )}
-
         {privateNekoAi && !naturalAllowed && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (hybridNekoAgent&&hybridEligible(routeCoachMarket(draft,coachMessages,ctx?.prefs.baseCurrency??'MYR',null),findActiveOrderArtifact(coachMessages),draft)&&!localVaultIntent(draft,coachMessages)) || (resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
           <label className="gem-consent gem-provider-consent">
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} />
@@ -1411,11 +1416,21 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
               </div>
             </form>
 
+            {naturalReady&&(naturalDecision===null||showNaturalPrivacy)&&(
+              <section className="gem-natural-privacy" aria-label="Natural AI privacy">
+                <p><strong>Personalized AI</strong> · Send relevant financial summaries and your messages to your configured AI across chats on this account? Raw vault records stay encrypted. Change anytime.</p>
+                <div className="gem-natural-privacy-actions">
+                  <button type="button" className="gem-natural-allow" aria-label="Allow personalized AI" onClick={()=>chooseNatural('allow')}>Enable for my chats</button>
+                  <button type="button" aria-label="Keep financial summaries private" onClick={()=>chooseNatural('private')}>Keep private</button>
+                </div>
+              </section>
+            )}
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
-              {naturalAllowed?'Natural AI is on for this chat. Relevant financial summaries and the current message may be sent to your configured AI; exact records remain in your vault. Turn off to return to private answers.':privateNekoAi ? (usingAdminModel
+              {naturalAllowed?'Natural AI · Personalized summaries shared with your AI provider.':privateNekoAi ? (usingAdminModel
                 ? (hybridNekoAgent?'Private vault answers stay on this device. Cloud AI receives the current typed message, a limited task descriptor and relevant public market evidence; earlier cloud turns require your consent.':'Private vault answers stay on this device. Cloud AI receives the typed message and only previously shared cloud turns you explicitly include.')
                 : (hybridNekoAgent?'Your selected AI receives the approved message, public market evidence and tool status. Private vault values and order artifacts stay on-device.':'Only the message and previous cloud turns you explicitly approve are sent to your selected AI. Verify figures before acting.')) : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
+              {naturalReady&&<>{' '}<button type="button" className="gem-natural-privacy-link" aria-label="AI privacy settings" aria-expanded={showNaturalPrivacy} onClick={()=>setShowNaturalPrivacy(v=>!v)}>AI privacy</button></>}
             </p>
           </div>
         </div>
