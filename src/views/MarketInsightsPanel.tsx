@@ -92,7 +92,7 @@ export function MarketInsightsBody({model,publicSnapshot,onRefresh,refreshing,on
  const summary=needsReview?'Some money is logged but not fully reflected in broker holdings. Update balances before relying on portfolio weights.':cap?cap.text:!known?'Your exact allocation is not available yet. Market references can still help you understand price changes.':dataWarning?'Some recorded values are estimated or incomplete. Check the source and your broker balances.':hasGap?label(largestGap.key)+' is '+Math.abs(gap).toFixed(1)+' percentage points '+(gap>0?'above':'below')+' your target. Compare your next planned contribution with your chosen mix before making changes.':top?assetLabel(top)+' represents '+basis(top.weightPct)+' of your recorded investable portfolio. '+briefCondition(top)+'.':'Add investments to see relevant market research.';
  return <div className="market-insights mb-root">
   <header className="mb-header"><div><h2>Market Insights</h2><p>Understand the market in terms of your investments.</p></div><button className="mb-refresh" type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh market evidence">{refreshing?'Updating…':'↻ Refresh'}</button></header>
-  <div className="mb-freshness"><span>{refreshing?'Checking sources…':publicSnapshot.checkedAt?'Last data check: '+date(publicSnapshot.checkedAt):'Market data not loaded'}</span><span>Owner pilot</span></div>
+  <div className="mb-freshness"><span>{refreshing?'Checking sources…':publicSnapshot.checkedAt?'Last data check: '+date(publicSnapshot.checkedAt):'Market data not loaded'}</span><span>Market reference data</span></div>
   <section className="mb-hero" aria-labelledby="mb-briefing-title">
    <div className="mb-kicker"><span className={'mb-status-dot '+(needsReview||cap||dataWarning||!known?'mb-attention':'')}/>What matters today</div>
    <h3 id="mb-briefing-title">{headline}</h3><p>{summary}</p>
@@ -118,7 +118,7 @@ export function MarketInsightsPanel({onReview,onPlan}:{onReview?:()=>void;onPlan
  const store=useVaultStore(),live=useLiveData();
  const [pub,setPub]=useState(getMarketInsightsEvidence),[loading,setLoading]=useState(false);
  const vault=store.vault;
- const enabled=!!vault&&store.isAdminUser;
+ const enabled=!!vault;
  useEffect(()=>{
   if(!enabled)return;
   let alive=true;
@@ -131,7 +131,7 @@ export function MarketInsightsPanel({onReview,onPlan}:{onReview?:()=>void;onPlan
   document.addEventListener('visibilitychange',tick);
   return ()=>{alive=false;clearInterval(timer);document.removeEventListener('visibilitychange',tick);};
  },[enabled]);
- if(!vault||!store.isAdminUser)return null;
+ if(!vault)return null;
  const model=buildMarketInsights({prefs:vault.prefs,accounts:vault.accounts,holdings:vault.holdings,contributions:vault.contributions,emergency:vault.emergency,portfolio:live.portfolio,valuation:live.valuation,quotes:live.quotes},Date.now(),pub.series,pub);
  return <MarketInsightsBody model={model} onReview={onReview} onPlan={onPlan} publicSnapshot={pub} refreshing={loading} onRefresh={()=>{setLoading(true);void refreshMarketInsightsEvidence().then(setPub).finally(()=>setLoading(false));}} onCap={value=>{const next={...vault.prefs.marketRiskCaps};if(value===null)delete next.bitcoin;else next.bitcoin=value;store.setPrefs({marketRiskCaps:next});}}/>;
 }

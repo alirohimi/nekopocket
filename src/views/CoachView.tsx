@@ -497,7 +497,6 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       portfolio: live.portfolio,
       valuation: live.valuation,
       baselinePnl: live.baselinePnl,
-      marketInsightsEnabled: store.isAdminUser,
       categories: store.categories,
       emergency: vault.emergency,
       fx: live.fx,
@@ -508,7 +507,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       goals: vault.savingsGoals,
       netWorthHistory: vault.netWorthHistory,
     };
-  }, [vault, live.quotes, live.portfolio, live.valuation, live.baselinePnl, live.fx, store.categories, store.isAdminUser]);
+  }, [vault, live.quotes, live.portfolio, live.valuation, live.baselinePnl, live.fx, store.categories]);
 
   // Cloud can propose one lookup, but neither requests nor results may use
   // a different or no-longer-open vault after an asynchronous response.

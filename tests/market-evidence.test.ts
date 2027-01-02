@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {parseBitcoinDaily,parseFredMacro,publicMarketBasket,shouldRefreshPublicEvidence} from '../src/insights/marketEvidence';
 const now=Date.UTC(2027,0,1,12),day=86400000;
 describe('public market evidence',()=>{
- it('only refreshes an owner-visible panel at the bounded cadence',()=>{
+ it('only refreshes an active, visible panel at the bounded cadence',()=>{
   expect(shouldRefreshPublicEvidence(true,true,0,now)).toBe(true);
   expect(shouldRefreshPublicEvidence(false,true,0,now)).toBe(false);
   expect(shouldRefreshPublicEvidence(true,false,0,now)).toBe(false);

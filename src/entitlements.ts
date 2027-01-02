@@ -1,14 +1,5 @@
-// ============================================================================
-// OmniFlow — Entitlements (Free / Pro).
-//
-// A single, pure source of truth for which features are unlocked. Wired to
-// the admin row `omniflow_user_tier` (set by the admin console); when the
-// tier is 'free' (or unset) only the FREE features are available.
-//
-// This is the switch that the Lemon Squeezy checkout / Supabase DB will flip
-// when a user upgrades to Pro. Until then, the flag defaults to 'free' so
-// no feature is accidentally unlocked without payment.
-// ============================================================================
+// Released user features are available to all accounts during the open beta.
+// A future paid rollout must explicitly change this policy, not a vault field.
 
 export type Tier = 'free' | 'pro';
 
@@ -30,7 +21,7 @@ export const FREE_FEATURES = [
   'multi-currency',
 ] as const;
 
-/** Features unlocked only when tier === 'pro'. */
+/** Features planned for a future Pro tier; available during beta. */
 export const PRO_FEATURES = [
   'llm-coach',
   'csv-export-pnl',
@@ -45,22 +36,14 @@ export interface Entitlements {
   has: (feature: string) => boolean;
 }
 
-/**
- * Build the entitlement set for a given tier.
- * `has` returns true for any FREE feature on either tier, and for PRO
- * features only when `tier === 'pro'`.
- */
-export function makeEntitlements(tier: Tier): Entitlements {
-  const free = new Set<string>(FREE_FEATURES as readonly string[]);
-  const pro = new Set<string>(PRO_FEATURES as readonly string[]);
+/** Effective entitlement policy, not a persisted billing or account mutation. */
+export function makeEntitlements(_storedTier: Tier): Entitlements {
+  const released = new Set<string>([...FREE_FEATURES, ...PRO_FEATURES]);
   return {
-    tier,
-    has: (feature: string) => free.has(feature) || (tier === 'pro' && pro.has(feature)),
+    tier: DEFAULT_TIER,
+    has: (feature: string) => released.has(feature),
   };
 }
 
-/** Default tier when no row exists.
- *  TESTING PHASE: Pro is the default so every existing and new user gets
- *  full Pro features without requiring a Lemon Squeezy checkout. Revert to
- *  'free' when the paywall goes live. */
+/** Open beta: all regular released features unlocked for every account. */
 export const DEFAULT_TIER: Tier = 'pro';

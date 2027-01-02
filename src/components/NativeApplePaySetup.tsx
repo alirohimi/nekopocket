@@ -1,11 +1,15 @@
 import {useState} from 'react';
 import {nativeCaptureSetupSteps,pairingMode} from '../domain/nativeCaptureMode';
 import {useVaultStore} from '../store/store';
-import {nativeLiveCaptureVisible,nativeCaptureShortcutUrl,type NativeCapturePairing} from '../services/nativeCaptureClient';
+import {nativeLiveCaptureVisible,nativeCaptureEnabled,nativeCaptureShortcutUrl,type NativeCapturePairing} from '../services/nativeCaptureClient';
 
 export function NativeApplePaySetup(){
  const store=useVaultStore();
- if(!nativeLiveCaptureVisible(store.isAdminUser)||!store.cloudSynced)return null;
+ if(!store.cloudSynced)return null;
+ if(!nativeLiveCaptureVisible(store.isAdminUser)){
+  if(!nativeCaptureEnabled('live'))return null;
+  return <section className="apple-pay-card" aria-label="Apple Pay availability"><header className="apple-pay-title"><h3>Apple Pay</h3><span className="apple-pay-status">In testing</span></header><p className="small muted">Automatic capture is being tested before rollout. For now, import Apple Pay files or your bank statement below.</p></section>;
+ }
  return <CaptureSetup key={store.scope}/>;
 }
 

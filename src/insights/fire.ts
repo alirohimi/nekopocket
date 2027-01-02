@@ -289,6 +289,22 @@ export function buildFirePlanQuestion(a: FirePlanQuestionArgs): string {
   );
 }
 
+/** A private explanation of the exact projection, without any provider call. */
+export function renderFirePlanReview(a: FirePlanQuestionArgs): string {
+  const money = a.fmt;
+  const intro = `With your current ${a.years}-year horizon and ${money(a.contribution)} monthly contribution, your expected projection is **${money(a.expected.endValue)}** in today's purchasing power. The illustrative conservative and optimistic projections are ${money(a.conservative.endValue)} and ${money(a.optimistic.endValue)}.`;
+  if (!(a.annualSpend > 0) || !(a.withdrawalRatePct > 0)) {
+    return intro + '\n\nEnter your expected annual retirement spending and withdrawal rate to assess the target. These scenarios are assumptions, not a forecast.';
+  }
+  const target=fireNumber(a.annualSpend,a.withdrawalRatePct);
+  const gap=target-a.expected.endValue;
+  const cautious=a.conservative.endValue>=target;
+  const assessment=gap>0?`The expected case is ${money(gap)} short of your target. Try a longer horizon, a larger affordable contribution, or lower planned spending instead of assuming higher returns.`:
+    cautious?'Even the conservative illustration reaches your target. Check that your spending assumption includes future essentials and keep emergency reserves separate.':
+    'The expected illustration reaches your target, but the conservative case does not. Test a longer horizon or additional affordable contributions for a margin of safety.';
+  return intro+`\n\nYour planning target is **${money(target)}** at a ${a.withdrawalRatePct}% withdrawal rate. ${assessment}\n\nThese scenarios assume constant returns and inflation; they are not a forecast or a guarantee of retirement readiness.`;
+}
+
 export function yearsToFire(points: GrowthPoint[], target: number): number | null {
   if (!(target > 0)) return null;
   const crossing = points.findIndex((point) =>

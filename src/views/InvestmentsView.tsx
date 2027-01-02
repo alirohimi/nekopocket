@@ -32,7 +32,8 @@ import { classReferenceSymbol } from '../services/marketData';
 import { computeEmergency, effectiveAssetClass, predictedBrokerValueBase } from '../insights';
 import { recordAutoTrackSample, calibrationSanity, autoTrackDrift } from '../insights/autotrack';
 import { isMarketQuote, calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
-import { parseBrokerScreenshot, type ParsedBrokerAccountRow } from '../ai/brokerSync';
+import { parseBrokerScreenshot, parseBrokerOcrText, type ParsedBrokerAccountRow } from '../ai/brokerSync';
+import { ocrImage } from '../services/ocr';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
 import { ThemedSelect } from '../components/ThemedSelect';
@@ -1043,25 +1044,28 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
 
   const scanBrokerImageFile = async (file: File) => {
     const cfg = store.llmConfig;
-    if (!cfg) {
-      toast('Configure an AI provider in Settings -> AI Model Control first.', 'err');
-      return;
-    }
     setAiScanning(true);
-    setScanMsg('AI reading portfolio balances & yields from screenshot…');
+    setScanRows([]);
+    setScanMsg(cfg ? 'AI reading portfolio balances & yields from screenshot…' : 'Reading screenshot privately on this device…');
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result ?? ''));
-        fr.onerror = () => reject(new Error('Could not read image'));
-        fr.readAsDataURL(file);
-      });
-      const rows = await parseBrokerScreenshot(cfg, dataUrl, vault.accounts, base);
+      let rows: ParsedBrokerAccountRow[];
+      if (cfg) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result ?? ''));
+          fr.onerror = () => reject(new Error('Could not read image'));
+          fr.readAsDataURL(file);
+        });
+        rows = await parseBrokerScreenshot(cfg, dataUrl, vault.accounts, base);
+      } else {
+        const {text,confidence} = await ocrImage(file);
+        rows = confidence >= 0.65 ? parseBrokerOcrText(text,vault.accounts) : [];
+      }
       applyBrokerRows(rows);
       setScanRows(rows);
       setScanMsg(rows.length
         ? 'Check the account beside each imported balance before saving.'
-        : 'No portfolio cards found. Try a screenshot that shows the labels and balances.');
+        : 'No reliable balances found. Use a clearer screenshot with account names and currency, import a PDF, or enter the values manually.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setScanMsg(`AI scan failed: ${msg}`);
@@ -1390,7 +1394,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const hasAccounts = vault.accounts.length > 0;
   const overview = section === 'overview' && hasAccounts;
   const toolOptions: { value: PageSection; label: string }[] = [
-    ...(store.isAdminUser ? [{ value: 'market-insights' as const, label: 'Market Insights' }] : []),
+    { value: 'market-insights', label: 'Market Insights' },
     { value: 'breakdown', label: 'Portfolio breakdown' },
     { value: 'strategy', label: 'Target allocation' },
     { value: 'tools', label: 'Contributions & auto-invest' },
@@ -1419,7 +1423,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
 
       {section!=='add'&&<PendingContributionCard vault={vault} onOpen={setReconcileAccountId}/>}
       {reconcileAccountId&&<InvestmentReconcileDialog key={reconcileAccountId} vault={vault} accountId={reconcileAccountId} evidence={reconciliationEvidence} syncState={store.syncState} onCommit={store.reconcileInvestmentAccount} onClose={()=>setReconcileAccountId(null)}/>}
-      {hasAccounts && (
+      {(hasAccounts || section !== 'add') && (
         <div className="portfolio-controls">
           <div className="seg" role="group" aria-label="Portfolio views">
             <button type="button" aria-pressed={section === 'overview'} onClick={() => showSection('overview')}>Overview</button>
@@ -1468,6 +1472,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       )}
 
       <div ref={manageRef} className="portfolio-section" tabIndex={-1}>
+      {section === 'overview' && !hasAccounts && <section className="card home-start"><h2>No investments yet</h2><p>Add an investment account to see your portfolio overview and personalized research.</p><button type="button" className="btn sm" onClick={()=>showSection('add')}>Add investment account</button></section>}
       {overview && (
       <>
 
@@ -1611,7 +1616,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       </>
       )}
 
-        {section === 'market-insights' && (store.isAdminUser ? <MarketInsightsPanel onReview={()=>showSection('overview')} onPlan={()=>showSection('rebalancer')} /> : <p className="empty">Market Insights is currently in owner pilot.</p>)}
+        {section === 'market-insights' && <MarketInsightsPanel onReview={()=>showSection('overview')} onPlan={()=>showSection('rebalancer')} />}
         {section === 'checkup' && (
           <>
             <MonthEndClose accounts={vault.accounts} reports={vault.monthCloseReports ?? []}
@@ -2976,10 +2981,10 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
           >
             <div style={{ flex: '1 1 200px', minWidth: 0 }}>
               <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent)' }}>
-                AI Auto-Fill from Screenshot
+                {store.llmConfig ? 'AI Auto-Fill from Screenshot' : 'Auto-Fill from Screenshot'}
               </div>
               <div className="small muted" style={{ fontSize: 11.5 }}>
-                {scanMsg ?? 'Scanning sends the selected screenshot to your configured AI provider. Use a monthly PDF above for on-device import.'}
+                {scanMsg ?? (store.llmConfig ? 'Scanning sends the selected screenshot to your configured AI provider. Use a monthly PDF above for on-device import.' : 'Reads visible account names and balances on your device. Check the suggested amounts before saving.')}
               </div>
             </div>
             <label className="btn sm" style={{ cursor: aiScanning ? 'wait' : 'pointer', opacity: aiScanning ? 0.7 : 1 }}>
@@ -3003,7 +3008,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                 <div key={index} className="subpanel">
                   <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
                     <span>{row.extractedName || 'Unreadable account name'}</span>
-                    <strong>{formatMoney(row.currentValueBase, base)}</strong>
+                    <strong>{formatMoney(row.currentValueBase, row.currency)}</strong>
                   </div>
                   {row.matchedAccountId ? (
                     <div className="small muted">Matched to {row.matchedAccountName}</div>

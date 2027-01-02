@@ -110,6 +110,45 @@ function matchScreenshotAccount(
   return prefixes.length === 1 ? prefixes[0].account : null;
 }
 
+/**
+ * Conservative on-device OCR for broker balances. Only an exact known
+ * account label (or its unambiguous StashAway alias) and one explicitly
+ * denominated unsigned balance on the same line or immediately following
+ * "Balance" line are accepted. Never infer P&L, currency or holdings.
+ */
+export function parseBrokerOcrText(text: string, accounts: Array<{id:string;platformName:string}>): ParsedBrokerAccountRow[] {
+  if (text.length > 50000) return [];
+  const lines = text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const amount = /^(RM|MYR|USD|SGD|EUR|GBP|JPY|AUD|CAD|HKD|CNY|IDR|THB|PHP|VND|INR|KRW|CHF)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)$/i;
+  const combined = /^(.+?)\s+((?:RM|MYR|USD|SGD|EUR|GBP|JPY|AUD|CAD|HKD|CNY|IDR|THB|PHP|VND|INR|KRW|CHF)\s*\d.*)$/i;
+  const rows: ParsedBrokerAccountRow[] = [];
+  for (let i=0;i<lines.length;i++) {
+    const pair=combined.exec(lines[i]);
+    const name=(pair?.[1]??lines[i]).trim();
+    const key=normalizeAccountName(name);
+    if(!key||/^(?:total|overall|grand total)\b/.test(key))continue;
+    const matches=accounts.filter(a=>{
+      const candidate=normalizeAccountName(a.platformName);
+      return candidate===key||candidate.replace(/^stashaway /,'')===key;
+    });
+    if(matches.length!==1)continue;
+    // Explicit "Balance" is needed on the next line; arbitrary adjacent
+    // numbers could instead describe a deposit, yield or P&L.
+    const raw=pair?.[2]??/^Balance\s*:?\s+(.+)$/i.exec(lines[i+1]??'')?.[1];
+    const match=raw&&amount.exec(raw.trim());
+    if(!match)continue;
+    const value=Number(match[2].replace(/,/g,''));
+    if(!Number.isFinite(value)||value<=0||value>1e12)continue;
+    const cur=match[1].toUpperCase();
+    rows.push({matchedAccountId:matches[0].id,matchedAccountName:matches[0].platformName,extractedName:name,
+      currentValueBase:value,pnlBase:null,annualYieldPct:null,currency:cur==='RM'?'MYR':cur});
+    if(!pair)i++;
+  }
+  const counts=new Map<string,number>();
+  for(const row of rows)counts.set(row.matchedAccountId!,1+(counts.get(row.matchedAccountId!)??0));
+  return rows.map(row=>counts.get(row.matchedAccountId!)!>1?{...row,matchedAccountId:null,matchedAccountName:row.extractedName}:row);
+}
+
 function stripJsonFences(raw: string): string {
   const trimmed = raw.trim();
   const m = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);

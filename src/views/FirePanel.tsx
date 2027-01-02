@@ -25,6 +25,7 @@ import { estimateRetirementMonthlySpend, forecastCashFlow } from '../insights/fo
 import {
   blendedReturn,
   buildFirePlanQuestion,
+  renderFirePlanReview,
   capsuleSegments,
   fanPath,
   fanBounds,
@@ -210,7 +211,7 @@ function AiAdvisorCard({
     try {
       // The question embeds the USER-S CONFIGURED sliders (years, contribution,
       // spend, withdrawal rate) via the tested builder — never hardcoded values.
-      const question = buildFirePlanQuestion({
+      const args = {
         fmt: (v: number) => formatMoney(v, base),
         totalValue,
         weightsText,
@@ -223,10 +224,12 @@ function AiAdvisorCard({
         conservative: scenarios.conservative,
         expected: scenarios.expected,
         optimistic: scenarios.optimistic,
-      });
+      };
+      if (!store.llmConfig) { setAnswer(renderFirePlanReview(args)); return; }
+      const question = buildFirePlanQuestion(args);
       const thinking = (store.llmConfig?.thinking ?? 'medium') !== 'low';
       const ans = await coachAsk(question, ctx, store.llmConfig, [], [], thinking, undefined, { skipActionValidation: true });
-      setAnswer(ans.text);
+      setAnswer(ans.source === 'llm' ? ans.text : renderFirePlanReview(args));
       if (ans.degraded) {
         toast('Advisor key call failed — answered with the on-device rule engine.', 'err');
       }
@@ -239,7 +242,7 @@ function AiAdvisorCard({
 
   return (
     <div className="card">
-      <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>AI advisor</h2>
+      <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>{store.llmConfig ? 'AI advisor' : 'Plan review'}</h2>
       {llmAllowed ? (
         <>
           <button type="button" className="btn sm" disabled={pending} onClick={() => void analyze()}>

@@ -10,7 +10,7 @@ export type PublicMarketSnapshot={checkedAt:number;series:Readonly<Record<string
 const initial:PublicMarketSnapshot={checkedAt:0,series:{},short:[],macro:[],unavailable:[]};
 let snapshot=initial, inFlight:Promise<PublicMarketSnapshot>|null=null;
 export function getMarketInsightsEvidence():PublicMarketSnapshot{return snapshot;}
-export function shouldRefreshPublicEvidence(owner:boolean,visible:boolean,checkedAt:number,now:number):boolean{return owner&&visible&&(!checkedAt||now-checkedAt>=15*60000);}
+export function shouldRefreshPublicEvidence(enabled:boolean,visible:boolean,checkedAt:number,now:number):boolean{return enabled&&visible&&(!checkedAt||now-checkedAt>=15*60000);}
 export function parseBitcoinDaily(raw:unknown,now:number):EvidenceSeries|null{
  const prices=(raw as {prices?:unknown[]}|null)?.prices;
  if(!Array.isArray(prices)||prices.length>370||prices.length<2)return null;

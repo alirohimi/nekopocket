@@ -195,9 +195,7 @@ export interface VaultStore {
   vault: VaultBlob | null;
   llmConfig: LLMConfig | null;
 
-  /** Current billing tier ('free' | 'pro'). Defaults to 'free' until
-   *  Lemon Squeezy / DB wiring flips it. Source of truth: admin-settable
-   *  prefs.tier (set via the admin console / DB migration). */
+  /** Effective access tier during open beta; does not mutate billing. */
   tier: Tier;
   /** Entitlements derived from `tier`. Call `has('feature')` to gate UI. */
   entitlements: ReturnType<typeof makeEntitlements>;
@@ -2328,11 +2326,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     return resolveLlmConfig({ vault, llmPolicy, defaultLlm, isAdmin: isAdminUser });
   }, [vault, llmPolicy, defaultLlm, isAdminUser]);
 
-  // Billing tier: sourced from prefs.tier when set (admin / DB migration),
-  // otherwise defaults to 'free'. Entitlements are derived from it — the
-  // switch Lemon Squeezy / Supabase will flip on upgrade.
-  const tier: Tier = (vault?.prefs as { tier?: Tier } | undefined)?.tier ?? DEFAULT_TIER;
-  const entitlements = useMemo(() => makeEntitlements(tier), [tier]);
+  // Published beta feature policy is independent of historical stored plan.
+  // Never write or migrate the user's billing record here.
+  const storedTier: Tier = (vault?.prefs as { tier?: Tier } | undefined)?.tier ?? DEFAULT_TIER;
+  const entitlements = useMemo(() => makeEntitlements(storedTier), [storedTier]);
+  const tier = entitlements.tier;
 
   const store: VaultStore = {
     status,
