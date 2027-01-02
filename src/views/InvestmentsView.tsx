@@ -22,6 +22,7 @@ import { StashAwayMonthlyReports } from '../components/StashAwayMonthlyReports';
 import { StashAwayStatementPreview } from '../components/StashAwayStatementPreview';
 import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { FirePanel } from './FirePanel';
+import { MarketInsightsPanel } from './MarketInsightsPanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
@@ -1384,6 +1385,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const hasAccounts = vault.accounts.length > 0;
   const overview = section === 'overview' && hasAccounts;
   const toolOptions: { value: PageSection; label: string }[] = [
+    ...(store.isAdminUser ? [{ value: 'market-insights' as const, label: 'Market Insights' }] : []),
     { value: 'breakdown', label: 'Portfolio breakdown' },
     { value: 'strategy', label: 'Target allocation' },
     { value: 'tools', label: 'Contributions & auto-invest' },
@@ -1601,6 +1603,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       </>
       )}
 
+        {section === 'market-insights' && (store.isAdminUser ? <MarketInsightsPanel /> : <p className="empty">Market Insights is currently in owner pilot.</p>)}
         {section === 'checkup' && (
           <>
             <MonthEndClose accounts={vault.accounts} reports={vault.monthCloseReports ?? []}

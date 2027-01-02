@@ -67,6 +67,8 @@ export interface CoachContext {
   portfolio: PortfolioSummary | null;
   valuation?: InvestmentValuation | null;
   baselinePnl?: PortfolioPnl | null;
+  /** Owner pilot only; public market evidence never carries vault data. */
+  marketInsightsEnabled?: boolean;
   /** The user's category list — the only names `add_expense` / `edit_expense`
    *  may use in a proposed action. Threaded into `buildBrief` (so the LLM is
    *  told the exact valid set) and into `parseAction` (so proposals are

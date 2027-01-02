@@ -495,6 +495,8 @@ export interface UserPreferences {
   /** Target portfolio allocation (assetClass -> weight, weights may sum to
    *  anything; the rebalance engine works with relative proportions). */
   targetAllocation?: Record<string, number>;
+  /** Optional user-defined exposure caps (percentage points), never assumed. */
+  marketRiskCaps?: Record<string, number>;
   /** When true, the app arms a PWA notification for recurring bills that
    *  fall due within `billNoticeWindowDays`. */
   billReminders: boolean;

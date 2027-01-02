@@ -1,4 +1,4 @@
-const portfolioViews = ['overview', 'accounts', 'strategy', 'rebalancer', 'breakdown', 'tools', 'fire', 'checkup'] as const;
+const portfolioViews = ['overview', 'accounts', 'market-insights', 'strategy', 'rebalancer', 'breakdown', 'tools', 'fire', 'checkup'] as const;
 type RememberablePortfolioSection = (typeof portfolioViews)[number];
 export type PageSection = RememberablePortfolioSection | 'add' | 'holding';
 

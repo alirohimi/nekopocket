@@ -68,9 +68,11 @@ export function normalizeYahooSymbol(raw: string): string {
 /** Build the Yahoo Finance v8 chart URL, routing through the CORS-open
  *  Supabase Edge Function when configured so browser PWAs aren't blocked. */
 export function yahooChartUrl(symbol: string): string {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-  const explicit = env?.VITE_YAHOO_RELAY_URL?.trim();
-  const supa = env?.VITE_SUPABASE_URL?.trim();
+  // Vite only statically injects direct import.meta.env.KEY accesses.
+  // Optional access to import.meta itself survived minification and silently
+  // sent browser requests to Yahoo directly instead of the configured relay.
+  const explicit = import.meta.env.VITE_YAHOO_RELAY_URL?.trim();
+  const supa = import.meta.env.VITE_SUPABASE_URL?.trim();
   const derived =
     supa && !/^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(supa)
       ? `${supa.replace(/\/+$/, '').replace('.supabase.co', '.functions.supabase.co')}/yahoo-quote`

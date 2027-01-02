@@ -494,6 +494,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       portfolio: live.portfolio,
       valuation: live.valuation,
       baselinePnl: live.baselinePnl,
+      marketInsightsEnabled: store.isAdminUser,
       categories: store.categories,
       emergency: vault.emergency,
       fx: live.fx,
@@ -504,7 +505,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       goals: vault.savingsGoals,
       netWorthHistory: vault.netWorthHistory,
     };
-  }, [vault, live.quotes, live.portfolio, live.valuation, live.baselinePnl, live.fx, store.categories]);
+  }, [vault, live.quotes, live.portfolio, live.valuation, live.baselinePnl, live.fx, store.categories, store.isAdminUser]);
 
   // Cloud can propose one lookup, but neither requests nor results may use
   // a different or no-longer-open vault after an asynchronous response.
@@ -586,10 +587,10 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const councilAnswer=img?null:answerInvestorCouncil(q,ctx);
     const localIntent=localVaultIntent(q,coachMessages);
     let capitalArtifact:CapitalAllocationArtifact|undefined;
-    const localAnswer=img || (!privateNekoAi && localIntent!=='capitalDeployment' && localIntent!=='resilience') ? null : answerVaultQuestion(q, ctx, now, coachMessages,a=>{capitalArtifact=a;});
+    const localAnswer=img || (!privateNekoAi && localIntent!=='capitalDeployment' && localIntent!=='resilience' && localIntent!=='marketInsights') ? null : answerVaultQuestion(q, ctx, now, coachMessages,a=>{capitalArtifact=a;});
     // The active private review dominates deposit memory / provider context.
     // Explicit single-factor shock calculations retain precedence over advice.
-    const vaultAnswer=localIntent==='resilience'?(insightAnswer??localAnswer):(memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer);
+    const vaultAnswer=localIntent==='marketInsights'?localAnswer:localIntent==='resilience'?(insightAnswer??localAnswer):(memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer);
     let route:CoachRoute=img?{kind:'cloud',hasActiveMarket:false}:routeCoachMarket(q,coachMessages,ctx.prefs.baseCurrency,vaultAnswer);
     const marketPlan=route.kind==='market'?route.plan:null;
     const priorHistory=historyApproved&&draft.trim()===q?shareableHistory:[];

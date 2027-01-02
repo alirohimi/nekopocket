@@ -1,3 +1,5 @@
+import {buildMarketInsights,renderMarketInsights,isMarketInsightsQuestion} from '../insights/marketInsights';
+import {getMarketInsightsEvidence} from '../insights/marketEvidence';
 import {resolvePrivatePortfolioReview,resolvePortfolioReviewFrame} from './portfolioReviewContext';
 import {portfolioResilience,portfolioRecommendations} from './portfolioResilience';
 import { capitalDeploymentRequest, answerCapitalDeployment, type CapitalAllocationArtifact } from './localCapitalDeployment';
@@ -16,6 +18,7 @@ const classes: Record<AssetClass,[string,string]> = {
 };
 
 export function localVaultIntent(question: string, history: readonly {role:string;text:string}[] = []) {
+  if (isMarketInsightsQuestion(question,history)) return 'marketInsights';
   if (resolvePrivatePortfolioReview(question,history)==='resilience') return 'resilience';
   if (capitalDeploymentRequest(question,history)) return 'capitalDeployment';
   if (isVaultHealthQuestion(question)) return 'health';
@@ -41,6 +44,12 @@ export function localVaultIntent(question: string, history: readonly {role:strin
 }
 
 export function answerVaultQuestion(question: string, data: CoachContext, now: number, history: readonly {role:string;text:string;source?:string;capitalArtifact?:unknown}[] = [], onCapitalArtifact?:(a:CapitalAllocationArtifact)=>void): string | null {
+  if(isMarketInsightsQuestion(question,history)){
+    const id=/\b(?:aku|saya|pasar|portofolio|gimana)\b/i.test(question);
+    if(!data.marketInsightsEnabled)return id?'Market Insights masih dalam owner pilot.':'Market Insights is currently in owner pilot.';
+    const pub=getMarketInsightsEvidence();
+    return renderMarketInsights(buildMarketInsights(data,now,pub.series,pub),id?'id':'en');
+  }
   const frame=resolvePortfolioReviewFrame(question,history);
   if(frame?.response==='recommendations')return portfolioRecommendations(data,frame,now);
   if(frame?.purpose==='resilience')return portfolioResilience(data,frame.language==='id',now);
