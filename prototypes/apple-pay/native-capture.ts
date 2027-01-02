@@ -12,7 +12,7 @@ const REQUEST=/^[a-zA-Z0-9_-]{16,96}$/;
 const currencies=new Set(CURRENCIES.map(c=>c.code));
 const MAX_BODY=4096,MAX_PENDING=500,MAX_EVENTS=10000;
 const exact=(x:unknown,ks:string[]):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.prototype.hasOwnProperty.call(x,k));
-export class CaptureFault extends Error{constructor(readonly status:number){super('Capture rejected');}}
+export class CaptureFault extends Error{constructor(readonly status:number,readonly reason?:string){super('Capture rejected');}}
 export interface NativePairing{deviceId:string;writeToken:string;publicKey:CryptoKey;privateKey:CryptoKey}
 export interface NativeEnvelope{version:1;deviceId:string;eventId:string;wrappedKey:string;iv:string;ciphertext:string}
 export async function createNativePairing():Promise<NativePairing>{const keys=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['encrypt','decrypt']);return {deviceId:crypto.randomUUID(),writeToken:hex(crypto.getRandomValues(new Uint8Array(32))),publicKey:keys.publicKey,privateKey:keys.privateKey};}
@@ -20,8 +20,45 @@ export async function digest(value:string){return hex(new Uint8Array(await crypt
 export async function fingerprint(key:CryptoKey,v:string){return hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(v))));}
 async function eventId(device:string,requestId:string){const hash=await digest(device+':'+requestId);return `${hash.slice(0,8)}-${hash.slice(8,12)}-5${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`;}
 function validateEvent(x:unknown):CaptureEvent{return parseCaptureFile(JSON.stringify({version:1,events:[x]}))[0];}
-function parseTimestamp(s:unknown):string{if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(s))throw new CaptureFault(400);const date=new Date(s);const localDay=new Date(s.slice(0,10)+'T00:00:00Z');if(!Number.isFinite(date.getTime())||!Number.isFinite(localDay.getTime())||localDay.toISOString().slice(0,10)!==s.slice(0,10)||Number(s.slice(11,13))>23||Number(s.slice(14,16))>59||Number(s.slice(17,19))>59)throw new CaptureFault(400);return date.toISOString();}
-export async function normalize(device:string,x:unknown):Promise<{requestId:string;event:CaptureEvent}>{if(!exact(x,['version','requestId','merchant','accountAlias','amount','currency','timestamp'])||x.version!==1||typeof x.requestId!=='string'||!REQUEST.test(x.requestId)||typeof x.currency!=='string'||!currencies.has(x.currency)||typeof x.amount!=='string'||x.amount.length>24)throw new CaptureFault(400);const digits=new Intl.NumberFormat('en',{style:'currency',currency:x.currency}).resolvedOptions().maximumFractionDigits??2;if(!(digits===0?/^\d+$/:/^\d+(?:\.\d{1,2})?$/).test(x.amount))throw new CaptureFault(400);const [major,minor='']=x.amount.split('.');const amountMinor=Number(major)*10**digits+Number(minor.padEnd(digits,'0'));try{return {requestId:x.requestId,event:validateEvent({source:'apple-pay',sourceEventId:await eventId(device,x.requestId),accountAlias:x.accountAlias,amountMinor,currency:x.currency,capturedAt:parseTimestamp(x.timestamp),merchant:x.merchant})};}catch{throw new CaptureFault(400);}}
+function parseTimestamp(s:unknown):string{if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(s))throw new CaptureFault(400,'invalid_timestamp');const date=new Date(s);const localDay=new Date(s.slice(0,10)+'T00:00:00Z');if(!Number.isFinite(date.getTime())||!Number.isFinite(localDay.getTime())||localDay.toISOString().slice(0,10)!==s.slice(0,10)||Number(s.slice(11,13))>23||Number(s.slice(14,16))>59||Number(s.slice(17,19))>59)throw new CaptureFault(400,'invalid_timestamp');return date.toISOString();}
+const paymentKeys=['version','requestId','merchant','accountAlias','amount','currency','timestamp'];
+export async function normalize(device:string,x:unknown):Promise<{requestId:string;event:CaptureEvent}>{
+ if(!exact(x,paymentKeys)||x.version!==1||typeof x.requestId!=='string'||!REQUEST.test(x.requestId))throw new CaptureFault(400,'invalid_shape');
+ if(typeof x.currency!=='string'||!currencies.has(x.currency))throw new CaptureFault(400,'invalid_currency');
+ if(typeof x.amount!=='string'||x.amount.length>24)throw new CaptureFault(400,'invalid_amount');
+ const digits=new Intl.NumberFormat('en',{style:'currency',currency:x.currency}).resolvedOptions().maximumFractionDigits??2;
+ if(!(digits===0?/^\d+$/:/^\d+(?:\.\d{1,2})?$/).test(x.amount))throw new CaptureFault(400,'invalid_amount');
+ const [major,minor='']=x.amount.split('.');
+ const amountMinor=Number(major)*10**digits+Number(minor.padEnd(digits,'0'));
+ if(!Number.isSafeInteger(amountMinor)||amountMinor<=0||amountMinor>1e10)throw new CaptureFault(400,'invalid_amount');
+ const capturedAt=parseTimestamp(x.timestamp);
+ try{return {requestId:x.requestId,event:validateEvent({source:'apple-pay',sourceEventId:await eventId(device,x.requestId),accountAlias:x.accountAlias,amountMinor,currency:x.currency,capturedAt,merchant:x.merchant})};}
+ catch{throw new CaptureFault(400,'invalid_payment_fields');}
+}
+/** Live Shortcuts may serialize a currency value as a JSON number or a
+ * currency-prefixed string. Accept only exact, unambiguous equivalents.
+ * Never infer the currency, decimal separator or missing transaction fields. */
+export function canonicalizeLiveWalletInput(raw:unknown):unknown {
+ if(!exact(raw,paymentKeys))throw new CaptureFault(400,'invalid_shape');
+ const currency=typeof raw.currency==='string'?raw.currency.trim():raw.currency;
+ if(typeof currency!=='string'||!currencies.has(currency))throw new CaptureFault(400,'invalid_currency');
+ let amount=typeof raw.amount==='number'&&Number.isFinite(raw.amount)?String(raw.amount):raw.amount;
+ if(typeof amount==='string'){
+   if(amount.length>48)throw new CaptureFault(400,'invalid_amount');
+   let amountText=amount.trim();
+   const labels=currency==='MYR'?['MYR','RM']:[currency];
+   for(const label of labels){
+     if(amountText.startsWith(label)){amountText=amountText.slice(label.length).trim();break;}
+     if(amountText.endsWith(label)){amountText=amountText.slice(0,-label.length).trim();break;}
+   }
+   // Require an explicit decimal point for grouped values, avoiding comma ambiguity.
+   if(/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(amountText))amountText=amountText.replace(/,/g,'');
+   amount=amountText;
+ }
+ const timestamp=typeof raw.timestamp==='string'?raw.timestamp.replace(/([+-]\d{2})(\d{2})$/,'$1:$2'):raw.timestamp;
+ return {...raw,version:raw.version==='1'?1:raw.version,currency,amount,timestamp};
+}
+
 const aad=(deviceId:string,id:string)=>enc.encode(`neko-native-capture-v1:${deviceId}:${id}`);
 export async function seal(key:CryptoKey,deviceId:string,event:CaptureEvent):Promise<NativeEnvelope>{const raw=crypto.getRandomValues(new Uint8Array(32));const iv=crypto.getRandomValues(new Uint8Array(12));try{const aes=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt']);const [wrapped,cipher]=await Promise.all([crypto.subtle.encrypt({name:'RSA-OAEP'},key,raw),crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(deviceId,event.sourceEventId),tagLength:128},aes,enc.encode(JSON.stringify(event)))]);return {version:1,deviceId,eventId:event.sourceEventId,wrappedKey:base64(new Uint8Array(wrapped)),iv:base64(iv),ciphertext:base64(new Uint8Array(cipher))};}finally{raw.fill(0);}}
 export async function openNativeEnvelope(privateKey:CryptoKey,e:NativeEnvelope):Promise<CaptureEvent>{if(e.version!==1||!UUID.test(e.deviceId)||!UUID.test(e.eventId)||e.wrappedKey.length>1024||e.iv.length!==16||e.ciphertext.length>8192)throw Error('Invalid envelope');const raw=new Uint8Array(await crypto.subtle.decrypt({name:'RSA-OAEP'},privateKey,unbase64(e.wrappedKey)));try{if(raw.length!==32)throw Error('Invalid envelope');const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:unbase64(e.iv),additionalData:aad(e.deviceId,e.eventId),tagLength:128},key,unbase64(e.ciphertext));const event=validateEvent(JSON.parse(dec.decode(bytes)));if(event.sourceEventId!==e.eventId)throw Error('Invalid envelope');return event;}finally{raw.fill(0);}}
