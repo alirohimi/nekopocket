@@ -1,3 +1,4 @@
+import { contextualRequestValid, validContextualLookup, parseContextualPlan } from './contextualAgent.mjs'
 import { validAgentTask, validAgentEvidence, parseAgentTaskText } from './hybridAgent.mjs'
 import { validMarketIntentTool } from './marketIntentTool.mjs'
 import { validMarketTool } from './marketTool.mjs'
@@ -94,10 +95,11 @@ export function makeBroker({store,defaultConnection,adapters}) {
       return {modelCount:list.length}
     },
     async chat(subject,body){
-      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy','agentEvidence'].includes(f))
+      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy','agentEvidence','taskFrame'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
-      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1'].includes(body.toolPolicy))fail('invalid_message')
+      if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1','contextual-agent-v1'].includes(body.toolPolicy))fail('invalid_message')
+      if(!contextualRequestValid(body))fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       const history=validatedCloudHistory(body)
       const agentEvidence=Object.hasOwn(body,'agentEvidence')?validAgentEvidence(body.agentEvidence):undefined
@@ -117,12 +119,18 @@ export function makeBroker({store,defaultConnection,adapters}) {
         c=await checked(subject,body.ref)
       }
       try {
-        const allowTools=['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1'].includes(body.toolPolicy)
+        const contextual=body.toolPolicy==='contextual-agent-v1'
+        const allowTools=['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1','contextual-agent-v1'].includes(body.toolPolicy)
         const expanded=body.toolPolicy!=='local-vault-v1'
         const semantic=body.toolPolicy==='local-vault-v4'
         const agentPlan=body.toolPolicy==='hybrid-agent-v1'
         const market=body.toolPolicy==='local-vault-v3'||semantic||agentPlan
-        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(agentEvidence?{agentEvidence}:{}),...(agentPlan?{agentPlan:true}:{}),...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
+        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(contextual?{contextualPlan:body.taskFrame}:{}),...(agentEvidence?{agentEvidence}:{}),...(agentPlan?{agentPlan:true}:{}),...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
+        if(contextual){
+          const selected=typeof reply==='string'?parseContextualPlan(reply):validContextualLookup(reply)?.args;
+          if(!selected)fail('provider_response_invalid')
+          return {name:'plan_finance_turn',args:selected}
+        }
         if(typeof reply!=='string'){
           const lookup=allowTools?((agentPlan?validAgentTask(reply):null)??(semantic?validMarketIntentTool(reply):null)??(market?validMarketTool(reply,body.text):null)??validVaultTool(reply,body.text,expanded)):null
           if(!lookup)fail('provider_unavailable')

@@ -1,3 +1,4 @@
+import { validateTaskFrame,type FinanceTaskFrame } from '../../supabase/functions/neko-ai/contextualAgent.mjs'
 import { validAgentEvidence, type AgentEvidence } from '../../supabase/functions/neko-ai/hybridAgent.mjs'
 import type { CloudTurn } from '../ai/coachCloudContext'
 import type { AdminAiProbe } from '../lib/platformAiConfig'
@@ -8,6 +9,8 @@ export const providerLabel = {openai:'OpenAI',claude:'Claude',gemini:'Gemini'}
 export type NekoConnection = { source:'off' | 'default' | 'personal', provider:NekoProvider | null, ref:string | null, model?:string }
 export const privateNekoAi = import.meta.env.VITE_PRIVATE_NEKO_AI === 'true'
 export const hybridNekoAgent = import.meta.env.VITE_NEKO_HYBRID_AGENT === 'true'
+// Versioned backend is deployed before enabling production. Explicit false is rollback.
+export const contextualNekoAgent=privateNekoAi&&hybridNekoAgent&&(import.meta.env.VITE_NEKO_CONTEXTUAL_AGENT==='true'||(import.meta.env.PROD&&import.meta.env.VITE_NEKO_CONTEXTUAL_AGENT!=='false'))
 const route='/api/neko-ai'
 export class NekoAiQuotaError extends Error {
   readonly code = 'quota'
@@ -60,6 +63,11 @@ export function makeNekoAiClient(getToken:()=>Promise<string|undefined>, fetcher
     models:()=>request<{ref:string,models:{id:string}[]}>('/models'),
     test:(ref:string)=>request<{modelCount:number}>('/test','POST',{ref}),
     adminTest:(input:AdminAiProbe)=>request<{ok:boolean}>('/admin-test','POST',input),
+    contextualPlan:async(ref:string,model:string,text:string,frame:FinanceTaskFrame|null)=>{
+      const safe=frame===null?null:validateTaskFrame(frame);
+      if(frame!==null&&!safe)throw new Error('Invalid finance task context. Nothing was sent.');
+      return request<{lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',toolPolicy:'contextual-agent-v1',taskFrame:safe});
+    },
     agentPlan:(ref:string,model:string,text:string)=>request<{reply?:string;lookup?:unknown}>('/chat','POST',{ref,model,text,allowSend:true,policy:'text-only-v1',toolPolicy:'hybrid-agent-v1'}),
     agentExplain:async(ref:string,model:string,text:string,agentEvidence:AgentEvidence)=>{
       const safe=validAgentEvidence(agentEvidence);

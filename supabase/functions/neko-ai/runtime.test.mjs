@@ -43,6 +43,7 @@ const fixture=(nativeTool=false)=>{
     return Response.json({models:[{name:'models/gemini-2.5-flash',supportedGenerationMethods:['generateContent']}]})
   }
   if(u.pathname==='/v1/models')return Response.json({data:[{id:'gpt-4o'}]})
+  if(u.pathname==='/v1/responses'&&nativeTool==='contextual')return Response.json({output:[{type:'function_call',name:'plan_finance_turn',arguments:JSON.stringify({task:'portfolio_overview',scope:'combined',period:'current',transition:'revise',presentation:'brief',language:'en'})}]})
   if(u.pathname==='/v1/responses'&&nativeTool)return Response.json({output:[{type:'function_call',name:'read_vault_fact',arguments:JSON.stringify({metric:'highest_daily_spend',period:'this_month'})}]})
   if(u.pathname==='/v1/responses')return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'NEKO_FINANCE\nmock reply'}]}]})
   throw Error('Unexpected mock route')
@@ -152,3 +153,14 @@ test('only explicitly consented history is forwarded and invalid history cannot 
  assert.deepEqual(payload.input,[{role:'user',content:history[0].text},{role:'assistant',content:history[1].text},{role:'user',content:'Why?'}])
  assert.doesNotMatch(payload.instructions,/Earlier public answer/)
 })
+test('contextual task descriptor is checked before quota/provider, and correct lookup returns through authenticated runtime',async()=>{
+ const f=fixture('contextual');
+ const payload={ref:'default-r1',model:'nekopocket-default',text:'Include the emergency reserve',policy:'text-only-v1',allowSend:true,toolPolicy:'contextual-agent-v1',taskFrame:{v:1,task:'portfolio_overview',scope:'investments',period:'current'}};
+ for(const bad of [{...payload,taskFrame:{...payload.taskFrame,total:42}},{...payload,history:[{role:'user',text:'private'}]},{...payload,allowSend:false}]){
+  const r=await f.use('chat',{method:'POST',body:bad});assert.ok([400,428].includes(r.status));
+ }
+ assert.equal(f.outbound.length,0);
+ const r=await f.use('chat',{method:'POST',body:payload});assert.equal(r.status,200);
+ assert.equal((await r.json()).lookup.args.scope,'combined');
+ const sent=JSON.parse(f.outbound.at(-1).body);assert.match(sent.instructions,/portfolio_overview/);assert.equal(sent.input,payload.text);assert.equal(sent.tools.length,1);
+});

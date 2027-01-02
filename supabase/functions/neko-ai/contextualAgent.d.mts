@@ -1,0 +1,15 @@
+export type FinanceTask='portfolio_overview'|'portfolio_value'|'portfolio_allocation'|'portfolio_pnl'|'portfolio_resilience'|'portfolio_recommendations'|'emergency_reserve'|'net_worth'|'capital_distribution'|'capital_refine'|'spend_total'|'spend_lowest_day'|'spend_highest_day'|'spend_activity'|'budget'|'debt'|'goals'|'cashflow'|'retirement'|'market_insights'|'market_quote'|'market_history'|'market_entry'|'order_instructions'|'order_explain'|'order_quantity'|'order_compare'|'education'|'clarify'|'out_of_scope';
+export type FinanceScope='none'|'investments'|'combined'|'reserve';
+export type FinancePeriod='current'|'all'|'today'|'yesterday'|'this_month'|'last_month'|'unsupported';
+export type FinanceTaskFrame={v:1;task:FinanceTask;scope:FinanceScope;period:FinancePeriod};
+export type ContextualPlan={task:FinanceTask;scope:FinanceScope;period:FinancePeriod;transition:'new'|'continue'|'revise';presentation:'brief'|'detailed'|'recommendations';language:'en'|'id'};
+export const tasks:readonly FinanceTask[];
+export const contextualTaskName:'plan_finance_turn';
+export const contextualPlanSchema:{type:string;properties:Record<string,unknown>;required:string[];additionalProperties:false};
+export const contextualToolDescription:string;
+export function validateTaskFrame(v:unknown):FinanceTaskFrame|null;
+export function validateContextualPlan(v:unknown):ContextualPlan|null;
+export function validContextualLookup(v:unknown):{name:'plan_finance_turn';args:ContextualPlan}|null;
+export function parseContextualPlan(v:unknown):ContextualPlan|null;
+export function contextualRequestValid(v:unknown):boolean;
+export function contextualPlannerPrompt(v:FinanceTaskFrame|null):string;

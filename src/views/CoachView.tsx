@@ -1,3 +1,5 @@
+import {activeFinanceTask,taskForLocalAnswer,runFinancePlan,offlineFinancePlan,plannerText,validateEducationReply,type FinanceTaskState} from '../ai/contextualFinanceAgent';
+import {validContextualLookup} from '../../supabase/functions/neko-ai/contextualAgent.mjs';
 import { capitalDeploymentRequest, deploymentMarketBudget, type CapitalAllocationArtifact } from '../ai/localCapitalDeployment';
 import { resolveMarketDecision, marketPlanFromLookup, mayNeedMarketTool, marketTools, composeMarketAnswer, resolveMarketReferenceLookup, marketReferenceFromLookup, marketSubjectFromLookup, type MarketPlan } from '../ai/marketIntelligence';
 import { calculateOrderArtifact, findActiveOrderArtifact } from "../ai/orderArtifact";
@@ -10,7 +12,7 @@ import { answerCoachMemory, resolvePreviousCapitalContext } from '../ai/coachMem
 import { resolveSpendFollowup } from '../ai/localSpend';
 import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
-import { nekoAiClient, NekoAiQuotaError, NekoAiProviderError, privateNekoAi, hybridNekoAgent, providerLabel, type NekoConnection } from '../services/nekoAiClient';
+import { nekoAiClient, NekoAiQuotaError, NekoAiProviderError, privateNekoAi, hybridNekoAgent, contextualNekoAgent, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
 // ============================================================================
 // Coach — Gemini-style conversational financial advisor.
@@ -509,6 +511,12 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
 
   // Cloud can propose one lookup, but neither requests nor results may use
   // a different or no-longer-open vault after an asynchronous response.
+  // A lock followed by unlock is a new vault session even if the account ID
+  // is unchanged. Invalidate pending replies across that boundary, not on
+  // ordinary quote/ledger rerenders.
+  const vaultEpoch=useRef(0);
+  const unlocked=!!vault;
+  useEffect(()=>{vaultEpoch.current++;return ()=>{vaultEpoch.current++;}},[accountId,unlocked]);
   const activeVaultContext = useRef<{subject: string | undefined; context: CoachContext | null} | null>(null);
   useEffect(() => {
     activeVaultContext.current = {subject: accountId, context: ctx};
@@ -592,19 +600,42 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     // Explicit single-factor shock calculations retain precedence over advice.
     const vaultAnswer=(localIntent==='marketInsights'||localIntent==='portfolioOverview')?localAnswer:localIntent==='resilience'?(insightAnswer??localAnswer):(memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer);
     let route:CoachRoute=img?{kind:'cloud',hasActiveMarket:false}:routeCoachMarket(q,coachMessages,ctx.prefs.baseCurrency,vaultAnswer);
-    const marketPlan=route.kind==='market'?route.plan:null;
     const priorHistory=historyApproved&&draft.trim()===q?shareableHistory:[];
+    const priorTask=contextualNekoAgent&&!img?activeFinanceTask(coachMessages):null;
+    const directIntent=localVaultIntent(q,[]);
+    const contextualCandidate=contextualNekoAgent&&!img&&!priorHistory.length&&!memoryAnswer&&!previousAnswer&&
+      (route.kind==='cloud'||route.kind==='clarify'||(route.kind==='local'&&!!priorTask&&!directIntent&&!answerFinanceInsight(q,ctx,now)));
+    const contextualRef=privateCurrent?.connection.ref;
+    const contextAuthorized=!!contextualRef&&!!selectedModel&&!!accountId&&online&&
+      (usingAdminModel||(consent?.subject===accountId&&consent.ref===contextualRef&&consent.model===selectedModel&&consent.text===q));
+    const useContextual=contextualCandidate&&contextAuthorized;
+    let offlineTask:FinanceTaskState|undefined;
+    if(contextualNekoAgent&&!img&&route.kind==='local'&&directIntent&&!memoryAnswer&&!previousAnswer){
+      const direct=taskForLocalAnswer(q,[],directIntent,null);
+      if(direct&&(direct.frame.scope==='combined'||direct.frame.task==='portfolio_value'||direct.frame.task==='emergency_reserve')){
+        const result=runFinancePlan({task:direct.frame.task,scope:direct.frame.scope,period:direct.frame.period,transition:'new',presentation:'brief',language:/\b(?:aku|saya|tolong|aset|dana)\b/i.test(q)?'id':'en'},q,coachMessages,ctx,now);
+        if(result.kind==='local'){route={kind:'local',answer:result.text};offlineTask=result.state;}
+      }
+    }
+    if(contextualCandidate&&!useContextual){
+      const fallback=offlineFinancePlan(q,priorTask);
+      if(fallback){
+        const result=runFinancePlan(fallback,q,coachMessages,ctx,now);
+        if(result.kind==='local'){route={kind:'local',answer:result.text};offlineTask=result.state;}
+      }
+    }
+    const marketPlan=route.kind==='market'?route.plan:null;
     const priorOrder = findActiveOrderArtifact(coachMessages);
-    const useHybrid = privateNekoAi && hybridNekoAgent && !img && !priorHistory.length &&
+    const useHybrid = !useContextual && privateNekoAi && hybridNekoAgent && !img && !priorHistory.length &&
       hybridEligible(route,priorOrder,q) && (!vaultAnswer || route.kind==='market');
     const privateCapital=capitalDeploymentRequest(q,coachMessages);
     const canSendHybrid = useHybrid && (!vaultAnswer||privateCapital?.entryOnly===true) && online && !!accountId && !!privateCurrent?.connection.ref && !!selectedModel &&
       (usingAdminModel || (consent?.subject===accountId && consent.ref===privateCurrent?.connection.ref && consent.model===selectedModel && consent.text===q));
-    if(!useHybrid&&privateNekoAi&&route.kind==='cloud'&&route.hasActiveMarket&&(!privateCurrent?.connection.ref||!selectedModel||!accountId)){
+    if(!useContextual&&!useHybrid&&privateNekoAi&&route.kind==='cloud'&&route.hasActiveMarket&&(!privateCurrent?.connection.ref||!selectedModel||!accountId)){
       route={kind:'local',answer:route.clarification??'Which market detail would you like to check?'};
     }
-    const cloudPairRef=!useHybrid&&privateNekoAi&&route.kind==='cloud'&&cloudScope?cloudScope:undefined;
-    if(!useHybrid&&privateNekoAi && route.kind==='cloud'){
+    const cloudPairRef=!useContextual&&!useHybrid&&privateNekoAi&&route.kind==='cloud'&&cloudScope?cloudScope:undefined;
+    if(!useContextual&&!useHybrid&&privateNekoAi && route.kind==='cloud'){
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
       if(!ref||!selectedModel||!accountId){toast('The AI connection is unavailable right now. Try again in a moment.','err');return;}
@@ -625,11 +656,12 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     if (expenseImage) setExpenseReview(null);
     store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, ...(cloudPairRef?{cloudConversationRef:cloudPairRef}:{}), at: Date.now() });
     const subject=accountId;
-    const isActive=()=>activeVaultContext.current?.subject===subject&&!!activeVaultContext.current?.context;
+    const sendVaultEpoch=vaultEpoch.current;
+    const isActive=()=>vaultEpoch.current===sendVaultEpoch&&activeVaultContext.current?.subject===subject&&!!activeVaultContext.current?.context;
     const executeLocalMarket=async(plan:MarketPlan)=>{
       const evidence=await marketTools.run(plan);
       const active=activeVaultContext.current;
-      if(!active?.context||active.subject!==subject)throw new Error('inactive');
+      if(!isActive()||!active?.context||active.subject!==subject)throw new Error('inactive');
       const capital=capitalDeploymentRequest(q,coachMessages)??(route.kind==='market'?capitalDeploymentRequest(route.state.anchorQuestion??''):null);
       const currentLocal=capital?.entryOnly ? null : answerVaultQuestion(q,active.context,Date.now(),coachMessages);
       const budget=capital&&!capital.review?deploymentMarketBudget(capital,active.context):undefined;
@@ -637,6 +669,57 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       const effectivePlan=budget?{...plan,orderBudget:direct.kind==='market'?direct.plan.orderBudget:undefined}:plan;
       return {evidence,text:composeMarketAnswer(currentLocal,effectivePlan,evidence,budget),artifact:calculateOrderArtifact(effectivePlan,evidence,budget)};
     };
+    if(useContextual&&contextualRef){
+      setConsent(null);store.markCoachPending(threadId);
+      const requestEpoch=networkEpoch.current;
+      const record=(state:'verified'|'failed',quota=false)=>{
+        if(subject&&networkEpoch.current===requestEpoch&&navigator.onLine!==false&&isActive())
+          setPrivatePresence({subject,ref:contextualRef,model:selectedModel,state,quota,at:Date.now()});
+      };
+      const emit=(text:string,state?:FinanceTaskState,artifact?:CapitalAllocationArtifact,orderArtifact?:NonNullable<ReturnType<typeof calculateOrderArtifact>>)=>{
+        if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text,source:'rules',...(state?{financeTask:state}:{}),...(artifact?{capitalArtifact:artifact}:{}),...(orderArtifact?{orderArtifact}:{}),at:Date.now()});
+      };
+      const fallback=()=>{
+        const current=activeVaultContext.current?.context;
+        if(!isActive()||!current)return;
+        const fp=offlineFinancePlan(q,priorTask);
+        if(fp){const result=runFinancePlan(fp,q,coachMessages,current,Date.now());if(result.kind==='local'){emit(result.text,result.state,result.capitalArtifact);return;}}
+        if(route.kind==='local'){emit(route.answer,taskForLocalAnswer(q,coachMessages,localIntent,priorTask)??undefined,capitalArtifact);return;}
+        emit('I couldn’t verify the next step with the AI provider. Your recorded balances have not changed. Try again when the connection is available.');
+      };
+      try{
+        // The only extra context is a closed enum task descriptor. Never pass
+        // the prior answer, user/account labels, amounts, or vault rows.
+        const reply=await nekoAiClient.contextualPlan(contextualRef,selectedModel,plannerText(q),priorTask?.frame??null);
+        if(!isActive())return;
+        const selected=validContextualLookup(reply.lookup);
+        if(!selected)throw new Error('Invalid semantic plan');
+        const current=activeVaultContext.current!.context!;
+        const result=runFinancePlan(selected.args,q,coachMessages,current,Date.now());
+        record('verified');
+        if(result.kind==='local'){emit(result.text,result.state,result.capitalArtifact);return;}
+        if(result.kind==='clarify'||result.kind==='out_of_scope'){emit(result.text,result.kind==='out_of_scope'?{frame:{v:1,task:'education',scope:'none',period:'current'}}:undefined);return;}
+        if(result.kind==='education'){
+          // Public education only, with no vault tools and no raw prior local context.
+          const answer=await nekoAiClient.chat(contextualRef,selectedModel,plannerText(q),false);
+          if(!isActive())return;
+          const validated=validateEducationReply(answer.reply);
+          if(!validated)throw new Error('Unverified education answer');
+          emit(attachCoachReadingIds(validated,publicFinanceReading(q).map(s=>s.id)),result.state);return;
+        }
+        const marketRoute=route.kind==='local'?routeCoachMarket(q,coachMessages,current.prefs.baseCurrency,null):route;
+        const marketResult=await runHybridAgent({question:q,history:coachMessages,base:current.prefs.baseCurrency,route:marketRoute,market:executeLocalMarket,active:isActive,
+          plan:async()=>({lookup:{name:'select_finance_task',args:{purpose:result.purpose}}}),
+          explain:(msg,evidence)=>nekoAiClient.agentExplain(contextualRef,selectedModel,plannerText(msg),evidence)});
+        if(marketResult&&isActive())emit(marketResult.text,result.state,undefined,marketResult.artifact??undefined);
+        else fallback();
+      }catch(error){
+        record('failed',error instanceof NekoAiQuotaError);
+        if(error instanceof NekoAiProviderError&&error.code==='connection_changed')window.dispatchEvent(new Event('neko-ai-config-changed'));
+        fallback();
+      }finally{store.clearCoachPending(threadId);}
+      return;
+    }
     if(useHybrid){
       setConsent(null);
       store.markCoachPending(threadId);
@@ -653,7 +736,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       try{
         const result=await runHybridAgent({question:q,history:coachMessages,base:ctx.prefs.baseCurrency,route,market:executeLocalMarket,active:isActive,localVault:lookup=>{const current=activeVaultContext.current;return current?.context&&current.subject===subject?answerVaultTool(lookup,q,current.context,Date.now()):null;},
           ...(canSendHybrid&&ref?{plan:msg=>ask(()=>nekoAiClient.agentPlan(ref,selectedModel,msg)),explain:(msg,evidence)=>ask(()=>nekoAiClient.agentExplain(ref,selectedModel,msg,evidence))}:{})});
-        if(result&&isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:result.text,source:'rules',...(result.artifact?{orderArtifact:result.artifact}:{}),at:Date.now()});
+        if(result&&isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:result.text,source:'rules',...(contextualNekoAgent?{financeTask:{frame:{v:1,task:result.artifact?'market_entry':route.kind==='market'?(route.plan.history?'market_history':'market_quote'):'order_instructions',scope:'none',period:'current'}} as FinanceTaskState}:{}),...(result.artifact?{orderArtifact:result.artifact}:{}),at:Date.now()});
       }catch{
         if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:'Verified market data is unavailable right now. Try again in a moment.',source:'rules',at:Date.now()});
       }finally{store.clearCoachPending(threadId);}
@@ -669,7 +752,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       store.markCoachPending(threadId);
       try {
         const result=await executeLocalMarket(marketPlan);
-        if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:result.text,source:'rules',...(result.artifact?{orderArtifact:result.artifact}:{}),at:Date.now()});
+        if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:result.text,source:'rules',...(contextualNekoAgent?{financeTask:{frame:{v:1,task:marketPlan.timing?'market_entry':marketPlan.history?'market_history':'market_quote',scope:'none',period:'current'}} as FinanceTaskState}:{}),...(result.artifact?{orderArtifact:result.artifact}:{}),at:Date.now()});
       } catch {
         if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:marketPlan.id?'Data pasar tidak tersedia saat ini. Coba lagi nanti.':'Market data is unavailable right now. Try again in a moment.',source:'rules',at:Date.now()});
       } finally {store.clearCoachPending(threadId);}
@@ -677,7 +760,8 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     }
     if (route.kind==='local') {
       setConsent(null);
-      store.pushCoachMessageTo(threadId, { role: 'coach', text: route.answer, source: 'rules', ...(capitalArtifact&&route.answer===localAnswer?{capitalArtifact}:{}), at: Date.now() });
+      const state=contextualNekoAgent?(offlineTask??taskForLocalAnswer(q,coachMessages,localIntent,priorTask)):null;
+      store.pushCoachMessageTo(threadId, { role: 'coach', text: route.answer, source: 'rules', ...(state?{financeTask:state}:{}), ...(capitalArtifact&&route.answer===localAnswer?{capitalArtifact}:{}), at: Date.now() });
       return;
     }
     store.markCoachPending(threadId);
@@ -701,13 +785,13 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         try {
           const answer = await nekoAiClient.chat(ref, selectedModel, q, true,priorHistory.length?{history:priorHistory,confirmed:true}:undefined,mayNeedMarketTool(q),route.kind==='cloud'&&route.hasActiveMarket);
           const active = activeVaultContext.current;
-          if (active?.subject !== subject || !active.context) return;
+          if (!isActive() || active?.subject !== subject || !active.context) return;
           const toolRequested = answer.lookup !== undefined;
           const localReferenceClarification=!toolRequested&&route.kind==='cloud'&&route.hasActiveMarket&&!priorHistory.length;
           const semantic=toolRequested?resolveMarketReferenceLookup(answer.lookup,q,coachMessages,active.context.prefs.baseCurrency):null;
           const selectedMarket=semantic?.kind==='market'?semantic.plan:toolRequested?marketPlanFromLookup(answer.lookup,q,active.context.prefs.baseCurrency):null;
           const marketEvidence=selectedMarket?await marketTools.run(selectedMarket):null;
-          if(activeVaultContext.current?.subject!==subject||!activeVaultContext.current?.context)return;
+          if(!isActive()||activeVaultContext.current?.subject!==subject||!activeVaultContext.current?.context)return;
           const currentVault=activeVaultContext.current.context;
           const capital=selectedMarket?(capitalDeploymentRequest(q,coachMessages)??(semantic?.kind==='market'?capitalDeploymentRequest(semantic.state.anchorQuestion??''):null)):null;
           const budget=capital?deploymentMarketBudget(capital,currentVault):undefined;
@@ -1028,7 +1112,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (hybridNekoAgent&&hybridEligible(routeCoachMarket(draft,coachMessages,ctx?.prefs.baseCurrency??'MYR',null),findActiveOrderArtifact(coachMessages),draft)&&!localVaultIntent(draft,coachMessages)) || (resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
           <label className="gem-consent gem-provider-consent">
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} />
-            <span>Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. {hybridNekoAgent?'Public market evidence may be used; no vault data or attachments are included.':'No vault data or attachments are included.'}</span>
+            <span>Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. {hybridNekoAgent?'A limited task descriptor and public market evidence may be used; no vault balances, private history or attachments are included.':'No vault data or attachments are included.'}</span>
           </label>}
 
         {privateNekoAi && !attach && !!draft.trim() && shareableHistory.length>0 && resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
@@ -1253,7 +1337,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
               {privateNekoAi ? (usingAdminModel
-                ? (hybridNekoAgent?'Private vault answers stay on this device. Cloud AI receives your typed message and relevant public market evidence and tool status; earlier cloud turns require your consent.':'Private vault answers stay on this device. Cloud AI receives the typed message and only previously shared cloud turns you explicitly include.')
+                ? (hybridNekoAgent?'Private vault answers stay on this device. Cloud AI receives the current typed message, a limited task descriptor and relevant public market evidence; earlier cloud turns require your consent.':'Private vault answers stay on this device. Cloud AI receives the typed message and only previously shared cloud turns you explicitly include.')
                 : (hybridNekoAgent?'Your selected AI receives the approved message, public market evidence and tool status. Private vault values and order artifacts stay on-device.':'Only the message and previous cloud turns you explicitly approve are sent to your selected AI. Verify figures before acting.')) : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>
           </div>

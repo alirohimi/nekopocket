@@ -668,6 +668,8 @@ export interface CoachMessage {
   orderArtifact?: import('../ai/orderArtifact').OrderArtifact;
   /** Local-only exact contribution plan for subsequent refinements, encrypted with the chat. */
   capitalArtifact?: import('../ai/localCapitalDeployment').CapitalAllocationArtifact;
+  /** Local-only validated context for the unified finance conversation. */
+  financeTask?: import('../ai/contextualFinanceAgent').FinanceTaskState;
   at: number;
 }
 

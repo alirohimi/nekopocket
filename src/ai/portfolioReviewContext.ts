@@ -14,7 +14,7 @@ const goalPatterns:Record<Goal,RegExp>={
  home:/\b(?:home (?:purchase|deposit)|buy a house|beli rumah|beli rumah sendiri)\b/i,
  education:/\b(?:education fund|college fund|dana pendidikan)\b/i,
 };
-const goalAnswer=/^(?:(?:(?:it|all|this|everything|these|they|my goal|our goal) (?:is|are|will be)|(?:i|we) (?:am|are) (?:saving|planning)|(?:i|we) (?:plan to |will |want to )?retire|i['’]m (?:saving|planning)|my goal is|for|untuk|semua(?:nya)?|tujuan(?: saya| aku)?)\b|(?:retirement|pension|dana pensiun|pensiun|long[ -]term|jangka panjang)\b)/i;
+const goalAnswer=/^(?:(?:(?:it|all(?: of (?:this|it|these|them))?|this(?: money| portfolio| fund)?|everything(?: here| we discussed)?|these(?: assets| funds| investments)?|they|my (?:goal|portfolio|investments|assets|funds)|our goal) (?:is|are|will be)|(?:i|we) (?:am|are) (?:saving|planning)|(?:i|we) (?:plan to |will |want to )?retire|i['’]m (?:saving|planning)|my goal is|for|untuk|semua(?:nya)?|tujuan(?: saya| aku)?)\b|(?:retirement|pension|dana pensiun|pensiun|long[ -]term|jangka panjang)\b)/i;
 const horizonAnswer=/^(?:in |about |around |another |in about |in around |for |within |sekitar |dalam |lagi )?(\d{1,2})\s*(?:years?|tahun)(?: (?:away|from now|lagi|until retirement))?$/i;
 const lang=(q:string,prior?:Frame|null):'id'|'en'=>/\b(?:saya|aku|tolong|kalau|jika|cek|yang|pelaburan|tahan|saham|portofolioku|gimana|bagaimana|sebaiknya|semua|tahun|pensiun|dana)\b/i.test(q)?'id':prior?.language??'en';
 export type PortfolioReviewFrame=Frame;
