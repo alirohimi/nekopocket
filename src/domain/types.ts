@@ -130,6 +130,8 @@ export interface InvestmentAccount {
   capitalBasisRevision?: number;
   /** Last user edit of units/holding composition; quote refreshes do not set this. */
   holdingsUnitsUpdatedAt?: number;
+  /** Idempotency marker for the latest guided balance update. */
+  lastBalanceUpdateId?: string;
   /** Optional: the account's current value exactly as the broker displays it,
    *  in base currency (e.g. StashAway's "Current value" for this account).
    *  When set, P&L uses THIS value instead of the live-quote-derived value,

@@ -29,6 +29,11 @@ describe('Portfolio account values from saved statements',()=>{
     expect(result.reduce((sum,x)=>sum+x.valueBase,0)).toBe(2784);
     expect(JSON.stringify(rows)).toBe(snapshot);
   });
+  it('does not overwrite a newer guided calibration with pre-update statement positions',()=>{
+    const newer=row({...fixtureAccount,lastBalanceUpdateId:'guided-1',calibHistory:[{at:now-1000,brokerValueBase:2600,predictedValueBase:2378,depositBase:2500}]},2600);
+    expect(withStatementAccountValues([newer],'MYR',[],market,now)[0]).toBe(newer);
+    expect(selectInvestmentValuation([newer],null,'MYR',[],null,now).accounts[0].valueBase).toBe(2600);
+  });
   it('keeps the existing value when prices/rate are missing or the vault currency is unsupported',()=>{
     expect(withStatementAccountValues([fund],'MYR',[],{...market,rates:[]},now)[0]).toBe(fund);
     expect(withStatementAccountValues([fund],'IDR',[],market,now)[0]).toBe(fund);

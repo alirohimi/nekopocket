@@ -1,3 +1,4 @@
+import {prepareGuidedReconciliation,type GuidedRequest,type GuidedEvidence} from '../insights/guidedReconciliation';
 import { capitalAfterContributionRemoval } from '../insights/contributionAccounting';
 // ============================================================================
 // OmniFlow — store (app-level state).
@@ -264,6 +265,7 @@ export interface VaultStore {
   addContribution: (input: Omit<Contribution, 'id'>) => string;
   deleteContribution: (id: string) => void;
   setContributionValuationIncluded: (id:string, included:boolean)=>void;
+  reconcileInvestmentAccount:(request:GuidedRequest,evidence:GuidedEvidence)=>string|undefined;
   // ---- emergency reserve (separate line from the portfolio) ----
   addEmergencyItem: (input: Omit<EmergencyFundItem, 'id'>) => string;
   deleteEmergencyItem: (id: string) => void;
@@ -1672,6 +1674,23 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     });
   },[persist]);
 
+  // One encrypted write for the account, positions and existing ledger flags.
+  // Revalidate the snapshot against the latest state inside the reducer.
+  const reconcileInvestmentAccount=useCallback((request:GuidedRequest,evidence:GuidedEvidence):string|undefined=>{
+    const current=vaultRef.current;
+    if(!current)return 'Unlock your vault first.';
+    const checked=prepareGuidedReconciliation(current,request,evidence,Date.now());
+    if(!checked.ok)return checked.error;
+    setVault(prev=>{
+      if(!prev)return prev;
+      const result=prepareGuidedReconciliation(prev,request,evidence,Date.now());
+      if(!result.ok||result.vault===prev)return prev;
+      void persist(result.vault);
+      return result.vault;
+    });
+    return undefined;
+  },[persist]);
+
   // ---- Emergency reserve (nested module, not an array key) ----
   const addEmergencyItem = useCallback(
     (input: Omit<EmergencyFundItem, 'id'>): string => {
@@ -2232,6 +2251,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     addContribution,
     deleteContribution,
     setContributionValuationIncluded,
+    reconcileInvestmentAccount,
     addEmergencyItem,
     deleteEmergencyItem,
     setEmergency,

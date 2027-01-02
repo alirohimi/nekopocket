@@ -4,7 +4,7 @@ import {act,createElement} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ContributionPanel} from '../src/views/AutoInvestPanel';
 import type {InvestmentValuation} from '../src/insights/portfolioStatementValue';
-const calls=vi.hoisted(()=>({deleteContribution:vi.fn(),updateAccount:vi.fn(),setContributionValuationIncluded:vi.fn(),addContribution:vi.fn(),vault:null as any}));
+const calls=vi.hoisted(()=>({openUpdate:vi.fn(),deleteContribution:vi.fn(),updateAccount:vi.fn(),setContributionValuationIncluded:vi.fn(),addContribution:vi.fn(),vault:null as any}));
 vi.mock('../src/store/store',()=>({useVaultStore:()=>calls}));
 describe('contribution ledger presentation',()=>{
  it('shows pending amount accurately, reconciles only on user action and deletes in a single command',async()=>{
@@ -15,13 +15,14 @@ describe('contribution ledger presentation',()=>{
   sessionStorage.clear();
   const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
   try{
-   await act(async()=>root.render(createElement(ContributionPanel,{fx:null,valuation})));
+   await act(async()=>root.render(createElement(ContributionPanel,{fx:null,valuation,onUpdateBalance:calls.openUpdate})));
    const expand=[...host.querySelectorAll('button')].find(b=>b.textContent?.includes('Contribution history'))!;
    await act(async()=>expand.click());
    expect(host.textContent).toContain('Unreconciled · included as estimated cash');
    expect(calls.setContributionValuationIncluded).not.toHaveBeenCalled();
-   await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent?.includes('Mark reflected'))!.click());
-   expect(calls.setContributionValuationIncluded).toHaveBeenCalledWith('synthetic-ci',true);
+   await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent?.includes('Update & reconcile'))!.click());
+   expect(calls.openUpdate).toHaveBeenCalledWith('synthetic');
+   expect(calls.setContributionValuationIncluded).not.toHaveBeenCalled();
    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Remove contribution synthetic-ci"]')!.click());
    expect(calls.deleteContribution).not.toHaveBeenCalled();
    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Confirm: Remove contribution synthetic-ci"]')!.click());

@@ -99,6 +99,13 @@ describe('valueInBase — par + corrupt handling', () => {
     expect(costBase).toBe(3600); // 180 x 5 x 4.0
   });
 
+  it('uses holding currency for cost basis when the live quote falls back to another currency',()=>{
+    const h=holding({symbol:'BTCMYR',assetClass:'crypto',holdingCurrency:'MYR',units:.01,averageEntryPrice:250000,currentPriceLocal:200000});
+    const q:QuoteSnapshot={symbol:'BTCMYR',assetClass:'crypto',currency:'USD',price:50000,source:'coingecko',asOf:Date.now()};
+    const value=valueInBase(h,q,'MYR',ratesOf(myrFx(4)));
+    expect(value.valueBase).toBe(2000);
+    expect(value.costBase).toBe(2500);
+  });
   it('a clobbered USD CASH quote does NOT affect a MYR par cash row', () => {
     // Reproduces the exact bug from the 2026-10-10 screenshot: batch() dedupes
     // by symbol, so a USD-account CASH line clobbers the shared "CASH" quote

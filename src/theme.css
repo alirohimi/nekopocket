@@ -2165,3 +2165,24 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .app-shell:has(.capture-inbox) > .content { padding-bottom:16px; }
   .apple-pay-card { padding:12px; }
 }
+
+/* Guided contribution reconciliation: compact mobile-first account actions. */
+.guided-reconcile-card{margin-bottom:16px}
+.guided-reconcile-card .card-head{gap:12px;align-items:flex-start}
+.guided-reconcile-card .card-head>strong{white-space:nowrap}
+.guided-reconcile-row{gap:10px;flex-wrap:wrap}
+.guided-reconcile-row .grow{min-width:120px}
+.guided-reconcile-row .btn{white-space:nowrap}
+.guided-reconcile-fields{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.guided-position{display:grid;gap:8px}
+.guided-reconcile-fields .field{min-width:0}
+.guided-reconcile-fields .field input{max-width:100%;min-width:0}
+.guided-confirm{display:flex;align-items:flex-start;gap:10px;font-size:.9rem;line-height:1.5}
+.guided-confirm input[type=checkbox]{width:20px;height:20px;min-height:20px;flex:0 0 20px;margin:2px 0 0}
+.guided-preview{display:grid;gap:10px}
+.guided-preview h4,.guided-preview p{margin:0}
+.guided-preview .row{justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.guided-preview .row strong{white-space:nowrap}
+.guided-reconcile-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px;margin-top:16px}
+.guided-reconcile-success{display:grid;gap:12px}
+@media(max-width:380px){.guided-reconcile-row .btn{width:100%}.guided-reconcile-card .card-head{flex-wrap:wrap}}

@@ -1,3 +1,5 @@
+import { PendingContributionCard, InvestmentReconcileDialog } from '../components/InvestmentReconcilePanel';
+import type {GuidedEvidence} from '../insights/guidedReconciliation';
 import { quoteForHolding, hasUnverifiedSharePrices } from '../services/quoteIdentity';
 import { computeAccountAwareDeployment, eligibleDeploymentHoldings } from '../insights/capitalDeployment';
 // ============================================================================
@@ -164,6 +166,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
   const [amount, setAmount] = useState('');
   const [roboSleevePct, setRoboSleevePct] = useState('');
   const [editHolding, setEditHolding] = useState<InvestmentHolding | null>(null);
+  const [reconcileAccountId,setReconcileAccountId]=useState<string|null>(null);
   const parMode = isParClass(assetClass);
 
   // Auto-select a sensible target account for Step 2 when accounts exist and
@@ -1398,6 +1401,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     { value: 'fire', label: 'Retirement projection' },
   ];
 
+  const reconciliationEvidence:GuidedEvidence={base,quotes:live.quotes??{},rates:live.fx&&live.fx.base===base?Object.fromEntries(Object.entries(live.fx.rates).map(([code,rate])=>[code,rate>0?1/rate:NaN])):{[base]:1},allowCalibration:!!live.fx&&live.fx.base===base&&live.fx.source!=='offline'};
   const usdToBase = live.fx ? fxService.toBase(1, 'USD', live.fx) : null;
   const baseToIdr = live.fx ? convertFromBase(1, 'IDR') : null;
 
@@ -1413,6 +1417,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
         )}
       </div>
 
+      {section!=='add'&&<PendingContributionCard vault={vault} onOpen={setReconcileAccountId}/>}
+      {reconcileAccountId&&<InvestmentReconcileDialog key={reconcileAccountId} vault={vault} accountId={reconcileAccountId} evidence={reconciliationEvidence} syncState={store.syncState} onCommit={store.reconcileInvestmentAccount} onClose={()=>setReconcileAccountId(null)}/>}
       {hasAccounts && (
         <div className="portfolio-controls">
           <div className="seg" role="group" aria-label="Portfolio views">
@@ -2361,6 +2367,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                 <DailyChangePill delta={accountPricePending?null:dailyChange.get(a.id) ?? null} base={base} />
                               </div>
                               <div className="acc-foot">
+                                {!a.isSubView&&<button type="button" className="btn sm" onClick={()=>setReconcileAccountId(a.id)}>Update balance</button>}
                                 <button type="button" className="btn ghost sm" onClick={() => openHolding(a.id)}>
                                   <IPlus size={14} /> Add holding
                                 </button>
@@ -2508,7 +2515,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
           <div className="grid-2">
             <div>
               <h3 className="section-title" style={{ marginTop: 0 }}>Contributions</h3>
-              <ContributionPanel fx={live.fx} valuation={live.valuation} />
+              <ContributionPanel fx={live.fx} valuation={live.valuation} onUpdateBalance={setReconcileAccountId} />
             </div>
             <div>
               <h3 className="section-title" style={{ marginTop: 0 }}>Auto-invest</h3>

@@ -1,0 +1,7 @@
+# One-step investment reconciliation
+Approved guided approach: a pending-contribution card at the top of Portfolio and account-specific Update balance actions. The alternative of linking to old separate forms is insufficient because the balance/confirmation sequence remains confusing.
+- Managed funds: enter the current total shown by the broker in the vault base currency. Preserve live tracking through verified calibration when possible; otherwise show a dated broker value, not a fabricated estimate.
+- Direct investments: enter actual total units and average cost for every existing asset; show each cash balance and an optional base-currency cash position (include open-order reserved cash). Never infer fill quantities or costs from deposits; no trading.
+- If deposits are uncredited, leave pending. Reconcile only when explicitly confirming all currently pending deposits for the account are reflected in the broker total/holdings and cash. Buying with already credited cash is not a new contribution.
+- Review the updated value and capital before saving, then atomic local encrypted-vault update of account/holdings and existing contribution flags. Preserve units unless explicitly edited, and never change cumulative net deposits or add a ledger entry. Use stale-form check, idempotent command, no unrelated account writes. No external data disclosure.
+- Flow is mobile-first; button remains available after reconciliation. Preserve existing history/delete and unrelated portfolio behavior. No edits to real owner data in UAT.

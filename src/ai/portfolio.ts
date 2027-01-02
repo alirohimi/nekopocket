@@ -98,7 +98,9 @@ export function valueInBase(
   const ok = units > 0 && toBase > 0 && priceLocal > 0;
   const valueLocal = priceLocal * units;
   const valueBase = valueLocal * toBase;
-  const costBase = entry * units * toBase;
+  // Market quote currency can differ from the denomination of the historical entry cost.
+  const entryRate = h.holdingCurrency === base ? 1 : rates(h.holdingCurrency);
+  const costBase = Number.isFinite(entryRate)&&entryRate>0 ? entry * units * entryRate : 0;
   return { valueBase, valueLocal, costBase, ok };
 }
 

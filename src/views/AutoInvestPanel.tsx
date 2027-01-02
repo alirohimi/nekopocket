@@ -25,7 +25,7 @@ import { ThemedSelect } from '../components/ThemedSelect';
 import { dueAutoInvests, advanceNextDue, periodsBetween, autoInvestMonthlyTotal } from '../insights';
 import type { AutoInvest, AutoInvestPeriod, Contribution } from '../domain/types';
 import type {InvestmentValuation} from '../insights/portfolioStatementValue';
-import {capitalAfterContributionRemoval} from '../insights/contributionAccounting';
+import {capitalAfterContributionRemoval,reconcileContributions} from '../insights/contributionAccounting';
 
 const PERIODS: { v: AutoInvestPeriod; label: string }[] = [
   { v: 'weekly', label: 'Weekly' },
@@ -278,7 +278,7 @@ export function AutoInvestPanel({ fx }: { fx: RatesForBase | null }) {
 // keeps the profit/loss number honest. Replaces the auto-settle flow: the
 // client logs each investment themselves.
 // ============================================================================
-export function ContributionPanel({ fx,valuation }: { fx: RatesForBase | null;valuation?:InvestmentValuation|null }) {
+export function ContributionPanel({ fx,valuation,onUpdateBalance }: { fx: RatesForBase | null;valuation?:InvestmentValuation|null;onUpdateBalance?:(accountId:string)=>void }) {
   const store = useVaultStore();
   const { toast } = useToast();
   const { vault } = store;
@@ -403,14 +403,14 @@ export function ContributionPanel({ fx,valuation }: { fx: RatesForBase | null;va
                     {a.platformName} · {rows.length} contribution{rows.length === 1 ? '' : 's'} · {formatMoney(sum, base)} invested
                   </div>
                   {rows.slice(0, 10).map((c) => {
-                    const status=valuation?.accounts.find(v=>v.account.id===a.id)?.contributionReconciliation?.statuses[c.id];
+                    const status=valuation?.accounts.find(v=>v.account.id===a.id)?.contributionReconciliation?.statuses[c.id]??reconcileContributions(a,ledger,Date.now()).statuses[c.id];
                     return <div className="item" key={c.id} style={{ padding: '8px 12px',flexWrap:'wrap' }}>
                       <div className="grow">
                         <div className="meta">
                           {new Date(c.date).toLocaleDateString()} · {c.note ?? (c.planId ? 'plan' : 'manual')}{c.capitalAlreadyIncluded?' · History only':''}
                         </div>
                         {status&&<div className="small muted">{status==='covered'?'Reflected in valuation':status==='pending-estimate'?'Unreconciled · included as estimated cash':'Awaiting broker reconciliation'}</div>}
-                        {status&&status!=='covered'&&<button type="button" title="Use only after updating and confirming the broker balance or holdings include this contribution" className="btn ghost sm" onClick={()=>{store.setContributionValuationIncluded(c.id,true);toast('Marked reflected. Confirm the deposit is already in your broker balance or holdings.');}}>Mark reflected</button>}
+                        {status&&status!=='covered'&&onUpdateBalance&&<button type="button" className="btn sm" onClick={()=>onUpdateBalance(a.id)}>Update &amp; reconcile</button>}
                         {c.valuationIncluded===true&&<button type="button" className="btn ghost sm" onClick={()=>store.setContributionValuationIncluded(c.id,false)}>Undo reconciliation</button>}
                       </div>
                       <div className="amt">{formatMoney(c.amountBase, base)}</div>

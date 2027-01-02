@@ -465,7 +465,7 @@ vi.mock('../src/auth/AuthProvider', () => {
 
 vi.mock('../src/services/cloudVault', () => ({
   fetchCloudVaultStrict: (id: string, _t?: string) => cloudRef.strict(id),
-  saveCloudVault: async (_u: string, _c: unknown) => true,
+  saveCloudVault: async (_u: string, c: unknown) => {cloudRef.saves.push(c);return true;},
   deleteCloudVault: async () => undefined,
   flushVaultKeepalive: () => undefined,
 }));
@@ -660,4 +660,28 @@ describe('addContribution (real provider)', () => {
     expect(storeRef.current!.vault!.contributions).toHaveLength(1);
     await unmount();
   });
+});
+
+it('guided reconciliation persists one encrypted vault snapshot and is idempotent on double taps',async()=>{
+ const {guidedSnapshotKey}=await import('../src/insights/guidedReconciliation');
+ const {decryptVault}=await import('../src/security/vault');
+ const {storeRef,unmount}=await unlockFreshVault('user-guided-reconcile');
+ try{
+  const accId=storeRef.current!.addAccount({platformName:'Synthetic broker',accountType:'crypto',initialDepositBase:10000});
+  await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  let holdingId='';
+  await act(async()=>{holdingId=storeRef.current!.addHolding({accountId:accId,symbol:'BTCMYR',holdingCurrency:'MYR',assetClass:'crypto',units:.04,averageEntryPrice:250000,currentPriceLocal:200000,currentPriceBase:200000});storeRef.current!.addContribution({accountId:accId,amount:2000,currency:'MYR',amountBase:2000,fxRate:1,date:Date.now()});});
+  await waitFor(()=>cloudRef.saves.length>=4&&storeRef.current!.syncState==='synced',25000,'initial saves');
+  const before=cloudRef.saves.length;
+  const original=storeRef.current!.vault!;
+  const req={accountId:accId,commandId:'synthetic-guided',expectedKey:guidedSnapshotKey(original,accId),confirmed:true,mode:'holdings' as const,positions:[{id:holdingId,units:.04,averageEntryPrice:250000}],newCash:{currency:'MYR',amount:2000}};
+  const evidence={base:'MYR',rates:{MYR:1},quotes:{},allowCalibration:false};
+  await act(async()=>{expect(storeRef.current!.reconcileInvestmentAccount(req,evidence)).toBeUndefined();expect(storeRef.current!.reconcileInvestmentAccount(req,evidence)).toBeUndefined();});
+  await waitFor(()=>cloudRef.saves.length>=before+1&&storeRef.current!.syncState==='synced',25000,'guided encrypted write');
+  expect(cloudRef.saves.length).toBe(before+1);
+  const decrypted=await decryptVault<import('../src/domain/types').VaultBlob>(cloudRef.saves[cloudRef.saves.length-1] as import('../src/security/vault').VaultCipher,PASSWORD);
+  expect(decrypted.accounts.find(a=>a.id===accId)?.initialDepositBase).toBe(12000);
+  expect(decrypted.contributions).toHaveLength(1);expect(decrypted.contributions![0].valuationIncluded).toBe(true);
+  expect(decrypted.holdings.filter(h=>h.accountId===accId&&h.assetClass==='cash')).toHaveLength(1);
+ }finally{await unmount();}
 });

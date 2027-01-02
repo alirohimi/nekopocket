@@ -37,7 +37,8 @@ function newerManual(account: InvestmentAccount, date: string) {
   const timestamp = account.brokerValueAt;
   const start = Date.parse(date + 'T00:00:00+08:00');
   // A legacy broker snapshot without a date cannot safely be replaced.
-  return brokerAmount(account) && (!timestamp || !Number.isFinite(timestamp) || timestamp >= start);
+  const guidedCalibration=!!account.lastBalanceUpdateId&&account.calibHistory?.some(sample=>Number.isFinite(sample.at)&&sample.at>=start&&Number.isFinite(sample.brokerValueBase)&&sample.brokerValueBase>0);
+  return guidedCalibration||brokerAmount(account) && (!timestamp || !Number.isFinite(timestamp) || timestamp >= start);
 }
 
 /** Display-only, per-account overlay. Aggregate account charts sum these rows;
