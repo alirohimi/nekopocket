@@ -183,3 +183,30 @@ it('one-time explicit permission persists in encrypted preferences, applies auto
   await send();expect(mock.natural).toHaveBeenCalledTimes(4);
  }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();mock.thread='synthetic-thread';mock.subject='synthetic-owner';}
 });
+
+it('evaluates recorded spending naturally and keeps useful assessment if the provider fails',async()=>{
+ const now=Date.now(),date=new Date(now),start=new Date(date.getFullYear(),date.getMonth(),1).getTime();
+ mock.ctx={...privateFixture(),quotes:{},categories:[],expenses:[{timestamp:start,baseAmount:123.45,baseCurrency:'MYR',originalCurrency:'MYR',originalAmount:123.45,category:'Food',merchant:'Private merchant'}]};mock.messages=[];
+ mock.connection.mockResolvedValue({source:'default',ref:'fixture-ref',provider:null,model:'nekopocket-default'});
+ mock.plan.mockReset();mock.natural.mockReset();
+ mock.natural.mockImplementationOnce(async(_r,_m,_q,e)=>{expect(e.frame.task).toBe('spend_review');expect(e.facts.spend_total).toBe(123.45);expect(e.facts.spend_days_elapsed).toBe(date.getDate());expect(JSON.stringify(e)).not.toContain('Private merchant');return {reply:'You have spent [[spend_total]] so far. Without a comparable budget, it is too early to call your spending healthy.'};});
+ mock.natural.mockRejectedValueOnce(new NekoAiProviderError('provider_response_invalid'));
+ mock.natural.mockRejectedValueOnce(new NekoAiProviderError('provider_response_invalid'));
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>{root.render(createElement(CoachView,{compact:true}));await new Promise(r=>setTimeout(r,20));});
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Allow personalized AI"]')!.click());
+  async function send(){
+   const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'Is this month spend good?');input.dispatchEvent(new Event('input',{bubbles:true}));});
+   await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();await new Promise(r=>setTimeout(r,35));});
+   const replies=host.querySelectorAll('.gem-ai-prose');return replies[replies.length-1]?.textContent??'';
+  }
+  expect(await send()).toContain('Without a comparable budget');
+  const fallback=await send();
+  expect(fallback).toContain('123.45');expect(fallback).toMatch(/not enough|too early/);expect(fallback).toContain('upcoming bills');
+  expect(mock.natural).toHaveBeenCalledTimes(3);
+  expect(mock.plan).not.toHaveBeenCalled();
+ }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});

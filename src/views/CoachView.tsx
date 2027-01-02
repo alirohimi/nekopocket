@@ -706,7 +706,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         try {
           const answer=await nekoAiClient.naturalAnswer(contextualRef,selectedModel,q,evidence,true);
           if(!naturalStillAllowed())return {text:verifiedText,source:'rules' as const};
-          reply=renderNaturalFinanceReply(answer.reply,projected);
+          reply=renderNaturalFinanceReply(answer.reply,projected,q);
         } catch(error) {
           // A confirmed invalid model response permits one repair. A network,
           // connection, quota or other uncertain failure never does.
@@ -715,7 +715,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         if(!reply&&naturalStillAllowed()){
           const correction=await nekoAiClient.naturalAnswer(contextualRef,selectedModel,q,evidence,true,true);
           if(!naturalStillAllowed())return {text:verifiedText,source:'rules' as const};
-          reply=renderNaturalFinanceReply(correction.reply,projected);
+          reply=renderNaturalFinanceReply(correction.reply,projected,q);
         }
         if(!reply)throw Error('Unverified natural response');
         return {text:reply,source:'llm' as const};

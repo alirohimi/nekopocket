@@ -1,3 +1,4 @@
+import {spendingReviewPeriod,renderSpendingReview} from './spendingReview';
 import {buildMarketInsights,renderMarketInsights,isMarketInsightsQuestion} from '../insights/marketInsights';
 import {getMarketInsightsEvidence} from '../insights/marketEvidence';
 import {resolvePrivatePortfolioReview,resolvePortfolioReviewFrame} from './portfolioReviewContext';
@@ -25,6 +26,7 @@ export function localVaultIntent(question: string, history: readonly {role:strin
   if (capitalDeploymentRequest(question,history)) return 'capitalDeployment';
   if (isVaultHealthQuestion(question)) return 'health';
   if (activitySearchRequest(question)) return 'activitySearch';
+  if(spendingReviewPeriod(question))return 'spendingReview';
   const spend = localSpendIntent(question);
   if (spend) return 'spending';
   const q = question.trim().toLowerCase();
@@ -67,6 +69,7 @@ export function answerVaultQuestion(question: string, data: CoachContext, now: n
   if (!intent) return null;
   if (intent==='health') return vaultHealthAnswer(question,data,now);
   const currency=data.prefs.baseCurrency;
+  if (intent === 'spendingReview') return renderSpendingReview(data,now,spendingReviewPeriod(question)!,/\b(?:bulan|pengeluaran|belanja|aku|saya)\b/i.test(question)?'id':'en');
   if (intent === 'spending') return answerLocalSpend(question,data.expenses,currency,now);
   const id = /\b(?:saya|aku|gue|gw|berapa|portofolio)\b/i.test(question);
   const locale = id ? 'id-ID' : 'en-US';

@@ -60,3 +60,9 @@ test('only the fixed repair flag is allowed, and the real tool evidence is visib
  })['openai-compat']
  assert.match(await adapter.chat('fixture-key','fixture-model','Review it',{baseUrl:'https://api.adacode.ai/v1',naturalEvidence:evidence,naturalRetry:true}),/combined assets/);
 })
+test('natural totals can use ordinary spent/expenses phrasing, without fake protocol keywords',async()=>{
+ const spend={...evidence,frame:{v:1,task:'spend_total',scope:'none',period:'this_month'},goal:null,reserveStatus:'not-requested',facts:{spend_total:187.2,spend_count:5}};
+ const reply="You've spent RM187.20 across five transactions. It's too early to judge the full month.";
+ const broker=makeBroker({store:{get:async()=>null},defaultConnection:{provider:'openai',model:'gpt-4o',key:'test-key',ref:'rev'},adapters:{openai:{chat:async()=>reply}}});
+ assert.equal(await broker.chat('fixture',{ref:'rev',model:'nekopocket-default',text:'Is this month spend good?',allowSend:true,policy:'text-only-v1',financeContextPolicy:'explicit-finance-summary-v1',naturalEvidence:spend}),reply);
+});

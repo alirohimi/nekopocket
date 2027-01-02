@@ -1,3 +1,4 @@
+import {spendingReviewPeriod,renderSpendingReview} from './spendingReview';
 // One client-owned contextual coordinator. The model plans intent; the
 // unlocked vault is the only source of private facts and numeric answers.
 import {validateTaskFrame,validateContextualPlan,type FinanceTaskFrame,type ContextualPlan,type FinanceTask,type FinanceScope,type FinancePeriod} from '../../supabase/functions/neko-ai/contextualAgent.mjs';
@@ -52,6 +53,7 @@ export function taskForLocalAnswer(q:string,history:readonly Turn[],intent:strin
  if(intent==='netWorth')return frame('net_worth');
  if(intent==='budget'||intent==='debts'||intent==='goals')return frame(intent==='debts'?'debt':intent);
  if(intent==='activitySearch')return frame('spend_activity','none',inputPeriod(q));
+ if(intent==='spendingReview')return frame('spend_review','none',spendingReviewPeriod(q)??'this_month');
  if(intent==='spending')return frame(taskForSpend(q),'none',inputPeriod(q));
  if(intent==='capitalDeployment'){
   const req=capitalDeploymentRequest(q,history);
@@ -93,8 +95,10 @@ function cleanPlan(p:ContextualPlan):ContextualPlan{const {task,scope,period,tra
 /** Narrow offline modifier grammar over a verified task. The online planner
  * can resolve paraphrases outside this grammar; fallback never guesses data. */
 export function offlineFinancePlan(q:string,prior:FinanceTaskState|null):ContextualPlan|null{
- if(!prior||financeFamily(prior.frame.task)!=='portfolio')return null;
+ if(!prior)return null;
  const text=q.trim();
+ if(prior.frame.task==='spend_review'&&/^(?:(?:what about|how about|and|for|kalau|kalo|untuk|dan)\s+)?(?:last month|this month|bulan ini|bulan lalu|bulan lepas)[?!.\s]*$/i.test(text))return cleanPlan(makePlan(prior,{period:inputPeriod(text),presentation:'recommendations'},q));
+ if(financeFamily(prior.frame.task)!=='portfolio')return null;
  const reserve=/\b(?:emergency (?:fund|reserve|savings)|safety fund|dana darurat|tabung kecemasan|cash reserve)\b/i;
  const include=/\b(?:include|add|count|tambahkan|masukkan|sertakan|gabungkan|campur|termasuk)\b/i;
  const exclude=/\b(?:exclude|remove|without|jangan masukkan|kecuali|tanpa|pisah)\b/i;
@@ -127,9 +131,12 @@ export function runFinancePlan(raw:unknown,q:string,history:readonly Turn[],ctx:
  const scopeEdit=offlineFinancePlan(q,prior);
  const goalEdit=prior&&financeFamily(prior.frame.task)==='portfolio'
    ?resolvePortfolioReviewFrame(q,[{role:'user',text:'Review my investment portfolio'}]):null;
- if(scopeEdit)p={...p,task:scopeEdit.task,scope:scopeEdit.scope,transition:'revise',period:'current'};
+ if(scopeEdit)p={...p,task:scopeEdit.task,scope:scopeEdit.scope,transition:'revise',period:scopeEdit.period};
  else if(goalEdit?.refinement==='goal'||goalEdit?.refinement==='horizon')
   p={...p,task:'portfolio_recommendations',scope:prior?.frame.scope==='combined'?'combined':'investments',period:'current',transition:'revise',presentation:'recommendations'};
+ const review=spendingReviewPeriod(q);
+ if(review)p={...p,task:'spend_review',scope:'none',period:review,transition:'new'};
+ else if(p.task==='spend_total'&&p.presentation==='recommendations'&&['current','this_month','last_month'].includes(p.period))p={...p,task:'spend_review',period:p.period==='current'?'this_month':p.period};
  const id=p.language==='id';
  if(p.task==='out_of_scope')return {kind:'out_of_scope',text:id?'Aku hanya bisa membantu hal keuangan.':'I can help with finance questions.'};
  if(p.task==='clarify')return clarify(id,prior);
@@ -168,6 +175,7 @@ export function runFinancePlan(raw:unknown,q:string,history:readonly Turn[],ctx:
   if(!req||req.amount===null||req.ambiguous)return {kind:'clarify',text:id?'Berapa dana baru yang ingin dialokasikan, atau rencana sebelumnya mana yang ingin diubah?':'What new contribution amount should I allocate, or which prior verified plan should I refine?'};
   let artifact:CapitalAllocationArtifact|undefined;return local(answerVaultQuestion(q,ctx,now,history,a=>artifact=a),artifact);
  }
+ if(p.task==='spend_review')return local(renderSpendingReview(ctx,now,p.period,p.language));
  const metrics:Partial<Record<FinanceTask,string>>={spend_total:'total_spend',spend_lowest_day:'lowest_daily_spend',spend_highest_day:'highest_daily_spend',net_worth:'net_worth',budget:'budget_progress',debt:'recorded_debt',goals:'savings_goals'};
  const metric=metrics[p.task];if(metric)return local(answerVaultTool({name:'read_vault_fact',args:{metric,period:p.period==='current'?'all':p.period}},q,ctx,now));
  if(p.task==='spend_activity'||p.task==='market_insights')return local(answerVaultQuestion(q,ctx,now,history));

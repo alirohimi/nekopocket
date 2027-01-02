@@ -147,7 +147,7 @@ export function makeBroker({store,defaultConnection,adapters}) {
             :(indonesia(body.text)?'Bagian yang mana yang kamu maksud? Sebutkan topiknya supaya aku bisa lanjut tanpa menebak.':'Which part are you referring to? Tell me the topic so I can pick up without guessing.')
         }
         // Never show off-topic, malformed, or unclassified model output.
-        const naturalPlain=naturalEvidence&&typeof reply==='string'&&!/NEKO_|\[ACTION:|https?:\/\//i.test(reply)&&(/\[\[[a-z0-9_-]+\]\]/i.test(reply)||/\b(?:invest\w*|portfolio|retire\w*|cash|liquid\w*|reserve|risk|asset\w*|debt|budget|saving\w*|contribut\w*|spending|financial|allocation|diversif\w*|pensiun|investasi|portofolio|dana|tabungan|alokasi|aset|utang|risiko|pengeluaran|anggaran)\b/i.test(reply))?reply.trim():undefined
+        const naturalPlain=naturalEvidence&&typeof reply==='string'&&!/NEKO_|\[ACTION:|https?:\/\//i.test(reply)&&(/\[\[[a-z0-9_-]+\]\]/i.test(reply)||/\b(?:invest\w*|portfolio|retire\w*|cash|liquid\w*|reserve|risk|asset\w*|debt|budget|saving\w*|contribut\w*|spend(?:ing)?|spent|expenses?|transactions?|belanja|financial|allocation|diversif\w*|pensiun|investasi|portofolio|dana|tabungan|alokasi|aset|utang|risiko|pengeluaran|anggaran)\b/i.test(reply))?reply.trim():undefined
         const accepted=financeText(reply)??naturalPlain
         if(naturalEvidence&&!accepted)fail('provider_response_invalid')
         if(!accepted)return financeOnlyReply(body.text)

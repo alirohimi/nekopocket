@@ -1,3 +1,4 @@
+import {reviewSpending} from './spendingReview';
 import {answerLocalSpend} from './localSpend';
 import {recordedMonth} from './financeInsights';
 import {fireNumber} from '../insights/fire';
@@ -9,7 +10,7 @@ import {buildPrivateFinanceSnapshot} from '../insights/privateFinanceSnapshot';
 import {assessPortfolioRisk} from './portfolioResilience';
 import {buildMarketInsights} from '../insights/marketInsights';
 import {budgetReport} from '../insights/budgets';
-import {formatMoney} from '../domain/enums';
+import {formatMoney,CURRENCIES} from '../domain/enums';
 export type NaturalContextPreference={v:1;subject:string;scope:string;decision:'allow'|'private'};
 export function naturalDecisionFor(saved:unknown,subject:string,scope:string):NaturalContextPreference['decision']|null{
  if(!saved||typeof saved!=='object'||Array.isArray(saved)||Object.keys(saved).length!==4||!subject||!scope)return null;
@@ -86,6 +87,11 @@ export function buildNaturalFinanceEvidence(state:FinanceTaskState,ctx:CoachCont
   rows.forEach((r,i)=>{const key='budget_'+(i+1);names[key+'_name']=safeLabel(r.category);put(key+'_spent',r.spent);put(key+'_cap',r.cap);});
  }else if(task==='goals'){
   (ctx.goals??[]).filter(r=>Number.isFinite(r.funded)&&r.funded>=0&&Number.isFinite(r.target)&&r.target>0).slice(0,8).forEach((r,i)=>{const key='goal_'+(i+1);names[key+'_name']=safeLabel(r.name);put(key+'_funded',r.funded);put(key+'_target',r.target);});
+ }else if(task==='spend_review'){
+  const report=reviewSpending(ctx,now,state.frame.period);
+  if(!report)return null;
+  for(const [k,v] of Object.entries(report.facts))put(k,v);
+  report.budgets.forEach((r,i)=>{const key='budget_'+(i+1);names[key+'_name']=safeLabel(r.name);put(key+'_spent',r.spent);put(key+'_cap',r.cap);put(key+'_pct',r.spent/r.cap*100);});
  }else if(task==='spend_total'||task==='spend_lowest_day'||task==='spend_highest_day'){
   if(state.frame.period==='unsupported')return null;
   const period={current:'',all:'',today:' today',yesterday:' yesterday',this_month:' this month',last_month:' last month'}[state.frame.period];
@@ -105,8 +111,10 @@ export function buildNaturalFinanceEvidence(state:FinanceTaskState,ctx:CoachCont
 export function transportNaturalEvidence(projected:NaturalProjection):NaturalEvidence|null{
  const {localNames:_,...rest}=projected;return validNaturalEvidence(rest);
 }
-export function renderNaturalFinanceReply(raw:unknown,e:NaturalProjection):string|null{
+export function renderNaturalFinanceReply(raw:unknown,e:NaturalProjection,question?:string):string|null{
  if(typeof raw!=='string'||!raw.trim()||raw.length>8000||/NEKO_|\[ACTION:|<\/?(?:script|iframe|img)|https?:\/\//i.test(raw))return null;
+ // Do not let a provider drift into an unrelated writing system. Locally inserted labels are unaffected.
+ if(question&&/[A-Za-z]/.test(question)&&!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(question)&&/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(raw))return null;
  if(/\b(?:I|we)\s+(?:just\s+)?(?:bought|sold|transferred|executed|placed|submitted|recorded|deleted|paid)\b/i.test(raw))return null;
  // Rehydrate facts locally; accept rounded, already-verified raw values too.
  // A compliant LLM need not rigidly format the answer just to repeat a number.
@@ -125,17 +133,20 @@ export function renderNaturalFinanceReply(raw:unknown,e:NaturalProjection):strin
   const n=Number(norm);return {n:sign*n,dec:Math.max(0,norm.includes('.')?norm.length-norm.lastIndexOf('.')-1:0)};
  };
  const percentFacts=Object.entries(e.facts).filter(([key])=>key.endsWith('_pct')).map(([,n])=>n);
- const amountFacts=Object.entries(e.facts).filter(([k])=>!/(?:_pct|_count|_months|_timestamp|_day|_ties|_multiple)$/.test(k)&&!['years_to_goal','spend_excluded'].includes(k)).map(([,n])=>n);
+ const amountFacts=Object.entries(e.facts).filter(([k])=>!/(?:_pct|_count|_months|_timestamp|_day|_days|_elapsed|_ties|_multiple)$/.test(k)&&!['years_to_goal','spend_excluded'].includes(k)).map(([,n])=>n);
  const matches=(value:string,values:number[],scale=1,absolute=false)=>{
   const {n,dec}=num(value);if(!Number.isFinite(n))return false;
   const tolerance=Math.max(.005,scale*.5*10**(-dec));
   const ok=values.some(v=>Math.abs((absolute?Math.abs(v):v)-(absolute?Math.abs(n*scale):n*scale))<=tolerance+1e-8);if(ok)grounded=true;return ok;
  };
  const currencyMatches=(c:string)=>{const code=c.toUpperCase();return code===e.currency||code==='RM'&&e.currency==='MYR'||code==='RINGGIT'&&e.currency==='MYR'||['RP','RUPIAH'].includes(code)&&e.currency==='IDR'||code==='$'&&e.currency==='USD'||code==='€'&&e.currency==='EUR'||code==='£'&&e.currency==='GBP'||code==='¥'&&e.currency==='JPY';};
+ const currencyCodes=CURRENCIES.map(c=>c.code).join('|');
+ const foreignMoney=new RegExp(String.raw`(?:\b(${currencyCodes}|RMB)\s*[+−-]?\d|[+−-]?\d[\d,.]*\s*(${currencyCodes}|RMB|yuan|元)\b)`,'gi');
+ for(const m of masked.matchAll(foreignMoney)){const label=(m[1]??m[2]).toUpperCase();if(label!==e.currency&&!(e.currency==='CNY'&&['RMB','YUAN','元'].includes(label)))return null;}
  for(const m of masked.matchAll(/(?:\b(MYR|RM|USD|SGD|IDR|EUR|GBP|JPY|AUD|Rp)|([$€£¥]))\s*([+−-]?\d[\d,.]*\d|[+−-]?\d)(?:\s*([kKmM])\b)?/gi)){if(!currencyMatches(m[1]??m[2])||!matches(m[3],amountFacts,m[4]?.toLowerCase()==='k'?1000:m[4]?.toLowerCase()==='m'?1e6:1))return null;}
  for(const m of masked.matchAll(/([+−-]?\d[\d,.]*\d|[+−-]?\d)\s*(MYR|RM|USD|SGD|IDR|EUR|GBP|JPY|AUD|ringgit|rupiah)\b/gi)){if(!currencyMatches(m[2])||!matches(m[1],amountFacts))return null;}
  for(const m of masked.matchAll(/([+−-]?\d[\d,.]*\d|[+−-]?\d)\s*(?:%|percentage[ -]points?|pp\b)/gi)){if(!matches(m[1],percentFacts,1,true))return null;}
- if(e.frame.task==='portfolio_recommendations'&&e.facts.investment_total!==undefined&&!grounded)return null;
+ if(((e.frame.task==='portfolio_recommendations'&&e.facts.investment_total!==undefined)||(e.frame.task==='spend_review'&&e.facts.spend_total!==undefined))&&!grounded)return null;
  // Validate money columns even when the LLM omits the currency in each cell.
  let monetaryColumns:number[]=[];
  for(const line of masked.split('\n')){
@@ -148,7 +159,7 @@ export function renderNaturalFinanceReply(raw:unknown,e:NaturalProjection):strin
   if(Object.prototype.hasOwnProperty.call(e.localNames??{},k))return e.localNames![k];
   const n=e.facts[k];
   if(k.endsWith('_pct'))return n.toLocaleString('en-US',{maximumFractionDigits:2})+'%';
-  if(k.endsWith('_multiple')||k.endsWith('_months')||k.endsWith('_count')||k==='years_to_goal'||k==='spend_excluded'||k==='spend_ties')return String(n);
+  if(k.endsWith('_multiple')||k.endsWith('_months')||k.endsWith('_count')||k==='spend_days_elapsed'||k==='spend_month_days'||k==='years_to_goal'||k==='spend_excluded'||k==='spend_ties')return String(n);
   if(k==='net_worth_timestamp'||k==='spend_day')return new Date(n).toISOString().slice(0,10);
   return formatMoney(n,e.currency,{locale:'en-US'});
  });
