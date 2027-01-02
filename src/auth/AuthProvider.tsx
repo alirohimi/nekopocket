@@ -106,7 +106,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // The account password that authenticated this session. In-memory only — it
   // is the vault encryption key (PBKDF2 -> AES-GCM), held here so the vault
   // store can auto-create / auto-unlock after sign-in without a second gate.
-  const [accountPassword, setAccountPasswordState] = useState<string | null>(null);
+  const [credential, setAccountPasswordState] = useState<{userId: string; value: string} | null>(null);
+  // A late auth event or account switch must never reuse another account's password.
+  const accountPassword = credential?.userId === user?.id ? credential?.value ?? null : null;
   // The session access token (JWT), kept in sync for the unload-time
   // keepalive vault flush. A stale token only matters at refresh boundaries;
   // auto-refresh updates it via TOKEN_REFRESHED events, handled below.
@@ -119,7 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try { return sessionStorage.getItem('of:pendingRecovery') === '1'; } catch { return false; }
   });
 
-  const setAccountPassword = useCallback((p: string) => setAccountPasswordState(p), []);
+  const setAccountPassword = useCallback((p: string) => setAccountPasswordState(p && user ? {userId: user.id, value: p} : null), [user?.id]);
   // clearRecovery disarms the gate AND drops the sessionStorage mirror so a
   // later refresh starts clean.
   const clearRecovery = useCallback(() => {
@@ -220,7 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLastError(SIGNUP_PENDING_NOTICE);
         return;
       }
-      setAccountPasswordState(password);
+      setAccountPasswordState({userId: data.session.user.id, value: password});
     },
     [],
   );
@@ -236,7 +238,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setUser(data.user);
     // Single credential: the password that just signed in is the vault key.
-    setAccountPasswordState(password);
+    if (data.user) setAccountPasswordState({userId: data.user.id, value: password});
   }, []);
 
   const signOut = useCallback(async (scope: 'local' | 'global' = 'global') => {
@@ -279,7 +281,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (data.user) setUser(data.user);
       // The new password becomes the active vault key.
-      setAccountPasswordState(next);
+      if (data.user) setAccountPasswordState({userId: data.user.id, value: next});
     },
     [],
   );
@@ -318,7 +320,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The new password becomes the active in-memory vault key. The store's
       // auto-flow picks it up and reconciles the vault: unlock under it, or
       // create a fresh row if none exists for this scope yet.
-      setAccountPasswordState(next);
+      if (data.user) setAccountPasswordState({userId: data.user.id, value: next});
       // NOTE: pendingRecovery is intentionally NOT cleared here — the
       // RecoveryGate must stay mounted to finish vault reconciliation.
       // It disarms via clearRecovery() when App's onDone fires.

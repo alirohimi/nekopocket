@@ -69,7 +69,7 @@ import { LLMConfig } from '../ai/categorize';
 import { resolveLlmConfig } from '../ai/resolveLlm';
 import { makeEntitlements, DEFAULT_TIER, type Tier } from '../entitlements';
 import { useAuthStore } from '../auth/AuthProvider';
-import { fetchCloudVaultStrict, saveCloudVault, flushVaultKeepalive } from '../services/cloudVault';
+import { fetchCloudVaultStrict, saveCloudVault, replaceCloudVault, flushVaultKeepalive } from '../services/cloudVault';
 import { classReferenceSymbol } from '../services';
 import {
   type LlmPolicyRow,
@@ -158,6 +158,7 @@ export interface NewAllocationPortfolioInput {
 
 export interface VaultStore {
   status: VaultStatus;
+  openingAccount: boolean;
   error: string | null;
 
   // identity / sync
@@ -174,12 +175,14 @@ export interface VaultStore {
    * means "no vault row exists yet" and the caller should auto-create.
    */
   unlock: (password: string) => Promise<VaultStatus>;
+  /** Use an authenticated new password and a known old encryption key without changing auth again. */
+  recoverVault: (previous: string, next: string) => Promise<VaultStatus>;
+  unlockWithAccountPassword: (password: string) => Promise<VaultStatus>;
   lock: () => void;
   /**
    * Change the account password. The password doubles as the vault key:
-   * 1) update the Supabase auth password, 2) re-encrypt the whole vault blob
-   * under the new password and upsert the row. Step 1 is rolled back when
-   * step 2 fails, so the account password and the vault key can never diverge.
+   * 1) verify the existing encrypted revision, 2) update auth, 3) rotate
+   * the vault with a conditional write. Retain the old key on failure.
    */
   changePassword: (current: string, next: string) => Promise<void>;
   /** Wipe this user's DB row and reset to first-run. */
@@ -416,6 +419,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   // mirrors it only to re-trigger the auto-flow effect when a probe settles.
   const probeSettledRef = useRef(false);
   const [probeSettled, setProbeSettled] = useState(false);
+  const [autoOpening, setAutoOpening] = useState(false);
   // ---- admin / LLM-policy state (populated only for a signed-in cloud user;
   // ---- every read/write is RLS-gated server-side, see services/admin.ts) ----
   const [verifiedAdminScope, setVerifiedAdminScope] = useState<string | null>(null);
@@ -423,6 +427,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [llmPolicy, setLlmPolicy] = useState<LlmPolicyRow | undefined>(undefined);
   const [defaultLlm, setDefaultLlm] = useState<DefaultLlmRow | undefined>(undefined);
   const passRef = useRef<string>(''); // holds passphrase in-memory only
+  const autoAttemptRef = useRef<{scope: string; key: string} | null>(null);
   const cipherRef = useRef<VaultCipher | null>(null); // last encrypted blob
   const chainRef = useRef<Promise<void>>(Promise.resolve());
   // Guard against the async cloud-sync chain resolving AFTER the provider is
@@ -503,13 +508,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const scope = scopeRef.current;
       const cloudOn = cloudOnRef.current;
       const pass = passRef.current;
+      const generation = cipherRef.current?.v ?? 1;
       if (!pass || !cloudOn) return; // unsigned-in scope: in-memory only
       chainRef.current = chainRef.current.then(
         async () => {
           if (!aliveRef.current) return; // provider unmounted: never touch state
           try {
             setSyncState('syncing');
-            const cipher = await encryptVault(next, pass);
+            const cipher = { ...(await encryptVault(next, pass)), v: generation };
+            if (!aliveRef.current || scopeRef.current !== scope || passRef.current !== pass) return;
             cipherRef.current = cipher;
             const ok = await saveCloudVault(scope, cipher);
             if (!aliveRef.current) return; // unmounted mid-flight
@@ -602,6 +609,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let alive = true;
     // Reset any in-memory secrets for the previous scope.
+    autoAttemptRef.current = null;
     passRef.current = '';
     cipherRef.current = null;
     setVault(null);
@@ -612,6 +620,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     // runs; the state re-triggers the auto-flow once the probe has settled.
     probeSettledRef.current = false;
     setProbeSettled(false);
+    setAutoOpening(false);
     (async () => {
       // DB-only: a vault exists iff the signed-in user has a row.
       try {
@@ -666,7 +675,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if (changed && cloudOn) {
         const cleaned = { ...blob, updatedAt: Date.now() };
         try {
-          const c2 = await encryptVault(cleaned, password);
+          const c2 = { ...(await encryptVault(cleaned, password)), v: cipher.v };
           cipherRef.current = c2;
           const ok = await saveCloudVault(scope, c2);
           if (ok) {
@@ -765,6 +774,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       }
       try {
         const v = await decryptAndHeal(cipher, password);
+        if (!aliveRef.current || scopeRef.current !== scope) return 'locked';
         passRef.current = password;
         setVault(v);
         setStatus('unlocked');
@@ -783,7 +793,67 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [resolveCipher, decryptAndHeal, cloudOn, scope],
   );
 
+  // Recovery is reversible until the exact old ciphertext is replaced.
+  // Never write an empty vault or overwrite an intervening change.
+  const recoverVault = useCallback(async (previous: string, next: string): Promise<VaultStatus> => {
+    if (!cloudOn || !previous || !next || previous === next) return 'locked';
+    setError(null);
+    let original: VaultCipher | undefined;
+    try {
+      await chainRef.current;
+      original = await resolveCipher();
+      if (!original || !aliveRef.current || scopeRef.current !== scope) {
+        setError('Could not verify your existing vault. No data was changed.');
+        return 'unavailable';
+      }
+    } catch {
+      setError('Could not reach your existing vault. No data was changed.');
+      return 'unavailable';
+    }
+    let raw: VaultBlob;
+    try {
+      raw = await decryptVault<VaultBlob>(original, previous);
+    } catch {
+      setError('Previous vault password is incorrect. Your encrypted data is unchanged.');
+      return 'locked';
+    }
+    try {
+      const { blob } = healVault(raw);
+      const rotated = { ...(await encryptVault(blob, next)), v: original.v + 1 };
+      if (!aliveRef.current || scopeRef.current !== scope) return 'locked';
+      // A rotation never upserts; use the exact old revision as a precondition.
+      if (!await replaceCloudVault(scope, original, rotated)) {
+        setError('Your vault changed on another device. Retry sign-in to safely recover the latest data.');
+        return 'unavailable';
+      }
+      if (!aliveRef.current || scopeRef.current !== scope) return 'locked';
+      passRef.current = next;
+      cipherRef.current = rotated;
+      setVault(blob);
+      setStatus('unlocked');
+      setSyncState('synced');
+      setError(null);
+      try { localStorage.setItem(`ofv:pass:${scope}`, next); } catch { /* ignore */ }
+      return 'unlocked';
+    } catch {
+      // A response may have been lost after a successful write. Never roll
+      // back blindly: the new credentials can be tried again on sign-in.
+      setError('Could not confirm the vault update. Your data was not erased. Retry sign-in.');
+      return 'unavailable';
+    }
+  }, [cloudOn, scope, resolveCipher]);
+
+  const unlockWithAccountPassword = useCallback(async (password: string): Promise<VaultStatus> => {
+    const result = await unlock(password);
+    if (result !== 'locked' || !cloudOn || scopeRef.current !== scope) return result;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(`ofv:pass:${scope}`); } catch { /* ignore */ }
+    if (saved && saved !== password) return recoverVault(saved, password);
+    return result;
+  }, [unlock, recoverVault, cloudOn, scope]);
+
   const lock = useCallback(() => {
+    autoAttemptRef.current = null;
     setVault(null);
     passRef.current = '';
     cipherRef.current = null;
@@ -827,79 +897,42 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     // password, but only a successful unlock/create may persist a device key.
     const key = pp || (status === 'locked' ? deviceHandle : null);
     if (!key) return;
-    if (status === 'locked') {
-      void unlock(key);
-    } else if (status === 'creating') {
-      void createVault(key);
-    }
-  }, [probeSettled, pp, deviceHandle, auth.user, auth.pendingRecovery, status, unlock, createVault]);
+    if (status !== 'locked' && status !== 'creating') return;
+    if (autoAttemptRef.current?.scope === scope && autoAttemptRef.current.key === key) return;
+    autoAttemptRef.current = { scope, key };
+    setAutoOpening(true);
+    const work = status === 'locked'
+      ? (pp ? unlockWithAccountPassword(key) : unlock(key))
+      : createVault(key);
+    void work.catch(() => {
+      if (aliveRef.current && scopeRef.current === scope) setError('Could not open your account. Please retry.');
+    }).finally(() => {
+      if (aliveRef.current && scopeRef.current === scope) setAutoOpening(false);
+    });
+  }, [probeSettled, pp, deviceHandle, auth.user, auth.pendingRecovery, status, unlock, unlockWithAccountPassword, createVault, scope]);
 
-  /**
-   * Change the account password. It doubles as the vault key, so the vault
-   * row must be re-encrypted under the new key or the user would be locked
-   * out forever. Order: (1) update the Supabase auth password, (2) drain
-   * pending writes, re-encrypt + upsert the vault row, (3) roll step 1 back
-   * if step 2 fails — the two can never diverge.
-   */
-  const changePassword = useCallback(
-    async (current: string, next: string) => {
-      if (next.length < 6) throw new Error('New password must be at least 6 characters.');
-      if (current === next) throw new Error('New password must differ from the current one.');
-      // Prove the current password before touching anything: it must decrypt
-      // the last known ciphertext (the vault is unlocked when this runs).
-      if (cipherRef.current) {
-        try {
-          await decryptVault<VaultBlob>(cipherRef.current, current);
-        } catch {
-          throw new Error('Current password is wrong.');
-        }
-      }
-      // (1) New Supabase auth password; auth state now holds the new key.
-      await auth.updateAccountPassword(current, next);
-      // The device handle (if any) must track the new key, else a refresh
-      // would try the old one and fail. Update it atomically with the change.
-      if (cloudOn && scope !== 'local') {
-        try {
-          if (localStorage.getItem(`ofv:pass:${scope}`) != null) {
-            localStorage.setItem(`ofv:pass:${scope}`, next);
-          }
-        } catch { /* ignore */ }
-      }
-      // (2) Re-encrypt the whole blob under the new key and upsert.
-      try {
-        if (!vault) throw new Error('Vault is not unlocked.');
-        await chainRef.current; // drain in-flight writes so the re-encrypt wins
-        passRef.current = next;
-        const blob: VaultBlob = { ...vault, updatedAt: Date.now() };
-        const c2 = await encryptVault(blob, next);
-        cipherRef.current = c2;
-        // After updateUser the client's access token may still be the
-        // pre-change JWT. A stale token makes the upsert 401, leaving the
-        // DB row encrypted under the OLD key — the next unlock then fails
-        // with "wrong password". Refresh the session so the write uses a
-        // valid token, then upsert with one retry to absorb a transient
-        // 401 from a just-rotated token.
-        if (cloudOn) {
-          const sb = getSupabase();
-          if (sb) await sb.auth.refreshSession().catch(() => {});
-          let ok = await saveCloudVault(scope, c2);
-          if (!ok) ok = await saveCloudVault(scope, c2); // retry once
-          if (!ok) throw new Error('Cloud save failed — could not re-encrypt the vault row.');
-        }
-        setSyncState('synced');
-        setError(null);
-      } catch (e) {
-        // (3) Roll back: restore the old auth password + old in-memory key.
-        await auth.updateAccountPassword(next, current).catch(() => {});
-        passRef.current = current;
-        setSyncState('error');
-        throw e instanceof Error
-          ? new Error(`${e.message} (Password was rolled back.)`)
-          : new Error(`Vault re-encryption failed. (Password was rolled back.)`);
-      }
-    },
-    [vault, scope, cloudOn, auth],
-  );
+  /** Change login password and rotate the encrypted key, preserving the old
+   * key until cloud reconciliation succeeds. Never claim rollback if it
+   * could not be confirmed. */
+  const changePassword = useCallback(async (current: string, next: string) => {
+    if (next.length < 6) throw new Error('New password must be at least 6 characters.');
+    if (current === next) throw new Error('New password must differ from the current one.');
+    if (!cloudOn || !vault || !cipherRef.current) throw new Error('Vault is not unlocked.');
+    await chainRef.current;
+    const original = await resolveCipher();
+    if (!original || original.iv !== cipherRef.current?.iv || original.v !== cipherRef.current?.v)
+      throw new Error('Your vault changed on another device. Sync or reopen before changing the password.');
+    try { await decryptVault<VaultBlob>(original, current); }
+    catch { throw new Error('Current password is wrong.'); }
+    if (scopeRef.current !== scope) throw new Error('Account changed.');
+    await auth.updateAccountPassword(current, next);
+    const result = await recoverVault(current, next);
+    if (result === 'unlocked') return;
+    // Auth was changed, but the old ciphertext/key is preserved. A blind
+    // rollback could invalidate a successful remote write with a lost reply.
+    // Keep both available: the next login can reconcile using the old key.
+    throw new Error('Your login password changed, but the encrypted vault update was not confirmed. Keep this device open and sign in with the new password to reconnect your data.');
+  }, [vault, scope, cloudOn, auth, resolveCipher, recoverVault]);
 
   // ---- data mutators (guard: only when unlocked) ----
 
@@ -2196,12 +2229,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const store: VaultStore = {
     status,
+    openingAccount: cloudOn && (!probeSettled || autoOpening),
     error,
     scope,
     cloudSynced: cloudOn,
     syncState,
     createVault,
     unlock,
+    recoverVault,
+    unlockWithAccountPassword,
     lock,
     changePassword,
     vault,

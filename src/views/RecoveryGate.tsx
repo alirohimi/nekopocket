@@ -32,6 +32,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
   const [result, setResult] = useState<ReconcileResult>('idle');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [previous, setPrevious] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [acceptedVaultRisk, setAcceptedVaultRisk] = useState(false);
@@ -43,7 +44,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
 
   // Password recovery owns reconciliation; ordinary automatic unlock is paused.
   const attemptReconcile = async () => {
-    const st = await store.unlock(pw);
+    const st = await store.unlockWithAccountPassword(pw);
     if (st === 'unlocked') {
       finish();
       return;
@@ -114,6 +115,20 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const recoverPrevious = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !previous) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const st = await store.recoverVault(previous, pw);
+      if (st === 'unlocked') finish();
+      else setErr(st === 'unavailable' ? 'Could not confirm the update. Your data remains protected. Try again.' : 'Previous vault password is incorrect.');
+    } catch {
+      setErr('Could not recover your vault. No data was erased.');
+    } finally { setBusy(false); }
   };
 
   const leaveRecovery = async () => {
@@ -218,12 +233,18 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
           <>
             <h1>Old data can't be opened</h1>
             <p>
-              Your previous data was encrypted with your old password and
-              cannot be recovered with the new one — by design, no copy of the
-              key exists on our servers. You can sign out and keep the
-              old vault intact while you check for a backup or unlocked device.
+              Your login password is updated. On this device, we still need the
+              password that previously encrypted your data, once only. If you
+              remember it, we can safely reconnect your data to your new password.
+              Otherwise, keep any unlocked device open and export a backup.
             </p>
-            <button type="button" className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => void leaveRecovery()}>
+            <form onSubmit={recoverPrevious}>
+              <label className="field"><span>Previous vault password</span>
+                <input type="password" value={previous} onChange={e => setPrevious(e.target.value)} autoComplete="off" />
+              </label>
+              <button type="submit" className="btn" style={{width:'100%'}} disabled={busy || !previous}>Reconnect my data</button>
+            </form>
+            <button type="button" className="link" style={{ display: 'block', margin: '12px auto 0' }} disabled={busy} onClick={() => void leaveRecovery()}>
               Keep my data and sign out
             </button>
           </>

@@ -46,7 +46,7 @@ describe('Password reset: AuthProvider (GoTrue recovery)', () => {
     expect(authSrc).toMatch(/resetAccountPassword: \(next: string\) => Promise<void>/);
     // The new password becomes the in-memory vault key immediately.
     const fn = authSrc.slice(authSrc.indexOf('const resetAccountPassword'));
-    expect(fn).toContain('setAccountPasswordState(next)');
+    expect(fn).toContain('setAccountPasswordState({userId: data.user.id, value: next})');
   });
 
   it('arms the recovery gate when the recovery link lands (PASSWORD_RECOVERY event)', () => {
@@ -107,7 +107,7 @@ describe('Password reset: RecoveryGate (post-link new-password screen)', () => {
   it('sets the new auth password via the provider, then reconciles the vault', () => {
     expect(recSrc).toMatch(/auth\.resetAccountPassword\(/);
     // Try opening the existing vault under the new key first…
-    expect(recSrc).toMatch(/store\.unlock\(/);
+    expect(recSrc).toMatch(/store\.unlockWithAccountPassword\(/);
     // …and when there is no vault row yet, create a fresh one under it.
     expect(recSrc).toMatch(/store\.createVault\(/);
   });

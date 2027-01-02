@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   reset: vi.fn(),
   signOut: vi.fn(),
   unlock: vi.fn(),
+  recover: vi.fn(),
   erase: vi.fn(),
   create: vi.fn(),
 }));
@@ -15,7 +16,7 @@ vi.mock('../src/auth/AuthProvider', () => ({
   useAuthStore: () => ({ resetAccountPassword: state.reset, signOut: state.signOut }),
 }));
 vi.mock('../src/store/store', () => ({
-  useVaultStore: () => ({ unlock: state.unlock, eraseAll: state.erase, createVault: state.create }),
+  useVaultStore: () => ({ unlock: state.unlock, unlockWithAccountPassword: state.unlock, recoverVault: state.recover, eraseAll: state.erase, createVault: state.create }),
 }));
 
 beforeAll(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
@@ -38,6 +39,7 @@ describe('Password recovery preserves the existing vault', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     state.unlock.mockResolvedValue('locked');
+    state.recover.mockResolvedValue('unlocked');
     panel = document.createElement('div');
     document.body.appendChild(panel);
     root = createRoot(panel);
@@ -82,4 +84,18 @@ describe('Password recovery preserves the existing vault', () => {
     expect(state.create).not.toHaveBeenCalled();
     expect(state.erase).not.toHaveBeenCalled();
   });
+  it('reconnects a previously reset account with the old key only once', async () => {
+    const inputs = panel.querySelectorAll<HTMLInputElement>('input[type=password]');
+    await fill(inputs[0], 'synthetic-new-password');
+    await fill(inputs[1], 'synthetic-new-password');
+    await click(panel.querySelector<HTMLInputElement>('input[type=checkbox]')!);
+    await submit();
+    const previous = panel.querySelector<HTMLInputElement>('input[type=password]')!;
+    await fill(previous, 'synthetic-previous-password');
+    await submit();
+    expect(state.recover).toHaveBeenCalledWith('synthetic-previous-password', 'synthetic-new-password');
+    expect(state.reset).toHaveBeenCalledTimes(1);
+    expect(state.erase).not.toHaveBeenCalled();
+  });
+
 });

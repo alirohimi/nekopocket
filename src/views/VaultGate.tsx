@@ -19,7 +19,7 @@ import { IShield, ILock } from '../icons';
 
 export function VaultGate({ onReady }: { onReady: () => void }) {
   const auth = useAuthStore();
-  const { status, error, unlock, createVault } = useVaultStore();
+  const { status, error, openingAccount, unlock, recoverVault, createVault } = useVaultStore();
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -68,6 +68,15 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
         </div>
       </div>
     );
+  }
+
+  // A fresh successful sign-in already supplied the only password needed.
+  // Do not flash a second password form while the asynchronous unlock runs.
+  if (openingAccount || (auth.accountPassword && !error && !localErr && !busy)) {
+    return <div className="gate"><div className="panel" role="status" style={{textAlign:'center'}}>
+      <span className="spinner" /><h1>Opening your account…</h1>
+      <p>Securely loading your encrypted data.</p>
+    </div></div>;
   }
 
   // A new account has no existing encrypted row. The store rechecks this
@@ -127,8 +136,11 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
     setLocalErr(null);
     setBusy(true);
     try {
-      await unlock(pass);
-      onReady();
+      const next = auth.accountPassword;
+      const result = next && next !== pass
+        ? await recoverVault(pass, next)
+        : await unlock(pass);
+      if (result === 'unlocked') onReady();
     } catch (e) {
       setLocalErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -140,14 +152,13 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
     <div className="gate">
       <div className="panel">
         <div className="emblem"><IShield size={40} /></div>
-        <h1>Unlock NekoPocket</h1>
-        <p>
-          Enter your password to decrypt your data locally.
-          Your data stays encrypted at rest; the cloud only holds ciphertext.
-        </p>
+        <h1>{auth.accountPassword ? 'Reconnect your encrypted data' : 'Unlock NekoPocket'}</h1>
+        <p>{auth.accountPassword
+          ? 'Your sign-in succeeded, but your vault uses a previous password. Enter it once to reconnect your existing data to your new password.'
+          : 'Your session has no usable vault key. Sign in again to open NekoPocket securely.'}</p>
 
-        <label className="field">
-          <span>Password</span>
+        {auth.accountPassword && <><label className="field">
+          <span>Previous vault password</span>
           <input
             type="password"
             value={pass}
@@ -162,7 +173,11 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
         </label>
 
         <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy || !pass} onClick={submit}>
-          {busy ? 'Decrypting…' : 'Unlock'}
+          {busy ? 'Reconnecting…' : 'Reconnect my data'}
+        </button></>}
+        <button type="button" className={auth.accountPassword ? 'link' : 'btn'} style={{width:'100%', marginTop:12}} disabled={busy}
+          onClick={() => void auth.signOut('local').catch(ex => setLocalErr(ex instanceof Error ? ex.message : String(ex)))}>
+          {auth.accountPassword ? 'Return to sign in' : 'Sign in'}
         </button>
 
         <div className="err">{localErr ?? error ?? ''}</div>
@@ -170,7 +185,7 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
 
         {auth.cloudAvailable && (localErr ?? error) && (
           <div className="notice" style={{ marginTop: 12 }}>
-            No data has been erased. If you reset your password recently, try the password that originally encrypted this vault.
+            No data has been erased. If you reset your password recently, use your previous vault password once to reconnect your data.
             If another device is still unlocked, keep it open and export a backup there.
           </div>
         )}

@@ -48,14 +48,7 @@ export async function fetchCloudVaultStrict(userId: string): Promise<VaultCipher
     .eq('user_id', userId)
     .maybeSingle();
   if (error) {
-    // RLS deny (no policy yet) is a configuration gap, not a real failure —
-    // surface it as "no cloud row" so local dev still works. Everything else
-    // (network, PostgREST down) is a genuine error: throw so the caller
-    // falls back to an "unavailable / retry" state instead of wiping data.
-    if (/row-level security|policy|permission/i.test(error.message)) {
-      console.warn('[cloudVault] fetch (RLS deny, treating as no row):', error.message);
-      return undefined;
-    }
+    // Permission errors are not evidence of a missing vault.
     throw error;
   }
   const r = data as unknown as VaultRow | null;
@@ -100,6 +93,18 @@ export async function saveCloudVault(userId: string, cipher: VaultCipher): Promi
     return false;
   }
   return true;
+}
+
+/** Replace a specific encrypted revision, never insert or overwrite a changed row. */
+export async function replaceCloudVault(userId: string, expected: VaultCipher, cipher: VaultCipher): Promise<boolean> {
+  if (!isCloudEnabled()) return false;
+  const sb = getSupabase()!;
+  const { data, error } = await sb.from(VAULT_TABLE)
+    .update({ v: cipher.v, salt: cipher.salt, iv: cipher.iv, body: cipher.body })
+    .eq('user_id', userId).eq('iv', expected.iv).eq('v', expected.v)
+    .select('user_id').maybeSingle();
+  if (error) throw error;
+  return data?.user_id === userId;
 }
 
 // ---------------------------------------------------------------------------

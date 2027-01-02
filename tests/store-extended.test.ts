@@ -95,6 +95,13 @@ vi.mock('../src/services/cloudVault', () => ({
     cloudRef.saves.push({ userId, cipher: cipher as import('../src/security/vault').VaultCipher });
     return true;
   },
+  replaceCloudVault: async (userId: string, expected: import('../src/security/vault').VaultCipher, cipher: import('../src/security/vault').VaultCipher) => {
+    const row = await cloudRef.strict(userId);
+    if (!row || row.iv !== expected.iv || row.v !== expected.v) return false;
+    cloudRef.saves.push({ userId, cipher });
+    cloudRef.strict = async (id: string) => id === userId ? cipher : undefined;
+    return true;
+  },
   deleteCloudVault: async () => undefined,
   flushVaultKeepalive: () => undefined,
 }));
@@ -827,10 +834,10 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
     localStorage.removeItem(key);
   });
 
-  it('never overwrites the only saved old vault key after an incorrect automatic unlock', async () => {
+  it('automatically reconciles a reset login using this account’s saved key, without losing data', async () => {
     const user = 'synthetic-recovery-device';
     const key = `ofv:pass:${user}`;
-    const encrypted = await encryptVault(emptyVault(), PASSWORD);
+    const encrypted = await encryptVault({...emptyVault(), coachLog: [{id:'old-chat', role:'user', text:'Retirement planning', at:123}]}, PASSWORD);
     const saved = vi.fn(async (id: string) => id === user ? encrypted : undefined);
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     cloudRef.saves = [];
@@ -845,15 +852,77 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
       await act(async () => {
         root.render(React.createElement(VaultProvider, null, React.createElement(Probe, { storeRef })));
       });
-      await waitFor(() => storeRef.current?.error?.includes('Wrong password') ?? false, 6000, 'incorrect automatic unlock');
-      expect(storeRef.current?.status).toBe('locked');
-      expect(localStorage.getItem(key)).toBe(PASSWORD);
-      expect(cloudRef.saves.filter((row) => row.userId === user)).toHaveLength(0);
+      await waitFor(() => storeRef.current?.status === 'unlocked', 6000, 'automatic reconciliation');
+      expect(storeRef.current?.coachLog?.[0]?.text).toBe('Retirement planning');
+      const saved = cloudRef.saves.filter((row) => row.userId === user);
+      expect(saved).toHaveLength(1);
+      expect(saved[0].cipher.v).toBe(encrypted.v + 1);
+      expect((await decryptVault<typeof encrypted & {coachLog: {text:string}[]}>(saved[0].cipher, 'different-auth-password')).coachLog[0].text).toBe('Retirement planning');
+      await expect(decryptVault(saved[0].cipher, PASSWORD)).rejects.toThrow();
+      expect(localStorage.getItem(key)).toBe('different-auth-password');
     } finally {
       await act(async () => { root.unmount(); });
       localStorage.removeItem(key);
       container.remove();
     }
+  });
+
+  it('preserves encrypted data without a saved key and repairs it once with the previous password', async () => {
+    const user = 'synthetic-reset-new-device';
+    const next = 'synthetic-new-account-password';
+    const key = `ofv:pass:${user}`;
+    localStorage.removeItem(key);
+    const encrypted = await encryptVault({...emptyVault(), coachLog: [{id:'saved', role:'user', text:'Review my portfolio', at:123}]}, PASSWORD);
+    cloudRef.saves = [];
+    cloudRef.strict = async id => id === user ? encrypted : undefined;
+    authRef.set({ user: {id: user}, accountPassword: next, accessToken:'fake-jwt', restoring:false });
+    const storeRef = React.createRef<VaultStore | null>();
+    const container = document.createElement('div'); document.body.appendChild(container); const root = createRoot(container);
+    try {
+      await act(async () => { root.render(React.createElement(VaultProvider, null, React.createElement(Probe, {storeRef}))); });
+      await waitFor(() => !!storeRef.current?.error?.includes('Wrong password') && !storeRef.current?.openingAccount, 6000, 'reset login needs previous credential');
+      expect(cloudRef.saves).toHaveLength(0);
+      await act(async () => { expect(await storeRef.current!.recoverVault('incorrect previous', next)).toBe('locked'); });
+      expect(cloudRef.saves).toHaveLength(0);
+      expect(localStorage.getItem(key)).toBeNull();
+      await act(async () => { expect(await storeRef.current!.recoverVault(PASSWORD, next)).toBe('unlocked'); });
+      expect(storeRef.current!.coachLog[0].text).toBe('Review my portfolio');
+      expect(localStorage.getItem(key)).toBe(next);
+      const rotated = cloudRef.saves[0].cipher;
+      expect(rotated.v).toBe(encrypted.v+1);
+      await act(async () => {storeRef.current!.addExpense({originalAmount:3, originalCurrency:'MYR', fxRate:1, category:'Food & Dining', aiTier:'dictionary', merchant:'test', paymentMethod:'card', source:'manual', timestamp:Date.now()});});
+      await waitFor(() => cloudRef.saves.length===2,6000,'persist rotated vault');
+      expect(cloudRef.saves[1].cipher.v).toBe(rotated.v);
+      expect((await decryptVault<{expenses:unknown[]}>(cloudRef.saves[1].cipher,next)).expenses).toHaveLength(1);
+    } finally { await act(async()=>root.unmount()); container.remove(); localStorage.removeItem(key); }
+  });
+
+  it('does not overwrite ciphertext when a concurrent device updates the vault during recovery', async () => {
+    const user = 'synthetic-reset-conflict';
+    const next = 'synthetic-new-account-password';
+    const key = `ofv:pass:${user}`;
+    localStorage.removeItem(key);
+    const encrypted = await encryptVault(emptyVault(), PASSWORD);
+    const other = await encryptVault({...emptyVault(), coachLog:[{id:'concurrent',role:'user',text:'Latest',at:123}]}, PASSWORD);
+    cloudRef.saves = [];
+    let latest = encrypted;
+    let reads = 0;
+    cloudRef.strict = async id => {
+      if (id!==user) return undefined;
+      reads++;
+      if (reads >= 4) latest = other;
+      return latest;
+    };
+    authRef.set({user:{id:user},accountPassword:next,accessToken:'fake-jwt',restoring:false});
+    const storeRef=React.createRef<VaultStore|null>(); const container=document.createElement('div'); document.body.appendChild(container); const root=createRoot(container);
+    try {
+      await act(async()=>root.render(React.createElement(VaultProvider,null,React.createElement(Probe,{storeRef}))));
+      await waitFor(()=>!!storeRef.current?.error && !storeRef.current?.openingAccount,6000,'reset login failed');
+      await act(async()=>{ expect(await storeRef.current!.recoverVault(PASSWORD,next)).toBe('unavailable'); });
+      expect(cloudRef.saves).toHaveLength(0);
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(storeRef.current!.status).toBe('locked');
+    } finally {await act(async()=>root.unmount());container.remove();localStorage.removeItem(key)}
   });
 
 });
