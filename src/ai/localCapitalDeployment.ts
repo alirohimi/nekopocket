@@ -183,7 +183,7 @@ function applyRefinement(previous:Request,refinement:CapitalRefinement):Request 
 export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Request|null {
   const input=q.trim();
   const frame=resolvePrivatePortfolioReview(input,history);
-  if(frame==='resilience')return null; // review of risk requires no new money
+  if(frame==='resilience'||frame==='overview')return null; // review of risk requires no new money
   if(frame==='review')return {...request(input),amount:null,review:true,ambiguous:false};
   const refinement=capitalRefinement(input);
   const plan=refinement?null:primaryPlan(input);
@@ -200,6 +200,7 @@ export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Re
     }
     const priorPlan=priorRefinement?null:primaryPlan(turn.text);
     if(priorPlan){previous={...request(priorPlan.primary),id:isID(turn.text),otherQuestions:priorPlan.otherQuestions.length?priorPlan.otherQuestions:orderTiming(turn.text)?[turn.text]:[]};investmentTopic=true;portfolioTopic=true;activePresentation='allocation';anchorIndex=index;continue;}
+    if(resolvePrivatePortfolioReview(turn.text,[])==='overview'){previous=null;activePresentation=null;anchorIndex=-1;investmentTopic=true;portfolioTopic=true;continue;}
     const priorReview=portfolioReview(turn.text);
     if(priorReview==='explicit'||(priorReview&&investmentTopic)){
       if(/\b(?:target strategy|target weights|target allocation|strategi target)\b/i.test(turn.text)||resolvePrivatePortfolioReview(turn.text,[])==='review'){previous=null;activePresentation=null;anchorIndex=-1;}

@@ -1,7 +1,7 @@
 import {buildMarketInsights,renderMarketInsights,isMarketInsightsQuestion} from '../insights/marketInsights';
 import {getMarketInsightsEvidence} from '../insights/marketEvidence';
 import {resolvePrivatePortfolioReview,resolvePortfolioReviewFrame} from './portfolioReviewContext';
-import {portfolioResilience,portfolioRecommendations} from './portfolioResilience';
+import {portfolioResilience,portfolioRecommendations,portfolioOverview} from './portfolioResilience';
 import { capitalDeploymentRequest, answerCapitalDeployment, type CapitalAllocationArtifact } from './localCapitalDeployment';
 import { isVaultHealthQuestion, vaultHealthAnswer } from './vaultHealth';
 import { budgetReport } from '../insights/budgets';
@@ -19,7 +19,9 @@ const classes: Record<AssetClass,[string,string]> = {
 
 export function localVaultIntent(question: string, history: readonly {role:string;text:string}[] = []) {
   if (isMarketInsightsQuestion(question,history)) return 'marketInsights';
-  if (resolvePrivatePortfolioReview(question,history)==='resilience') return 'resilience';
+  const review=resolvePrivatePortfolioReview(question,history);
+  if (review==='resilience') return 'resilience';
+  if (review==='overview') return 'portfolioOverview';
   if (capitalDeploymentRequest(question,history)) return 'capitalDeployment';
   if (isVaultHealthQuestion(question)) return 'health';
   if (activitySearchRequest(question)) return 'activitySearch';
@@ -53,6 +55,7 @@ export function answerVaultQuestion(question: string, data: CoachContext, now: n
   const frame=resolvePortfolioReviewFrame(question,history);
   if(frame?.response==='recommendations')return portfolioRecommendations(data,frame,now);
   if(frame?.purpose==='resilience')return portfolioResilience(data,frame.language==='id',now);
+  if(frame?.purpose==='overview')return portfolioOverview(data,frame.language==='id',now);
   const capital=capitalDeploymentRequest(question,history);
   if (capital) return answerCapitalDeployment(capital,data,onCapitalArtifact);
   const search=activitySearchRequest(question);

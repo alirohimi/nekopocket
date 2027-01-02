@@ -40,6 +40,60 @@ function assess(ctx:CoachContext,now:number){
  }
  return {v,weights,total,rows,loss,hasReserve,reserve};
 }
+/** A general review describes the current recorded investment mix, not a
+ * hypothetical crash, new budget, or market-timing signal. Use the same
+ * reconciled valuation and reserve boundary as every private risk review. */
+export function portfolioOverview(ctx:CoachContext,id:boolean,now:number):string{
+ const a=assess(ctx,now);
+ if(!a)return id?'Valuasi investasi di NekoPocket belum lengkap. Perbarui saldo dan rekonsiliasi kontribusi di Portfolio agar aku bisa menilai keseluruhan portofolio.':'Your recorded investment valuation is incomplete. Update balances and reconcile contributions in Portfolio before I can review it reliably.';
+ const {v,total,rows,reserve}=a;
+ const money=(n:number)=>formatMoney(n,ctx.prefs.baseCurrency,{locale:id?'id-ID':'en-US'}),pct=(n:number)=>(n/total*100).toFixed(1)+'%';
+ const pending=v.inputs.filter(h=>h.isPendingContribution).reduce((n,h)=>n+h.valueBase,0);
+ const accounts=new Map<string,{name:string;value:number}>();
+ for(const h of v.inputs){
+  const line=accounts.get(h.accountId)??{name:h.accountName.replace(/[\r\n|*#<>]/g,' ').slice(0,80),value:0};
+  line.value+=h.valueBase;accounts.set(h.accountId,line);
+ }
+ const lines=[id?`**Investasi tercatat: ${money(total)}** (di luar dana darurat).`:`**Recorded investments: ${money(total)}** (excluding emergency reserves).`,'',
+  id?'### Di mana uangmu berada':'### Where your money is',
+  id?'| Platform | Nilai | Bobot |':'| Platform | Value | Weight |','| --- | ---: | ---: |',
+  ...[...accounts.values()].sort((x,y)=>y.value-x.value).map(row=>`| ${row.name} | ${money(row.value)} | ${pct(row.value)} |`),'',
+  id?'### Komposisi investasi':'### Investment mix',
+  id?'| Aset | Nilai | Bobot |':'| Exposure | Value | Weight |','| --- | ---: | ---: |',
+  ...rows.filter(([k])=>k!=='cash'||(a.weights.get('cash')??0)-pending>.005).map(([k,n])=>{const value=k==='cash'?n-pending:n;return `| ${groups[k][id?'id':'en']} | ${money(value)} | ${pct(value)} |`;}),
+  ...(pending>0?[`| ${id?'Kontribusi pending (estimasi kas)':'Pending contributions (estimated cash)'} | ${money(pending)} | ${pct(pending)} |`]:[])];
+ if(reserve)lines.push('',id?`**Dana darurat terpisah:** ${money(reserve.reserve)}; ${money(reserve.liquidValue)} ditandai likuid.`:`**Separate emergency reserve:** ${money(reserve.reserve)}; ${money(reserve.liquidValue)} marked liquid.`);
+ else lines.push('',id?'Nilai dana darurat belum terverifikasi.':'Emergency reserve value is not verified.');
+ const valued=ctx.valuation?.accounts.filter(row=>accounts.has(row.account.id))??[];
+ if(!pending&&valued.length===accounts.size&&valued.every(row=>typeof row.pnlBase==='number'&&Number.isFinite(row.pnlBase)&&!row.provenance.provisional&&!row.contributionReconciliation?.reviewBase)){
+  const pnl=valued.reduce((n,row)=>n+row.pnlBase!,0);
+  if(Number.isFinite(pnl))lines.push(id?`**P/L investasi tercatat:** ${money(pnl)}.`:`**Recorded investment profit/loss:** ${money(pnl)}.`);
+ }else lines.push(id?'P/L investasi belum bisa dipastikan dari valuasi ini.':'Investment profit/loss is not verified from these valuations.');
+ lines.push('',id?'### Yang perlu diperhatikan':'### What to check next');
+ if(pending>0)lines.push(id?`- Cocokkan kontribusi ${money(pending)} dengan saldo broker. Dana tersebut belum dianggap aset yang sudah dibeli.`:`- Reconcile ${money(pending)} with broker balances. This is not treated as a filled investment.`);
+ if(a.weights.has('other'))lines.push(id?'- Identifikasi aset yang belum dikenali sebelum menilai diversifikasi.':'- Identify unmodelled exposure before drawing conclusions about diversification.');
+ else{
+  const largest=rows[0];
+  const targets=reviewTargets(ctx,a);
+  if(targets){
+   const material=targets.filter(g=>Math.abs(g.gap)>=.5);
+   lines.push(id?(material.length?`- Selisih dari target tersimpan: ${material.map(g=>groups[g.k].id+' '+(g.gap>=0?'+':'')+g.gap.toFixed(1)+' poin persentase').join(', ')}.`:'- Bobot mendekati target tersimpan.'):(material.length?`- Current versus saved targets: ${material.map(g=>groups[g.k].en+' '+(g.gap>=0?'+':'')+g.gap.toFixed(1)+' percentage points').join(', ')}.`:'- Weights are close to your saved targets.'));
+  }else lines.push(id?'- Target alokasi belum terverifikasi.':'- Allocation targets are not verified.');
+  if(largest[0]!=='cash')lines.push(id?`- Eksposur terbesar adalah ${groups[largest[0]].id.toLowerCase()} (${pct(largest[1])}); tinjau apakah kamu sanggup menahan penurunan aset ini.`:`- Your largest exposure is ${groups[largest[0]].en.toLowerCase()} (${pct(largest[1])}); consider how much of a decline you could tolerate.`);
+ }
+ lines.push('',id?'Berdasarkan nilai yang tercatat di aplikasi, bukan saldo broker baru. Tidak ada transaksi yang dilakukan.':'Based on recorded app valuations, not a new broker balance. No transactions are placed.');
+ return lines.join('\n');
+}
+
+function reviewTargets(ctx:CoachContext,a:NonNullable<ReturnType<typeof assess>>){
+ const strategy=ctx.prefs.coachStrategy;
+ const targets:Record<string,number>=(!strategy||strategy==='custom'?ctx.prefs.targetAllocation: Object.prototype.hasOwnProperty.call(FAMED_STRATEGIES,strategy)?FAMED_STRATEGIES[strategy as keyof typeof FAMED_STRATEGIES].allocation:undefined)??{};
+ const keys=Object.keys(targets),sum=Object.values(targets).reduce((x,y)=>x+y,0);
+ const valid=keys.length>0&&keys.every(k=>['equity','crypto','gold','cash'].includes(k)&&Number.isFinite(targets[k])&&targets[k]>=0)&&Number.isFinite(sum)&&sum>0&&!(a.weights.get('other')??0);
+ if(!valid)return null;
+ return keys.map(k=>({k:k as Group,gap:(a.weights.get(k as Group)??0)/a.total*100-targets[k]/sum*100})).sort((a,b)=>Math.abs(b.gap)-Math.abs(a.gap));
+}
+
 export function portfolioResilience(ctx:CoachContext,id:boolean,now:number):string{
  const a=assess(ctx,now);
  if(!a)return id?'Valuasi investasi tercatat belum lengkap. Aku tidak bisa mengukur risikonya tanpa menebak.':'Your recorded investment valuation is incomplete. I can’t assess the current mix reliably.';
@@ -107,13 +161,9 @@ export function portfolioRecommendations(ctx:CoachContext,frame:PortfolioReviewF
  }
  lines[lines.length-1]+=' '+debt;
  lines.push(id?`2. **Diversifikasi.** Alokasi saat ini: ${mix}. ${w('equity')>=50?'Porsi saham cukup dominan; cek risiko negara, sektor, dan mata uang di dalam dana indeks. ':''}${w('crypto')>0?'Kripto bisa jatuh lebih tajam; batasi sesuai toleransi kerugian. ':''}${w('other')>0?'Identifikasi aset yang belum dimodelkan sebelum mengubah bobot. ':''}Jangan anggap emas atau kas selalu bebas risiko.`:`2. **Diversification.** Current mix: ${mix}. ${w('equity')>=50?'Equities dominate; check the underlying country, sector and currency exposures. ':''}${w('crypto')>0?'Crypto may fall much harder; keep its size within the loss you can tolerate. ':''}${w('other')>0?'Identify unmodelled exposures before changing the mix. ':''}Gold and cash are not automatically risk-free.`);
- const strategy=ctx.prefs.coachStrategy;
- const targets:Record<string,number>=(!strategy||strategy==='custom'?ctx.prefs.targetAllocation: Object.prototype.hasOwnProperty.call(FAMED_STRATEGIES,strategy)?FAMED_STRATEGIES[strategy as keyof typeof FAMED_STRATEGIES].allocation:undefined)??{};
- const keys=Object.keys(targets),targetSum=Object.values(targets).reduce((x,y)=>x+y,0);
- const valid=keys.length>0&&keys.every(k=>['equity','crypto','gold','cash'].includes(k)&&Number.isFinite(targets[k])&&targets[k]>=0)&&Number.isFinite(targetSum)&&targetSum>0&&w('other')===0;
-
- const gaps=valid?keys.map(k=>({k:k as Group,gap:w(k as Group)-targets[k]/targetSum*100})).sort((a,b)=>Math.abs(b.gap)-Math.abs(a.gap)):[];
- const material=gaps.filter(g=>Math.abs(g.gap)>=.5);
+ const gaps=reviewTargets(ctx,a);
+ const valid=gaps!==null;
+ const material=(gaps??[]).filter(g=>Math.abs(g.gap)>=.5);
  const targetDetail=material.length?material.map(({k,gap})=>groups[k][id?'id':'en']+' '+(gap>=0?'+':'')+gap.toFixed(1)+(id?' poin persentase':' pp')).join(', '):'';
  lines.push(id?`3. **Target alokasi.** ${valid?(material.length?`Selisih bobot saat ini terhadap target tersimpan: ${targetDetail}.`:'Bobot tercatat mendekati target tersimpan.'):'Target alokasi belum terverifikasi.'} Gunakan kontribusi berikutnya untuk menutup selisih apabila target masih sesuai tujuan; hindari penjualan otomatis.`:`3. **Allocation targets.** ${valid?(material.length?`Current versus saved target: ${targetDetail}.`:'Recorded weights are close to the saved targets.'):'Allocation targets are not verified.'} If the targets still fit your goal, direct future contributions toward gaps rather than selling automatically.`);
  lines.push(id?`4. **Jangka waktu.** ${horizon?horizon<=5?'Dana yang diperlukan dalam beberapa tahun sebaiknya tidak bergantung pada aset volatil. Pertimbangkan cadangan penarikan yang lebih stabil.':'Dengan jangka waktu ini, tentukan batas penurunan yang sanggup ditahan dan tinjau risiko menjelang penarikan.':'Untuk menilai komposisi yang sesuai, berapa tahun lagi sebelum dana mulai digunakan?'}`:`4. **Time horizon.** ${horizon?horizon<=5?'Money needed within a few years should not depend on volatile holdings. Consider building a more stable withdrawal reserve.':'With this horizon, set a tolerable drawdown and review risk as withdrawals approach.':'How many years until you start using this money? That determines how much volatility you can reasonably carry.'}`);

@@ -435,3 +435,24 @@ describe('allocation refinement is a private continuation, not a new question',(
   }
  });
 });
+
+it('reproduces the reported overall portfolio prompt twice in the mounted chat without a cloud call',async()=>{
+ mock.ctx={...fixture(),quotes:{},categories:[]};
+ mock.connection.mockResolvedValue({source:'default',ref:'synthetic-ref',provider:null,model:'nekopocket-default'});
+ mock.initialMessages=[{id:'old-question',role:'user',text:'Check my overall portofolio',at:1},{id:'old-error',role:'coach',text:'Which part are you referring to? Tell me the topic so I can pick up without guessing.',at:2,source:'system'}];
+ mock.cloud.mockClear();mock.agentPlan.mockClear();mock.agentExplain.mockClear();
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(CoachView,{compact:true})));
+  for(const q of ['Check my overall portofolio','Check my overall portofolio']){
+   const input=host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Message Neko…"]')!;
+   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,q);input.dispatchEvent(new Event('input',{bubbles:true}));});
+   await act(async()=>{host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click();await new Promise(r=>setTimeout(r,25));});
+   const replies=host.querySelectorAll('.gem-ai-prose');
+   expect(replies[replies.length-1]?.textContent).toContain('58,400.00');
+   expect(replies[replies.length-1]?.textContent).not.toMatch(/which part|what amount/i);
+  }
+  expect(mock.cloud).not.toHaveBeenCalled();expect(mock.agentPlan).not.toHaveBeenCalled();expect(mock.agentExplain).not.toHaveBeenCalled();
+ }finally{await act(async()=>root.unmount());host.remove();mock.initialMessages=[];vi.unstubAllGlobals();}
+});

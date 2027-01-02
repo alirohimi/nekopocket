@@ -188,3 +188,47 @@ it('retains the risk purpose and retirement goal throughout a long active conver
  for(let i=0;i<16;i++)h.push(user('What should I do?'),coach('Clarify'));
  const r=ask('12 years',h);expect(r.route.kind).toBe('local');expect(r.a).toMatch(/retirement/i);expect(r.a).toContain('12 years');
 });
+
+describe('explicit whole-portfolio overview is a private task, not a clarification or new deposit',()=>{
+ const prompts=['Check my overall portofolio','Check my overall portfolio','Please review my investment portfolio','Can you assess my portfolio?','Give me an overview of my portfolio','How is my portfolio doing?','Tolong cek portofolio saya','Semak keseluruhan portfolio saya'];
+ const oldOrder=[user('I want to distribute a new RM4000 deposit across my portfolio'),coach('Plan'),user('What buy limit should I set for BTC?'),coach('Example order prices')];
+ it.each(prompts)('reviews current holdings and not a stale order: %s',q=>{
+  for(const h of [[],oldOrder,[user(q),coach('Which part are you referring to? Tell me the topic so I can pick up without guessing.')]]){
+   const {a,route}=ask(q,h);
+   expect(route.kind).toBe('local');expect(a).toMatch(/10[,\.]000[.,]00/);expect(a).toContain('80.0%');expect(a).toContain('15.0%');expect(a).toContain('5.0%');
+   expect(a).not.toMatch(/4,000.00|which part|what amount|25,000.00/i);
+  }
+ });
+ it('uses actual values and does not show pending deposits as crypto or confirmed positions',()=>{
+  const ctx=fixture();
+  ctx.valuation={accounts:ctx.accounts.map((account,i)=>({account,valueBase:[8000,500,3500,25000][i],provenance:{source:'manual',stale:false},...(i===2?{contributionReconciliation:{pendingBase:2000,reviewBase:0}}:{})}))} as CoachContext['valuation'];
+  const {a}=ask(prompts[0],[],ctx);
+  expect(a).toContain('12,000.00');expect(a).toContain('2,000.00');expect(a).toMatch(/pending|unreconciled|estimated/i);expect(a).toContain('12.5%');
+ });
+ it('handles follow-up recommendations using the overview frame',()=>{
+  const {a}=ask('What should I improve?',[user(prompts[0]),coach('Current recorded portfolio')]);
+  expect(a).toMatch(/diversification|allocation targets/i);expect(a).toContain('80.0%');
+ });
+ it('answers locally even if holdings are missing',()=>{
+  const ctx=fixture();ctx.portfolio!.byAccount[0].lines[0].ok=false;
+  const {a,route}=ask(prompts[0],[],ctx);expect(route.kind).toBe('local');expect(a).toMatch(/incomplete|unavailable/i);expect(a).not.toContain('10,000.00');
+ });
+ it.each(['What is a portfolio?','Check my portfolio fees','Check my portfolio return','What is my portfolio worth?','What is the BTC price?','Review my portfolio and buy BTC','How should I distribute RM4000 across my portfolio?'])('does not hijack other tasks: %s',q=>{
+  expect(localVaultIntent(q,[])).not.toBe('portfolioOverview');
+ });
+});
+
+describe('independent natural-language overview holdouts',()=>{
+ it.each(['U can check my overall portofolio','Could you give me a complete review of my portfolio?','How does my investment portfolio look?','What are my current holdings?','Check my portfolio holdings','Can you check my overall portfolio and tell me how it looks?','I want you to review my whole portfolio','Tolong review semua aset investasi saya'])('recognizes read-only overview phrasing: %s',q=>{
+  const result=ask(q);expect(result.route.kind).toBe('local');expect(result.a).toMatch(/10[,\.]000[.,]00/);expect(result.a).toContain('80.0%');
+ });
+ it('does not send private P/L when pending contributions prevent reconciliation',()=>{
+  const ctx=fixture();
+  ctx.valuation={accounts:ctx.accounts.map((account,i)=>({account,pnlBase:100,valueBase:[8000,500,3500,25000][i],provenance:{source:'manual',stale:false},...(i===2?{contributionReconciliation:{pendingBase:2000,reviewBase:0}}:{})}))} as CoachContext['valuation'];
+  const r=ask('Review my entire investment portfolio',[],ctx);expect(r.a).toMatch(/profit\/loss is not verified/);expect(r.a).not.toMatch(/Recorded investment profit\/loss:.*300/);
+ });
+ it('does not resume an old contribution artifact after a new overview',()=>{
+  const h=[user('Distribute RM4000 across my portfolio'),coach('Plan'),user('Check my overall portofolio'),coach('Review')];
+  expect(ask('Round it off',h).a??'').not.toContain('4,000.00');
+ });
+});

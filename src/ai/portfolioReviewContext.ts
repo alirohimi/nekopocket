@@ -2,12 +2,12 @@ import {boundedCoachHistory} from './privateThread';
 // Scope ("my investments") is separate from purpose ("review", "stress", "add
 // money"). A clarification fills a missing slot; it must not invent a new task.
 type Turn={role:string;text:string};
-type Purpose='review'|'resilience';
+type Purpose='review'|'resilience'|'overview';
 type Scope='general'|'unspecified'|'investments';
 type Goal='retirement'|'long-term'|'home'|'education';
 type Frame={purpose:Purpose;scope:Scope;response?:'recommendations';refinement?:'goal'|'horizon';goal?:Goal;years?:number;language?:'id'|'en'};
 const improve=/\b(?:improv\w*|suggestions?|recommend\w*|adjust\w*|changes?|better|what should (?:i|we) do|what (?:can|could) (?:i|we) do|(?:di)?perbaik\w*|saran|sebaiknya|ubah|kurangi|tingkatkan|cadangan|menambah)\b/i;
-const follow=/^(?:so(?: what| how)?|then(?: what| how)?|now what|what next|what does that mean|how so|how\??|why|what should (?:i|we) do(?: now)?|what (?:can|could) (?:i|we) do|what would you (?:do|change|recommend)|(?:any|your) (?:suggestions?|recommendations?|advice|improvements?)|(?:how can i|how to|can i) improve(?: it| this)?|(?:how|what) about (?:it|this|that)|terus(?: sebaiknya)?(?: gimana| bagaimana)?|(?:jadi )?(?:gimana|bagaimana)(?: dong| nih| ya)?|(?:apa|ada) saran|apa yang harus saya lakukan)$/i;
+const follow=/^(?:so(?: what| how)?|then(?: what| how)?|now what|what next|what does that mean|how so|how\??|why|what should (?:i|we) (?:do(?: now)?|improve|change)|what (?:can|could) (?:i|we) (?:do|improve|change)|what would you (?:do|change|recommend)|(?:any|your) (?:suggestions?|recommendations?|advice|improvements?)|(?:how can i|how to|can i) improve(?: it| this)?|(?:how|what) about (?:it|this|that)|terus(?: sebaiknya)?(?: gimana| bagaimana)?|(?:jadi )?(?:gimana|bagaimana)(?: dong| nih| ya)?|(?:apa|ada) saran|apa yang harus saya lakukan)$/i;
 const goalPatterns:Record<Goal,RegExp>={
  retirement:/\b(?:retire(?:ment)?|pension|pensiun|persaraan)\b/i,
  'long-term':/\b(?:long[ -]term|jangka panjang)\b/i,
@@ -31,6 +31,16 @@ const order=/\b(?:quote|price|profits?|pnl|returns?|performance|history|worth|ba
 const amount=/\d|\b(?:rm|myr|usd|idr|ringgit|rupiah)\b/i;
 const scopeWords=/^(?:(?:yes|yeah|yep|the|it's|its|i mean|i meant|i'm referring to|i mean the|just|my|mine|our|current|investment|investments|investing|portfolio|portofolio|pelaburan|holdings|allocation|one|please|ya|iya|yang|maksudku|maksud saya|investasi|portofolioku|saya|aku|alokasi|aset|saja|aja)\s*)+$/i;
 const personalReference=/\b(?:mine|ours|my own|punyaku|milikku|my case|for me)\b/i;
+// Whole-portfolio reviews are a distinct read-only task from allocation/deposit
+// planning and from specific facts (price, P&L, fees, history, etc.). Anchor
+// the subject so unrelated questions that merely mention a portfolio stay out.
+const wholePortfolio=String.raw`(?:(?:overall|whole|entire|current|investment|total|recorded)\s+)*(?:(?:portfolios?|portofolios?)(?:\s+(?:holdings|assets))?|investments?|holdings|assets)`;
+const polite=String.raw`(?:(?:please|(?:could|can|would) (?:you|u)(?: please)?|(?:you|u) can|i (?:want|need|would like) (?:you|u) to)\s+)*`;
+const summary=String.raw`(?:(?:an?|the)\s+)?(?:(?:full|complete|overall|detailed|quick|brief)\s+)*(?:overview|summary|review|breakdown)`;
+const ownedSubject=String.raw`(?:my|our)\s+${wholePortfolio}`;
+const overviewEn=new RegExp(String.raw`^${polite}(?:(?:check|review|assess|evaluate|analyse|analyze|show|inspect|look at|take a look at)\s+(?:me\s+)?${ownedSubject}|(?:give|show)\s+me\s+${summary}\s+of\s+${ownedSubject}|${summary}\s+of\s+${ownedSubject}|how (?:is|are)\s+${ownedSubject}(?:\s+doing)?|how (?:does|do)\s+${ownedSubject}\s+look|what (?:is|are)\s+${ownedSubject})(?:\s+and\s+tell me how (?:it|they) (?:looks?|is doing|are doing))?\s*(?:please|for me)?$`,'i');
+const overviewId=/^(?:(?:tolong|boleh|bisa|coba|minta)\s+)*(?:cek|check|semak|review|lihat|periksa|tinjau|analisa|analisis|evaluasi|ringkas)\s+(?:(?:keseluruhan|semua|total|seluruh)\s+)*(?:(?:portofolio|portfolio|investasi|pelaburan|aset)(?:ku| saya| aku| kami)?)(?:\s+(?:investasi|pelaburan|keseluruhan|saya|aku|kami|sekarang|saat ini))*$/i;
+const isOverview=(s:string)=>overviewEn.test(s)||overviewId.test(s)&&own.test(s.replace(/(?:portofolio|portfolio|investasi|pelaburan|aset)ku\b/gi,'aku'));
 const clean=(q:string)=>q.trim().replace(/[.,!?]+/g,' ').replace(/\s+/g,' ').trim();
 function advance(q:string,prior:Frame|null):Frame|null{
  const s=clean(q);
@@ -55,6 +65,7 @@ function advance(q:string,prior:Frame|null):Frame|null{
    return update({...active,purpose:'resilience',scope:'investments',response:undefined});
   if(!own.test(s)&&(market.test(s)||asset.test(s)))return update({purpose:'resilience',scope:'general'});
  }
+ if(isOverview(s))return {...active,purpose:'overview',scope:'investments',response:undefined,language:overviewId.test(s)?'id':'en'};
  if(prior?.purpose==='resilience'&&(personalReference.test(s)||own.test(s)&&(mix.test(s)||asset.test(s))&&(review.test(s)||/\b(?:what about|how about|gimana dengan|bagaimana dengan)\b/i.test(s))))
   return update({...active,purpose:'resilience',scope:'investments',response:undefined});
  if(own.test(s)&&mix.test(s)&&review.test(s))return update({scope:asset.test(s)?'investments':'unspecified',purpose:'review'});
@@ -65,13 +76,13 @@ export function resolvePortfolioReviewFrame(q:string,history:readonly Turn[]):Po
  for(const t of boundedCoachHistory(history).filter(t=>t.role==='user'))prior=advance(t.text,prior);
  const current=advance(q,prior);
  if(current?.scope!=='investments')return null;
- if(current.response==='recommendations'||current.purpose==='resilience')return current;
+ if(current.response==='recommendations'||current.purpose==='resilience'||current.purpose==='overview')return current;
  // Plain "check my allocation" during a deposit keeps the existing deposit
  // planner; explicit current-state reviews and scope-only answers do not.
  return (scopeWords.test(clean(q))&&asset.test(q))||freshCurrent.test(q)?current:null;
 }
 
-export function resolvePrivatePortfolioReview(q:string,history:readonly Turn[]):'resilience'|'review'|null{
+export function resolvePrivatePortfolioReview(q:string,history:readonly Turn[]):'resilience'|'review'|'overview'|null{
  const frame=resolvePortfolioReviewFrame(q,history);
  return frame?.response==='recommendations'?'resilience':frame?.purpose??null;
 }
