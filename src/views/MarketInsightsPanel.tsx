@@ -1,73 +1,120 @@
-import {useEffect,useState} from 'react';
+import {useState,useEffect,type CSSProperties} from 'react';
 import {useVaultStore} from '../store/store';
 import {useLiveData} from '../hooks/useLiveData';
-import {buildMarketInsights,marketCondition,type MarketInsightsModel} from '../insights/marketInsights';
+import {buildMarketInsights,type MarketInsightsModel} from '../insights/marketInsights';
 import {getMarketInsightsEvidence,refreshMarketInsightsEvidence,shouldRefreshPublicEvidence,publicFacts,type PublicMarketSnapshot} from '../insights/marketEvidence';
+import {calculateScenario,chartForProfile,scenarioClass,SCENARIOS,type ScenarioShocks} from '../insights/marketBriefing';
+import {MarketPriceChart} from '../components/MarketPriceChart';
 import {formatMoney} from '../domain/enums';
+import './marketBriefing.css';
+type Asset=MarketInsightsModel['cards'][number];
 const fmtPct=(n:number|null)=>n===null?'Unavailable':(n>0?'+':'')+n.toFixed(1)+'%';
 const date=(n:number)=>new Date(n).toISOString().slice(0,16).replace('T',' ')+' UTC';
-const basis=(s:number|null)=>s===null?'—':s.toFixed(1)+'%';
-export function MarketInsightsBody({model,publicSnapshot,onRefresh,refreshing,onCap}:{model:MarketInsightsModel;publicSnapshot:PublicMarketSnapshot;onRefresh:()=>void;refreshing:boolean;onCap?:(cap:number|null)=>void}){
- const money=(n:number)=>formatMoney(n,model.base);
- const [capText,setCapText]=useState('');
- const btc=model.cards.some(c=>c.profile.key==='bitcoin');
- const now=Date.now();
- return <div className="market-insights" style={{display:'grid',gap:14,minWidth:0}}>
-  <section className="card" style={{padding:16,overflow:'hidden'}}><div className="small muted">MARKET INSIGHTS · OWNER PILOT</div>
-   <h2 style={{margin:'8px 0'}}>Your market &amp; portfolio</h2>
-   <p className="small muted">Market conditions, allocation and illustrative risk — not a prediction or a trade instruction.</p>
-   <button type="button" className="btn sm" onClick={onRefresh} disabled={refreshing}>{refreshing?'Refreshing public evidence…':'Refresh market evidence'}</button>
-   <p className="small muted">{publicSnapshot.checkedAt?'Public evidence checked '+date(publicSnapshot.checkedAt):'Refresh to load public reference data. Portfolio uses its recorded valuation.'}</p>
-   {publicSnapshot.unavailable.length>0&&<p className="small muted">Unavailable: {publicSnapshot.unavailable.join(', ')}. Unverified signals are not shown as current.</p>}
-   {model.cards.find(c=>c.profile.kind!=='cash'&&c.weightPct!==null)&&<p><strong>Largest exposure: </strong>{model.cards.find(c=>c.profile.kind!=='cash'&&c.weightPct!==null)?.profile.label}. {marketCondition(model.cards.find(c=>c.profile.kind!=='cash'&&c.weightPct!==null)!)}</p>}
-   <h3 style={{margin:'16px 0 6px'}}>My plan</h3>
-   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:10}}>
-    <div><div className="small muted">Investable value{model.estimated?' (estimated)':''}</div><strong>{model.totalBase===null?'Awaiting valuation':money(model.totalBase)}</strong></div>
-    <div><div className="small muted">Contribution logged this month</div><strong>{money(model.monthLoggedBase)}</strong></div>
+const basis=(n:number|null)=>n===null?'Not available':n.toFixed(1)+'%';
+const label=(key:string)=>({equity:'Stocks',crypto:'Crypto',gold:'Gold',cash:'Cash','equity-us':'US stocks','equity-local':'Local stocks',etf:'ETFs',mmf:'Money market',international:'International stocks'}[key]??key);
+function color(c:Asset){return c.pending?'#94a3b8':c.profile.kind==='bitcoin'?'#f29e4c':c.profile.kind==='gold'?'#e6c45d':c.profile.kind==='cash'?'#2ab7a9':c.profile.kind==='unknown'?'#64748b':'#8987ef';}
+function briefCondition(c:Asset){
+ if(c.profile.kind==='cash')return c.pending?'Not yet invested':'Cash and liquidity';
+ if(c.profile.kind==='unknown')return 'Investment type not verified';
+ const i=c.indicators;
+ if(i.state==='fresh'&&i.trend200Pct!==null)return i.trend200Pct>=0?'Price above its long-term average':'Price below its long-term average';
+ const f=c.facts?.find(x=>x.label==='30-day observed change'&&!x.stale);
+ if(f)return 'Observed monthly price change: '+f.value;
+ return 'Long-term direction not verified';
+}
+function assetLabel(c:Asset){return c.profile.key==='sp500'?'S&P 500':c.profile.key==='gold'?'Gold':c.profile.label;}
+function referenceLabel(c:Asset){return c.profile.key==='bitcoin'?'BTC USD reference':c.profile.key==='sp500'?'S&P 500 index reference':c.profile.key==='gold'?'GLDM reference':'Market reference';}
+function tone(n:number|null){return n===null?'':n<0?'mb-negative':n>0?'mb-positive':'';}
+function Metric({name,value,explanation,sign=false}:{name:string;value:number|null;explanation:string;sign?:boolean}){
+ return <div className="mb-metric"><span>{name}</span><strong className={sign?tone(value):''}>{value===null?'Not available':sign?fmtPct(value):basis(value)}</strong><small>{explanation}</small></div>;
+}
+function AssetDetail({asset:c,snapshot,onCap}:{asset:Asset;snapshot:PublicMarketSnapshot;onCap?:(cap:number|null)=>void}){
+ const now=Date.now(),i=c.indicators,f=c.facts??publicFacts(c.profile.key,snapshot,now),chart=chartForProfile(c.profile,snapshot,now);
+ const [capText,setCapText]=useState(c.capPct===undefined?'':String(c.capPct));
+ const quote=f.find(x=>x.label.endsWith('reference'));
+ const observed=f.find(x=>x.label==='30-day observed change'),drawdown=f.find(x=>x.label==='30-day sampled drawdown');
+ if(c.profile.kind==='unknown')return <div className="mb-empty">This holding hasn’t been identified reliably. Check its ticker or holding details; no market signal is assumed.</div>;
+ if(c.profile.kind==='cash')return <div className="mb-empty">{c.pending?'This is estimated contribution cash, not an executed investment. Check your broker balance.':'Cash is used for liquidity. Check your actual balance, accessibility and recorded yield, rather than a price chart.'}</div>;
+ return <div className="mb-asset-detail">
+   <div className="mb-detail-intro"><div><span className="mb-small">{referenceLabel(c)}</span><strong>{quote?.value??'Quote unavailable'}</strong>{quote&&<small>{quote.stale?'Older reference':'Last verified observation'} · {date(quote.asOf)}</small>}</div><span className="mb-tag">{i.state==='fresh'?'History available':chart?.stale?'Older history':chart?'Observed history':'Limited data'}</span></div>
+   <p className="mb-condition">{briefCondition({...c,facts:f})}. {c.profile.kind==='bitcoin'?'Crypto prices can move sharply; compare the exposure against your chosen limit.':c.profile.kind==='gold'?'Gold can behave differently from stocks, but its price can still fall.':'Stock market changes affect the funds that track this exposure; a reference index is not your fund price.'}</p>
+   {chart?<MarketPriceChart key={c.profile.key} chart={chart} label={assetLabel(c)}/>:<div className="mb-empty"><strong>Historical prices unavailable</strong><span>Not enough verified observations to draw a chart. Try refreshing the market data later.</span></div>}
+   <div className="mb-metrics">
+    <div className="mb-metric"><span>Recent price change</span><strong>{observed&&!observed.stale?observed.value:'Not available'}</strong><small>Observed last 30 days</small></div>
+    {i.drawdownPct!==null?<Metric name="Below recent peak" value={i.drawdownPct} explanation="Over the past 52 weeks" sign/>:<div className="mb-metric"><span>Below recent peak</span><strong>{drawdown&&!drawdown.stale?drawdown.value:'Not available'}</strong><small>{drawdown&&!drawdown.stale?'Observed 30-day high':'Insufficient verified history'}</small></div>}
+    <Metric name="Long-term trend" value={i.trend200Pct} explanation="Versus 200-session average" sign/>
+    <Metric name="Price swings" value={i.vol30Pct} explanation="Annualized from 30 sessions"/>
    </div>
-   {model.pendingBase>0&&<p className="small muted">Estimated unallocated cash: {money(model.pendingBase)}</p>}
-   {model.reviewBase>0&&<p className="small muted">Needs reconciliation: {money(model.reviewBase)}</p>}
-   <h3 style={{margin:'16px 0 6px'}}>What to check</h3>
-   {model.warnings.length?<ul style={{paddingLeft:18,margin:0}}>{model.warnings.map((w,i)=><li key={i} style={{marginBottom:6}}>{w.text}</li>)}</ul>:<p className="small muted">No recorded plan issue flagged. Review your chosen targets and data before making decisions.</p>}
-   {btc&&onCap&&<form onSubmit={e=>{e.preventDefault();if(capText.trim()==='')return;const n=Number(capText);if(Number.isFinite(n)&&n>=0&&n<=100)onCap(n);}} style={{marginTop:12,display:'flex',flexWrap:'wrap',gap:8,alignItems:'end'}}>
-    <label className="field" style={{flex:'1 1 160px',margin:0}}><span>Optional BTC exposure cap (%)</span><input type="number" min="0" max="100" step="0.1" inputMode="decimal" value={capText} onChange={e=>setCapText(e.target.value)} placeholder="Your own limit"/></label>
-    <button type="submit" className="btn sm" disabled={!capText.trim()}>Save cap</button><button type="button" className="btn ghost sm" onClick={()=>{onCap(null);setCapText('');}}>Clear</button>
-   </form>}
-  </section>
-  {model.targets.length>0&&<section className="card" style={{padding:16}}><h3>Allocation vs your target</h3>{model.targets.map(t=><div key={t.key} style={{margin:'12px 0'}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><strong>{t.key}</strong><span>{basis(t.actualPct)} / {basis(t.targetPct)}</span></div><div role="meter" aria-label={t.key+' actual allocation'} aria-valuenow={t.actualPct} aria-valuemin={0} aria-valuemax={100} style={{height:7,background:'var(--border)',borderRadius:8,marginTop:5}}><div style={{width:Math.min(100,t.actualPct)+'%',height:7,background:'#8174ff',borderRadius:8}}/></div></div>)}</section>}
-  <section className="card" style={{padding:16}}><h3>Stress test</h3><p className="small muted">Illustrative simultaneous declines: equities −30%, BTC −60%, gold −10%, cash unchanged. Unknown exposures are not assumed safe.</p>
-   <strong style={{fontSize:22}}>{model.scenarioPct===null?'Full scenario unavailable':fmtPct(model.scenarioPct)}</strong>
-   {model.scenarioPct!==null&&model.totalBase!==null&&<p>{money(model.totalBase*model.scenarioPct/100)} estimated impact</p>}
-   <p className="small muted">Not a forecast; FX, leverage, liquidity and other shocks may change outcomes.</p>
-  </section>
-  <h3 style={{margin:'6px 0 0'}}>My assets</h3>
-  {!model.cards.length&&<p className="empty">Add investment holdings to see relevant market evidence.</p>}
-  {model.cards.map(c=>{
-   const f=c.facts??publicFacts(c.profile.key,publicSnapshot,now), s=publicSnapshot.series[c.profile.key],i=c.indicators;
-   return <article key={c.profile.key} className="card" style={{padding:16,minWidth:0}}>
-    <div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><strong>{c.profile.label}</strong><strong>{basis(c.weightPct)}</strong></div>
-    <p className="small muted">{c.symbols.join(' · ')} · {c.accounts.join(', ')}</p>
-    <p><strong>{marketCondition(c)}</strong>{c.capPct!==undefined&&<span className="small muted"> · Your cap: {c.capPct}%</span>}</p>
-    {c.valueBase!==null&&<p>{money(c.valueBase)}</p>}
-    {c.profile.kind==='unknown'?<p className="small muted">Instrument coverage not verified. No benchmark or stress assumption assigned.</p>:c.profile.kind==='cash'?<p className="small muted">Cash is not a price-trend signal. Review liquidity, recorded yield and currency risk.</p>:<>
-     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(105px,1fr))',gap:10}}>
-      <div><small>52-week drawdown</small><div>{fmtPct(i.drawdownPct)}</div></div><div><small>200-session trend</small><div>{fmtPct(i.trend200Pct)}</div></div><div><small>30-session volatility</small><div>{fmtPct(i.vol30Pct)}</div></div>
-     </div>
-     {i.asOf&&<p className="small muted">{i.observations} observations · {date(i.asOf)} · {i.state}</p>}
-     {i.state==='fresh'&&s&&s.points.length>1&&(()=>{const p=s.points.slice(-365).map(x=>x.close),min=Math.min(...p),max=Math.max(...p),span=max-min||1;return <svg width="100%" height="80" viewBox="0 0 300 80" role="img" aria-label={c.profile.label+' historical reference price trend'} preserveAspectRatio="none"><polyline points={p.map((v,j)=>[j/(p.length-1)*300,75-(v-min)/span*70].join(',')).join(' ')} fill="none" stroke="#8174ff" strokeWidth="2"/></svg>})()}
-     {i.source&&i.url&&<p className="small muted"><a href={i.url} target="_blank" rel="noreferrer">{i.source}</a></p>}
-     <details><summary>Sources and observations</summary>
-       {!f.length&&<p className="small muted">No verified long-history or macro evidence available for this profile.</p>}
-       {f.map(x=><div key={x.label} style={{margin:'9px 0'}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><span>{x.label}</span><strong>{x.value}</strong></div><small><a href={x.url} target="_blank" rel="noreferrer">Source</a> · {date(x.asOf)}{x.stale?' · stale / reference only':''}</small></div>)}
-       {c.quotes.map(q=><div key={q.symbol} className="small muted">{q.symbol}: {q.currency} {q.price.toLocaleString('en-US')} · {q.source} · {date(q.asOf)} (recorded quote)</div>)}
-       <p className="small muted">Trend and drawdown are descriptive. Long-history metrics remain unavailable if coverage or data rights are insufficient. Analytics are educational; no trade is placed.</p>
-     </details>
-    </>}
-   </article>;
-  })}
+   {c.profile.kind==='bitcoin'&&onCap&&<details className="mb-disclosure"><summary>Your Bitcoin allocation limit {c.capPct!==undefined?'('+c.capPct+'%)':''}</summary><p>Set your own maximum share of invested assets. This is not a trading signal.</p><form className="mb-cap" onSubmit={e=>{e.preventDefault();const n=Number(capText);if(capText.trim()&&Number.isFinite(n)&&n>=0&&n<=100)onCap(n);}}><label><span>Maximum exposure (%)</span><input aria-label="Maximum Bitcoin exposure" type="number" min="0" max="100" step=".1" inputMode="decimal" value={capText} onChange={e=>setCapText(e.target.value)} placeholder="Your own limit"/></label><button className="btn sm" disabled={!capText.trim()} type="submit">Save cap</button><button type="button" className="btn ghost sm" onClick={()=>{setCapText('');onCap(null);}}>Clear</button></form></details>}
+   <details className="mb-disclosure"><summary>Sources and observations</summary>
+    {!f.length&&<p>No verified reference figures available for this asset right now.</p>}
+    {f.map(x=><div key={x.label} className="mb-source-row"><div><span>{x.label}</span><b>{x.value}</b></div><small><a href={x.url} target="_blank" rel="noreferrer">Source</a> · {date(x.asOf)}{x.stale?' · Older reference':''}</small></div>)}
+    {i.asOf&&<p>{i.observations} historical observations · {date(i.asOf)} · {i.state}{i.url&&<> · <a href={i.url} target="_blank" rel="noreferrer">{i.source}</a></>}</p>}
+    {c.quotes.map(q=><p key={q.symbol}>{q.symbol}: {q.currency} {q.price.toLocaleString('en-US')} · {q.source} · {date(q.asOf)} (recorded holding quote, not a broker statement)</p>)}
+    <p>Historical trends describe price movements, not future results. A 200-session trend compares the latest completed price to its average; volatility describes historical price fluctuations, not the likely direction.</p>
+   </details>
  </div>;
 }
-export function MarketInsightsPanel(){
+function CrashSimulator({model}:{model:MarketInsightsModel}){
+ const [mode,setMode]=useState<'moderate'|'severe'|'custom'>('severe');
+ const [custom,setCustom]=useState<ScenarioShocks>(SCENARIOS.severe);
+ const money=(n:number)=>formatMoney(n,model.base);
+ const active=mode==='custom'?custom:SCENARIOS[mode];
+ const result=model.scenarioPct===null?null:calculateScenario(model.totalBase,model.cards,active);
+ const classes=(['equity','bitcoin','gold'] as const).filter(k=>model.cards.some(c=>scenarioClass(c.profile)===k));
+ const names={equity:'Stocks',bitcoin:'Bitcoin',gold:'Gold',cash:'Cash'};
+ return <section className="mb-section mb-stress" aria-labelledby="mb-crash-title">
+  <div className="mb-section-title"><div><h3 id="mb-crash-title">What if markets fall?</h3><p>Try a hypothetical crash. It won’t change your investments.</p></div><span className="mb-tag">Simulation</span></div>
+  {!result?<div className="mb-empty"><strong>Full scenario unavailable</strong><span>Update pending balances or unidentified holdings first so the estimated loss is based on reliable weights.</span></div>:<>
+   <div className="mb-segments mb-presets" aria-label="Crash scenario">{(['moderate','severe','custom'] as const).map(m=><button key={m} aria-pressed={mode===m} type="button" onClick={()=>{if(m==='custom')setCustom({...active});setMode(m);}}>{m==='moderate'?'Moderate':m==='severe'?'Severe':'Custom'}</button>)}</div>
+   <div className="mb-assumptions">{classes.map(k=>mode==='custom'?<label key={k} className="mb-shock"><span>{names[k]} <b>{fmtPct(active[k])}</b></span><input aria-label={names[k]+' assumed change'} type="range" min="-100" max="0" step="1" value={active[k]} onChange={e=>setCustom(v=>({...v,[k]:Number(e.target.value)}))}/></label>:<span className="mb-tag" key={k}>{names[k]} {fmtPct(active[k])}</span>)}</div>
+   <div className="mb-impact" aria-live="polite"><div><span>Potential loss</span><strong className={result.impactBase<0?'mb-negative':''}>{money(Math.abs(result.impactBase))}</strong><b>{fmtPct(result.impactPct)}</b></div><div><span>Value remaining{model.estimated?' (estimated)':''}</span><strong>{money(result.remainingBase)}</strong></div></div>
+   <div className="mb-impact-bar" role="img" aria-label={'Remaining '+(100+result.impactPct).toFixed(1)+' percent; hypothetical loss '+Math.abs(result.impactPct).toFixed(1)+' percent'}><i style={{width:(100+result.impactPct)+'%'}}/><i style={{width:Math.abs(result.impactPct)+'%'}}/></div>
+   <h4>Where the loss comes from</h4>
+   {result.parts.filter(p=>p.impactBase<0).sort((a,b)=>a.impactBase-b.impactBase).map(p=><div className="mb-loss-row" key={p.key}><span>{p.label}</span><b>{money(Math.abs(p.impactBase))}</b><div className="mb-loss-track"><i style={{width:(result.impactBase===0?0:100*p.impactBase/result.impactBase)+'%'}}/></div></div>)}
+   <small className="mb-small">Cash assumed unchanged. This is a simplified example, not a prediction or worst case; exchange rates, liquidity and other risks may change results.</small>
+  </>}
+ </section>;
+}
+export function MarketInsightsBody({model,publicSnapshot,onRefresh,refreshing,onCap,onReview,onPlan}:{model:MarketInsightsModel;publicSnapshot:PublicMarketSnapshot;onRefresh:()=>void;refreshing:boolean;onCap?:(cap:number|null)=>void;onReview?:()=>void;onPlan?:()=>void}){
+ const money=(n:number)=>formatMoney(n,model.base);
+ const [selected,setSelected]=useState<string|null>(null);
+ const cards=model.cards, current=cards.find(c=>c.profile.key===selected)??cards[0];
+ const known=model.totalBase!==null&&cards.every(c=>c.weightPct!==null);
+ const top=cards.find(c=>c.profile.kind!=='cash'&&c.profile.kind!=='unknown'&&c.weightPct!==null);
+ const needsReview=model.reviewBase>0||model.pendingBase>0||model.warnings.some(w=>w.kind==='reconcile');
+ const cap=model.warnings.find(w=>w.kind==='cap');
+ const dataWarning=model.warnings.some(w=>w.kind==='data');
+ const largestGap=[...model.targets].sort((a,b)=>Math.abs(b.actualPct-b.targetPct)-Math.abs(a.actualPct-a.targetPct))[0];
+ const gap=largestGap?largestGap.actualPct-largestGap.targetPct:0;
+ const hasGap=Math.abs(gap)>=0.1;
+ const headline=needsReview?'Check your pending contributions':cap?'Review your allocation limit':!known||dataWarning?'Check your portfolio data':hasGap?'Review your allocation':largestGap?'Your mix is close to target':top?'Watch your largest exposure':'Start with your investments';
+ const summary=needsReview?'Some money is logged but not fully reflected in broker holdings. Update balances before relying on portfolio weights.':cap?cap.text:!known?'Your exact allocation is not available yet. Market references can still help you understand price changes.':dataWarning?'Some recorded values are estimated or incomplete. Check the source and your broker balances.':hasGap?label(largestGap.key)+' is '+Math.abs(gap).toFixed(1)+' percentage points '+(gap>0?'above':'below')+' your target. Compare your next planned contribution with your chosen mix before making changes.':top?assetLabel(top)+' represents '+basis(top.weightPct)+' of your recorded investable portfolio. '+briefCondition(top)+'.':'Add investments to see relevant market research.';
+ return <div className="market-insights mb-root">
+  <header className="mb-header"><div><h2>Market Insights</h2><p>Understand the market in terms of your investments.</p></div><button className="mb-refresh" type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh market evidence">{refreshing?'Updating…':'↻ Refresh'}</button></header>
+  <div className="mb-freshness"><span>{refreshing?'Checking sources…':publicSnapshot.checkedAt?'Last data check: '+date(publicSnapshot.checkedAt):'Market data not loaded'}</span><span>Owner pilot</span></div>
+  <section className="mb-hero" aria-labelledby="mb-briefing-title">
+   <div className="mb-kicker"><span className={'mb-status-dot '+(needsReview||cap||dataWarning||!known?'mb-attention':'')}/>What matters today</div>
+   <h3 id="mb-briefing-title">{headline}</h3><p>{summary}</p>
+   {needsReview&&onReview&&<button type="button" className="btn mb-review" onClick={onReview}>Update balances</button>}
+   {!needsReview&&known&&model.targets.length>0&&onPlan&&<button type="button" className="btn mb-review" onClick={onPlan}>Review allocation plan</button>}
+   <div className="mb-hero-stats"><div><span>Investable value{model.estimated?' (estimated)':''}</span><strong>{model.totalBase===null?'Awaiting valuation':money(model.totalBase)}</strong></div><div><span>Logged this month</span><strong>{money(model.monthLoggedBase)}</strong><small>Money logged, not confirmed invested</small></div></div>
+   {(model.reviewBase>0||model.pendingBase>0)&&<div className="mb-notice">{model.reviewBase>0&&<span>Needs reconciliation: {money(model.reviewBase)}</span>}{model.pendingBase>0&&<span>Estimated unallocated cash: {money(model.pendingBase)}</span>}</div>}
+   {model.warnings.length>0&&<details className="mb-disclosure"><summary>Other things to check ({model.warnings.length})</summary><ul>{model.warnings.map((w,i)=><li key={i}>{w.text}</li>)}</ul></details>}
+  </section>
+  <section className="mb-section" aria-labelledby="mb-portfolio-title">
+   <div className="mb-section-title"><div><h3 id="mb-portfolio-title">Your investment mix</h3><p>What you own, not the whole market. Excludes emergency reserves.</p></div></div>
+   {known?<div className="mb-allocation-map" role="group" aria-label="Investment allocation chart">{cards.filter(c=>(c.weightPct??0)>0).map(c=><button key={c.profile.key} aria-label={'Select '+assetLabel(c)+' '+basis(c.weightPct)} aria-pressed={current?.profile.key===c.profile.key} type="button" onClick={()=>setSelected(c.profile.key)} style={{flexGrow:c.weightPct??0,background:color(c)}} title={assetLabel(c)+' '+basis(c.weightPct)}>{(c.weightPct??0)>=15?Math.round(c.weightPct??0)+'%':''}</button>)}</div>:<p className="mb-notice">Allocation percentages are unavailable until valuation is complete.</p>}
+   <div className="mb-assets">{cards.map(c=><button type="button" key={c.profile.key} aria-label={'Explore '+assetLabel(c)} aria-pressed={current?.profile.key===c.profile.key} onClick={()=>setSelected(c.profile.key)} className="mb-asset" style={{'--asset-color':color(c)} as CSSProperties}><span className="mb-asset-mark"/><span className="mb-asset-name"><b>{assetLabel(c)}</b><small>{c.symbols.join(', ')||'Recorded cash'}</small></span><span className="mb-asset-value"><b>{basis(c.weightPct)}</b><small>{c.valueBase===null?'Value unavailable':money(c.valueBase)}</small></span><span aria-hidden="true" className="mb-chevron">›</span></button>)}</div>
+   {!cards.length&&<div className="mb-empty">Add or verify your holdings to unlock personalized market research.</div>}
+   {model.targets.length>0&&<details className="mb-disclosure mb-targets" open><summary>Actual vs your target</summary><div className="mb-scale-key"><span><i/>Actual</span><span><i/>Target</span></div>{model.targets.map(t=><div key={t.key} className="mb-target"><div><b>{label(t.key)}</b><span>{basis(t.actualPct)} / {basis(t.targetPct)} <small>({t.actualPct===t.targetPct?'on target':Math.abs(t.actualPct-t.targetPct).toFixed(1)+' points '+(t.actualPct>t.targetPct?'above':'below')})</small></span></div><div className="mb-target-track" role="img" aria-label={label(t.key)+' actual '+basis(t.actualPct)+', target '+basis(t.targetPct)}><i style={{width:Math.max(0,Math.min(100,t.actualPct))+'%'}}/><em style={{left:Math.max(0,Math.min(100,t.targetPct))+'%'}}/></div></div>)}</details>}
+  </section>
+  {current&&<section className="mb-section" aria-labelledby="mb-research-title"><div className="mb-section-title"><div><h3 id="mb-research-title">Explore {assetLabel(current)}</h3><p>{current.accounts.join(', ')||'Recorded investment'}</p></div><span className="mb-tag">{current.weightPct===null?'Weight unknown':basis(current.weightPct)+' of holdings'}</span></div><AssetDetail key={current.profile.key} asset={current} snapshot={publicSnapshot} onCap={onCap}/></section>}
+  <CrashSimulator model={model}/>
+  <details className="mb-disclosure mb-data"><summary>Data availability & definitions</summary><p>Portfolio balances come from your recorded holdings, statements and estimates. Reference market prices may be delayed or unavailable. Stocks use their listed close and crypto uses sampled reference prices. Prices and portfolio returns are not interchangeable.</p>{publicSnapshot.unavailable.length>0&&<p>Currently unavailable: {publicSnapshot.unavailable.join(', ')}.</p>}<p>Analytics are informational. No orders are placed.</p></details>
+ </div>;
+}
+export function MarketInsightsPanel({onReview,onPlan}:{onReview?:()=>void;onPlan?:()=>void}={}){
  const store=useVaultStore(),live=useLiveData();
  const [pub,setPub]=useState(getMarketInsightsEvidence),[loading,setLoading]=useState(false);
  const vault=store.vault;
@@ -86,5 +133,5 @@ export function MarketInsightsPanel(){
  },[enabled]);
  if(!vault||!store.isAdminUser)return null;
  const model=buildMarketInsights({prefs:vault.prefs,accounts:vault.accounts,holdings:vault.holdings,contributions:vault.contributions,emergency:vault.emergency,portfolio:live.portfolio,valuation:live.valuation,quotes:live.quotes},Date.now(),pub.series,pub);
- return <MarketInsightsBody model={model} publicSnapshot={pub} refreshing={loading} onRefresh={()=>{setLoading(true);void refreshMarketInsightsEvidence().then(setPub).finally(()=>setLoading(false));}} onCap={value=>{const next={...vault.prefs.marketRiskCaps};if(value===null)delete next.bitcoin;else next.bitcoin=value;store.setPrefs({marketRiskCaps:next});}}/>;
+ return <MarketInsightsBody model={model} onReview={onReview} onPlan={onPlan} publicSnapshot={pub} refreshing={loading} onRefresh={()=>{setLoading(true);void refreshMarketInsightsEvidence().then(setPub).finally(()=>setLoading(false));}} onCap={value=>{const next={...vault.prefs.marketRiskCaps};if(value===null)delete next.bitcoin;else next.bitcoin=value;store.setPrefs({marketRiskCaps:next});}}/>;
 }

@@ -6,6 +6,7 @@ import {formatMoney} from '../domain/enums';
 import {resolveMarketProfile,type MarketProfile} from './marketProfiles';
 import {computeMarketIndicators,type EvidenceSeries,type MarketIndicators} from './marketIndicators';
 import {publicFacts,type PublicMarketSnapshot,type PublicFact} from './marketEvidence';
+import {calculateScenario,SCENARIOS,scenarioClass} from './marketBriefing';
 type Context=Pick<CoachContext,'portfolio'|'valuation'|'prefs'|'accounts'|'holdings'|'emergency'|'contributions'|'quotes'>;
 type Evidence=Readonly<Record<string,EvidenceSeries|undefined>>;
 type Card={profile:MarketProfile;valueBase:number|null;weightPct:number|null;symbols:string[];accounts:string[];quotes:QuoteSnapshot[];indicators:MarketIndicators;scenarioImpactPct:number|null;pending:boolean;facts?:PublicFact[];capPct?:number};
@@ -19,9 +20,6 @@ function ownWeights(p:Context['prefs']):Record<string,number>{
  if(entries.some(([_,v])=>!valid(v)))return {};
  const sum=entries.reduce((n,[_,v])=>n+v,0);
  return sum>0&&Number.isFinite(sum)?Object.fromEntries(entries.filter(([,v])=>v>0).map(([k,v])=>[k,100*v/sum])):{};
-}
-function shock(profile:MarketProfile):number|null{
- switch(profile.kind){case 'equity-index':case 'equity-stock':return -30;case 'bitcoin':return -60;case 'gold':return -10;case 'cash':return 0;default:return null;}
 }
 const clean=(s:string)=>s.replace(/[\r\n<>*#|]/g,' ').slice(0,80);
 export function buildMarketInsights(ctx:Context,now:number,evidence:Evidence={},publicSnapshot?:PublicMarketSnapshot):MarketInsightsModel{
@@ -70,18 +68,17 @@ export function buildMarketInsights(ctx:Context,now:number,evidence:Evidence={},
  }
  out.cards=[...grouped.values()].sort((a,b)=>(b.valueBase??0)-(a.valueBase??0)||a.profile.label.localeCompare(b.profile.label));
  const caps=ctx.prefs.marketRiskCaps??{};
- let completeScenario=out.totalBase!==null,totalImpact=0;
+ 
  for(const c of out.cards){
   if(out.totalBase!==null&&c.valueBase!==null)c.weightPct=100*c.valueBase/out.totalBase;
-  const s=shock(c.profile);
-  if(c.weightPct===null||s===null)completeScenario=false;
-  else {c.scenarioImpactPct=c.weightPct*s/100;totalImpact+=c.scenarioImpactPct;}
+  const k=scenarioClass(c.profile);
+  if(k!==null&&c.weightPct!==null)c.scenarioImpactPct=c.weightPct*SCENARIOS.severe[k]/100;
   const cap=Object.prototype.hasOwnProperty.call(caps,c.profile.key)?caps[c.profile.key]:undefined;
   if(valid(cap)&&cap<=100)c.capPct=cap;
   if(publicSnapshot)c.facts=publicFacts(c.profile.key,publicSnapshot,now);
   if(valid(cap)&&cap<=100&&c.weightPct!==null&&c.weightPct>cap+0.00001)out.warnings.push({kind:'cap',text:c.profile.label+' exceeds your '+cap+'% configured exposure cap.'});
  }
- if(completeScenario)out.scenarioPct=totalImpact;
+ out.scenarioPct=calculateScenario(out.totalBase,out.cards,SCENARIOS.severe)?.impactPct??null;
  const unknown=out.cards.some(c=>c.profile.kind==='unknown');
  if(out.totalBase!==null&&!unknown)
   out.targets=targetKeys.map(key=>({key,actualPct:100*(bucketTotals.get(key)??0)/out.totalBase!,targetPct:targets[key]}));

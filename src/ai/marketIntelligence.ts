@@ -5,12 +5,13 @@ import { calculateOrderArtifact } from './orderArtifact';
 import { validMarketIntentTool } from '../../supabase/functions/neko-ai/marketIntentTool.mjs';
 import { validMarketTool } from '../../supabase/functions/neko-ai/marketTool.mjs';
 import { yahooChartUrl } from '../services/marketData';
+import { observedPriceChart, type ObservedPriceChart } from '../insights/marketBriefing';
 import { routeMarketConversation, type MarketAsset as Asset, type MarketPlan, type MarketTurn as Turn, type MarketDecision, type MarketSubject, type MarketOperation, type MarketReference } from './marketConversation';
 export type { MarketPlan,MarketSubject,MarketReference } from './marketConversation';
 
 type Quote = {price:number;currency:string;source:string;url:string;asOf:number;status:'recent'|'last-trade'|'stale'|'reference';change24h?:number;comparison?:'24h'|'previous close'};
 type ObservedRange={low:number;high:number;observations:number;from:number;to:number};
-type History = {change7d?:number;change30d?:number;drawdown?:number;range7d?:ObservedRange;range30d?:ObservedRange;asOf:number;source:string};
+type History = {change7d?:number;change30d?:number;drawdown?:number;range7d?:ObservedRange;range30d?:ObservedRange;asOf:number;source:string;observed?:ObservedPriceChart};
 export type MarketEvidence = {asset:Asset;quote?:Quote;history?:History};
 type Fetcher = (url:string,init?:RequestInit)=>Promise<Response>;
 const DAY=86_400_000;
@@ -119,10 +120,10 @@ const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x)&
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const timestamp=(value:unknown,now:number)=>positive(value)&&value*1000<=now+60_000?value*1000:undefined;
 const statusFor=(asOf:number,now:number,kind:Asset['kind']):Quote['status']=>kind==='fx'?(now-asOf>3*DAY?'stale':'reference'):kind==='listed'?(now-asOf>7*DAY?'stale':'last-trade'):now-asOf>5*60_000?'stale':'recent';
-function priceHistory(value:unknown,q:Quote,now:number):History|undefined{
+function priceHistory(value:unknown,q:Quote,now:number,symbol:string):History|undefined{
  const raw=(value as {prices?:unknown})?.prices;
- if(!Array.isArray(raw))return;
- const points=raw.filter((x):x is [number,number]=>Array.isArray(x)&&positive(x[0])&&x[0]<=now+60_000&&positive(x[1])).sort((a,b)=>a[0]-b[0]);
+ if(!Array.isArray(raw)||raw.length>2000||!raw.every((x,i)=>Array.isArray(x)&&positive(x[0])&&x[0]<=now&&(x[1]===null||positive(x[1]))&&(i===0||x[0]>raw[i-1]?.[0])))return;
+ const points=raw.filter((x):x is [number,number]=>positive(x[1])&&x[0]<=q.asOf);
  if(points.length<2||q.status==='stale')return;
  // Compare same source/currency price against observed points, not interpolate. 
  const at=q.asOf, nearest=(target:number)=>points.filter(p=>p[0]<=at).reduce<[number,number]|undefined>((best,p)=>!best||Math.abs(p[0]-target)<Math.abs(best[0]-target)?p:best,undefined);
@@ -139,7 +140,12 @@ function priceHistory(value:unknown,q:Quote,now:number):History|undefined{
     const values=window.map(p=>p[1]);
     return {low:Math.min(q.price,...values),high:Math.max(q.price,...values),observations:window.length,from:window[0][0],to:at};
   };
-  return {change7d:change(7),change30d:change(30),drawdown:coverage&&peak?100*(q.price/peak-1):undefined,range7d:observed(7),range30d:observed(30),asOf:at,source:q.source};
+  // Preserve only verified actual observations from the same request; never
+ // interpolate, convert currencies, or treat a reference as a tradable share.
+ const chart=observedPriceChart({symbol,currency:q.currency,source:q.source,url:q.url,observedAt:at,
+   points:points.map(([at,close])=>({at,close})),
+   stale:q.status==='reference'},now);
+ return {change7d:change(7),change30d:change(30),drawdown:coverage&&peak?100*(q.price/peak-1):undefined,range7d:observed(7),range30d:observed(30),asOf:at,source:q.source,...(chart?{observed:chart}:{})};
 }
 export function createMarketTools(fetcher:Fetcher=(u,i)=>fetch(u,i),clock=Date.now){
  const cache=new Map<string,{result:MarketEvidence;checked:number}>();
@@ -170,7 +176,7 @@ export function createMarketTools(fetcher:Fetcher=(u,i)=>fetch(u,i),clock=Date.n
   const quote:Quote={price:meta.regularMarketPrice,currency:cur,asOf:at,source:'Yahoo Finance',url:'https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/',status:statusFor(at,now,'listed'),...(positive(prev)?{change24h:(meta.regularMarketPrice/prev-1)*100,comparison:'previous close' as const}:{})};
   const dates=chart?.timestamp,close=chart?.indicators?.quote?.[0]?.close;
   const prices=history&&Array.isArray(dates)&&Array.isArray(close)?dates.map((t:unknown,i:number)=>[positive(t)?t*1000:null,close[i]]):null;
-  return {quote,history:prices?priceHistory({prices},quote,now):undefined};
+  return {quote,history:prices?priceHistory({prices},quote,now,symbol):undefined};
  };
  const load=async(a:Asset,history:boolean):Promise<MarketEvidence>=>{
   const now=clock();
@@ -191,7 +197,7 @@ export function createMarketTools(fetcher:Fetcher=(u,i)=>fetch(u,i),clock=Date.n
   if(at&&positive(price)){
    const change=cell[currency+'_24h_change'];
    const quote:Quote={price,currency:a.currency,asOf:at,status:statusFor(at,now,'crypto'),source:'CoinGecko',url:'https://www.coingecko.com/en/coins/'+id,...(finite(change)?{change24h:change,comparison:'24h' as const}:{})};
-   return {asset:a,quote,history:priceHistory(chart,quote,now)};
+   return {asset:a,quote,history:priceHistory(chart,quote,now,a.symbol)};
   }
   // Existing Yahoo relay is a bounded alternative for supported coin pairs;
   // never silently convert another currency or call it an exchange fill.

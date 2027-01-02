@@ -1611,7 +1611,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       </>
       )}
 
-        {section === 'market-insights' && (store.isAdminUser ? <MarketInsightsPanel /> : <p className="empty">Market Insights is currently in owner pilot.</p>)}
+        {section === 'market-insights' && (store.isAdminUser ? <MarketInsightsPanel onReview={()=>showSection('overview')} onPlan={()=>showSection('rebalancer')} /> : <p className="empty">Market Insights is currently in owner pilot.</p>)}
         {section === 'checkup' && (
           <>
             <MonthEndClose accounts={vault.accounts} reports={vault.monthCloseReports ?? []}
