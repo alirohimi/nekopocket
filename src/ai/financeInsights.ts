@@ -45,7 +45,7 @@ export function financeInsightIntent(q:string):'stress'|'cashflow'|'fire'|null{
  if(personal.test(q)&&/\b(?:fire number|fire target|retirement target|retire(?:ment)? fund|dana pensiun|target pensiun|financial independence)\b/i.test(q))return 'fire';
  return null;
 }
-function recordedMonth(ctx:CoachContext,now:number){
+export function recordedMonth(ctx:CoachContext,now:number){
  const start=now-30*86400000,currency=ctx.prefs.baseCurrency;
  const relevant=ctx.expenses.filter(e=>Number.isFinite(e.timestamp)&&e.timestamp>=start&&e.timestamp<=now&&!/^(?:transfer|own account transfer|credit card repayment|refund)$/i.test(e.category.trim()));
  const valid=relevant.filter(e=>e.baseCurrency===currency&&Number.isFinite(e.baseAmount)&&e.baseAmount>0);

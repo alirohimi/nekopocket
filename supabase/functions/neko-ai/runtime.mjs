@@ -1,3 +1,4 @@
+import {naturalRequestValid} from './naturalFinance.mjs'
 import { contextualRequestValid } from './contextualAgent.mjs'
 import { validAgentEvidence } from './hybridAgent.mjs'
 import { validatedCloudHistory } from './cloudContext.mjs'
@@ -172,10 +173,10 @@ export async function handleNekoAi(request,env,fetcher=fetch,readEnvelope=()=>en
      const value=await body(request)
      const fields=['ref','model','text','allowSend','policy']
      const history=value&&validatedCloudHistory(value)
-     const knownFields=[...fields,...(Object.hasOwn(value??{},'toolPolicy')?['toolPolicy']:[]),...(history?.length?['history','historyPolicy']:[]),...(Object.hasOwn(value??{},'agentEvidence')?['agentEvidence']:[]),...(Object.hasOwn(value??{},'taskFrame')?['taskFrame']:[])]
+     const knownFields=[...fields,...(Object.hasOwn(value??{},'toolPolicy')?['toolPolicy']:[]),...(history?.length?['history','historyPolicy']:[]),...(Object.hasOwn(value??{},'agentEvidence')?['agentEvidence']:[]),...(Object.hasOwn(value??{},'taskFrame')?['taskFrame']:[]),...(Object.hasOwn(value??{},'naturalEvidence')?['naturalEvidence']:[]),...(Object.hasOwn(value??{},'financeContextPolicy')?['financeContextPolicy']:[]),...(Object.hasOwn(value??{},'financeContextRetry')?['financeContextRetry']:[])]
      const toolRequest=!Object.hasOwn(value??{},'toolPolicy')||['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1','contextual-agent-v1'].includes(value.toolPolicy)
      const validEvidence=!Object.hasOwn(value??{},'agentEvidence')||(!!validAgentEvidence(value.agentEvidence)&&!Object.hasOwn(value,'toolPolicy')&&!history?.length)
-     if((!exact(value,knownFields)||!validEvidence||!toolRequest||!contextualRequestValid(value)||history===null||(['local-vault-v4','hybrid-agent-v1','contextual-agent-v1'].includes(value.toolPolicy)&&history?.length))||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
+     if((!exact(value,knownFields)||!validEvidence||!toolRequest||!contextualRequestValid(value)||!naturalRequestValid(value)||history===null||(['local-vault-v4','hybrid-agent-v1','contextual-agent-v1'].includes(value.toolPolicy)&&history?.length))||typeof value.ref!=='string'||typeof value.model!=='string'||typeof value.text!=='string'
         ||!value.text.trim()||value.text.length>4000)err(400,'invalid_message')
      if(value.allowSend!==true||value.policy!=='text-only-v1')err(428,'consent_required')
      const connection=await broker.metadata(subject)

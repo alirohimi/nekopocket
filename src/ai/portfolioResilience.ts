@@ -22,7 +22,7 @@ function exposure(symbol:string,cls:string):Group{
  if(['equity','equity-us','equity-local','international'].includes(k)||k==='etf'&&equityFunds.has(symbol.trim().toUpperCase().split(/[. :]/)[0]))return 'equity';
  return 'other';
 }
-function assess(ctx:CoachContext,now:number){
+export function assessPortfolioRisk(ctx:CoachContext,now:number){
  const v=eligibleDeploymentHoldings(ctx);
  if(!v)return null;
  const base=ctx.prefs.baseCurrency,weights=new Map<Group,number>();
@@ -38,7 +38,7 @@ function assess(ctx:CoachContext,now:number){
  * hypothetical crash, new budget, or market-timing signal. Use the same
  * reconciled valuation and reserve boundary as every private risk review. */
 export function portfolioOverview(ctx:CoachContext,id:boolean,now:number):string{
- const a=assess(ctx,now);
+ const a=assessPortfolioRisk(ctx,now);
  if(!a)return id?'Valuasi investasi di NekoPocket belum lengkap. Perbarui saldo dan rekonsiliasi kontribusi di Portfolio agar aku bisa menilai keseluruhan portofolio.':'Your recorded investment valuation is incomplete. Update balances and reconcile contributions in Portfolio before I can review it reliably.';
  const {v,total,rows,reserve}=a;
  const money=(n:number)=>formatMoney(n,ctx.prefs.baseCurrency,{locale:id?'id-ID':'en-US'}),pct=(n:number)=>(n/total*100).toFixed(1)+'%';
@@ -76,7 +76,7 @@ export function portfolioOverview(ctx:CoachContext,id:boolean,now:number):string
  return lines.join('\n');
 }
 
-function reviewTargets(_ctx:CoachContext,a:NonNullable<ReturnType<typeof assess>>){
+function reviewTargets(_ctx:CoachContext,a:NonNullable<ReturnType<typeof assessPortfolioRisk>>){
  return a.snapshot.targets.length?a.snapshot.targets.map(t=>({key:t.key,gap:t.actualPct-t.targetPct,label:targetLabel(t.key)})).sort((a,b)=>Math.abs(b.gap)-Math.abs(a.gap)):null;
 }
 function targetLabel(key:string):{en:string;id:string}{
@@ -88,7 +88,7 @@ function targetLabel(key:string):{en:string;id:string}{
 }
 
 export function portfolioResilience(ctx:CoachContext,id:boolean,now:number):string{
- const a=assess(ctx,now);
+ const a=assessPortfolioRisk(ctx,now);
  if(!a)return id?'Valuasi investasi tercatat belum lengkap. Aku tidak bisa mengukur risikonya tanpa menebak.':'Your recorded investment valuation is incomplete. I can’t assess the current mix reliably.';
  const {v,total,rows,loss}=a;
  const fmt=(v:number)=>formatMoney(v,ctx.prefs.baseCurrency,{locale:id?'id-ID':'en-US'}),pct=(v:number)=>(v/total*100).toFixed(1)+'%';
@@ -111,7 +111,7 @@ export function portfolioResilience(ctx:CoachContext,id:boolean,now:number):stri
 // are derived from measured exposures and explicit planning inputs, not an
 // inferred retirement date or instructions to place trades.
 export function portfolioRecommendations(ctx:CoachContext,frame:PortfolioReviewFrame,now:number):string{
- const id=frame.language==='id',a=assess(ctx,now);
+ const id=frame.language==='id',a=assessPortfolioRisk(ctx,now);
  if(!a)return id?'Valuasi investasi belum lengkap. Perbarui nilai kepemilikan sebelum aku merekomendasikan perubahan alokasi.':'Your recorded investment valuation is incomplete. Update the missing holdings before I recommend allocation changes.';
  const {v,weights,total,loss,reserve:e}=a;
  const m=(n:number)=>formatMoney(n,ctx.prefs.baseCurrency,{locale:id?'id-ID':'en-US'}),w=(k:Group)=>(weights.get(k)??0)/total*100,p=(n:number)=>n.toFixed(1)+'%';

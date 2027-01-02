@@ -1,3 +1,4 @@
+import {buildNaturalFinanceEvidence,transportNaturalEvidence,renderNaturalFinanceReply,naturalConsentMatches,type NaturalConsent} from '../ai/naturalFinance';
 import {activeFinanceTask,taskForLocalAnswer,runFinancePlan,offlineFinancePlan,plannerText,validateEducationReply,type FinanceTaskState} from '../ai/contextualFinanceAgent';
 import {validContextualLookup} from '../../supabase/functions/neko-ai/contextualAgent.mjs';
 import { capitalDeploymentRequest, deploymentMarketBudget, type CapitalAllocationArtifact } from '../ai/localCapitalDeployment';
@@ -12,7 +13,7 @@ import { answerCoachMemory, resolvePreviousCapitalContext } from '../ai/coachMem
 import { resolveSpendFollowup } from '../ai/localSpend';
 import { answerVaultQuestion, answerVaultTool, localVaultIntent } from '../ai/localVaultAnswers';
 import { resolveNekoPresence, type NekoPresence } from '../components/nekoPresence';
-import { nekoAiClient, NekoAiQuotaError, NekoAiProviderError, privateNekoAi, hybridNekoAgent, contextualNekoAgent, providerLabel, type NekoConnection } from '../services/nekoAiClient';
+import { nekoAiClient, NekoAiQuotaError, NekoAiProviderError, privateNekoAi, hybridNekoAgent, contextualNekoAgent, naturalNekoAi, providerLabel, type NekoConnection } from '../services/nekoAiClient';
 import { useOptionalAuthStore } from '../auth/AuthProvider';
 // ============================================================================
 // Coach — Gemini-style conversational financial advisor.
@@ -523,6 +524,24 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     return () => { activeVaultContext.current = null; };
   }, [accountId, ctx]);
 
+  // Context permission is local, explicit, scoped to one unlocked chat and
+  // selected connection. Never reuse consent across accounts/providers/locks.
+  const [naturalConsent,setNaturalConsent]=useState<NaturalConsent|null>(null);
+  const naturalConsentRef=useRef<NaturalConsent|null>(null);
+  const naturalIdentity={subject:accountId??'',scope:cloudScope,thread:activeCoachThread??'',epoch:vaultEpoch.current};
+  const naturalIdentityRef=useRef(naturalIdentity);
+  naturalIdentityRef.current=naturalIdentity;
+  const naturalAllowed=naturalNekoAi&&unlocked&&online&&naturalConsentMatches(naturalConsent,naturalIdentity);
+  function toggleNatural(enabled:boolean){
+    const threadId=activeCoachThread|| (enabled?store.addCoachThread():'');
+    const next=enabled&&accountId&&cloudScope&&unlocked?{...naturalIdentity,thread:threadId,epoch:vaultEpoch.current}:null;
+    naturalConsentRef.current=next;setNaturalConsent(next);
+  }
+  useEffect(()=>{
+    if(naturalConsentRef.current&&!naturalConsentMatches(naturalConsentRef.current,{...naturalIdentity,epoch:vaultEpoch.current})){
+      naturalConsentRef.current=null;setNaturalConsent(null);
+    }
+  },[accountId,cloudScope,activeCoachThread,unlocked]);
   // Scroll feed to bottom on new messages / thread switch / pending state.
   useEffect(() => {
     const el = scrollRef.current;
@@ -600,14 +619,14 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     // Explicit single-factor shock calculations retain precedence over advice.
     const vaultAnswer=(localIntent==='marketInsights'||localIntent==='portfolioOverview')?localAnswer:localIntent==='resilience'?(insightAnswer??localAnswer):(memoryAnswer??previousAnswer??insightAnswer??localAnswer??councilAnswer);
     let route:CoachRoute=img?{kind:'cloud',hasActiveMarket:false}:routeCoachMarket(q,coachMessages,ctx.prefs.baseCurrency,vaultAnswer);
-    const priorHistory=historyApproved&&draft.trim()===q?shareableHistory:[];
+    const priorHistory=!naturalAllowed&&historyApproved&&draft.trim()===q?shareableHistory:[];
     const priorTask=contextualNekoAgent&&!img?activeFinanceTask(coachMessages):null;
     const directIntent=localVaultIntent(q,[]);
     const contextualCandidate=contextualNekoAgent&&!img&&!priorHistory.length&&!memoryAnswer&&!previousAnswer&&
       (route.kind==='cloud'||route.kind==='clarify'||(route.kind==='local'&&!!priorTask&&!directIntent&&!answerFinanceInsight(q,ctx,now)));
     const contextualRef=privateCurrent?.connection.ref;
     const contextAuthorized=!!contextualRef&&!!selectedModel&&!!accountId&&online&&
-      (usingAdminModel||(consent?.subject===accountId&&consent.ref===contextualRef&&consent.model===selectedModel&&consent.text===q));
+      (naturalAllowed||usingAdminModel||(consent?.subject===accountId&&consent.ref===contextualRef&&consent.model===selectedModel&&consent.text===q));
     const useContextual=contextualCandidate&&contextAuthorized;
     let offlineTask:FinanceTaskState|undefined;
     if(contextualNekoAgent&&!img&&route.kind==='local'&&directIntent&&!memoryAnswer&&!previousAnswer){
@@ -639,7 +658,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
       const ref=privateCurrent?.connection.ref;
       if(img){toast('Use Scan receipt or Log expense to save an image. Chat sends text only.','err');return;}
       if(!ref||!selectedModel||!accountId){toast('The AI connection is unavailable right now. Try again in a moment.','err');return;}
-      if(!usingAdminModel&&(consent?.subject!==accountId||consent.ref!==ref||consent.model!==selectedModel||consent.text!==q)){
+      if(!naturalAllowed&&!usingAdminModel&&(consent?.subject!==accountId||consent.ref!==ref||consent.model!==selectedModel||consent.text!==q)){
         toast('Confirm that your typed message can be sent to your selected AI.','err');return;
       }
     }
@@ -658,6 +677,41 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     const subject=accountId;
     const sendVaultEpoch=vaultEpoch.current;
     const isActive=()=>vaultEpoch.current===sendVaultEpoch&&activeVaultContext.current?.subject===subject&&!!activeVaultContext.current?.context;
+    const naturalStillAllowed=()=>naturalAllowed&&isActive()&&navigator.onLine!==false&&naturalConsentMatches(naturalConsentRef.current,{...naturalIdentityRef.current,epoch:vaultEpoch.current})&&naturalIdentityRef.current.thread===threadId;
+    const synthesizeLocal=async(verifiedText:string,state?:FinanceTaskState,artifact?:CapitalAllocationArtifact)=>{
+      if(!naturalStillAllowed()||!state||!contextualRef)return {text:verifiedText,source:'rules' as const};
+      const current=activeVaultContext.current?.context;
+      if(!current)return {text:verifiedText,source:'rules' as const};
+      // Single-asset stress calculators have their own explicit assumptions.
+      // Never substitute the generic crash scenario for an explicit shock.
+      if(state.frame.task==='portfolio_resilience'&&financeInsightIntent(q)==='stress')return {text:verifiedText,source:'rules' as const};
+      const projected=buildNaturalFinanceEvidence(state,current,Date.now(),artifact);
+      const evidence=projected&&transportNaturalEvidence(projected);
+      if(!evidence||!projected)return {text:verifiedText,source:'rules' as const};
+      try{
+        if(!naturalStillAllowed())return {text:verifiedText,source:'rules' as const};
+        let reply:string|null=null;
+        try {
+          const answer=await nekoAiClient.naturalAnswer(contextualRef,selectedModel,q,evidence,true);
+          if(!naturalStillAllowed())return {text:verifiedText,source:'rules' as const};
+          reply=renderNaturalFinanceReply(answer.reply,projected);
+        } catch(error) {
+          // A confirmed invalid model response permits one repair. A network,
+          // connection, quota or other uncertain failure never does.
+          if(!(error instanceof NekoAiProviderError&&error.code==='provider_response_invalid'))throw error;
+        }
+        if(!reply&&naturalStillAllowed()){
+          const correction=await nekoAiClient.naturalAnswer(contextualRef,selectedModel,q,evidence,true,true);
+          if(!naturalStillAllowed())return {text:verifiedText,source:'rules' as const};
+          reply=renderNaturalFinanceReply(correction.reply,projected);
+        }
+        if(!reply)throw Error('Unverified natural response');
+        return {text:reply,source:'llm' as const};
+      }catch(error){
+        if(error instanceof NekoAiProviderError&&error.code==='connection_changed')window.dispatchEvent(new Event('neko-ai-config-changed'));
+        return {text:'*Natural AI could not verify its response. Showing the on-device calculation instead.*\n\n'+verifiedText,source:'rules' as const};
+      }
+    };
     const executeLocalMarket=async(plan:MarketPlan)=>{
       const evidence=await marketTools.run(plan);
       const active=activeVaultContext.current;
@@ -697,7 +751,11 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
         const current=activeVaultContext.current!.context!;
         const result=runFinancePlan(selected.args,q,coachMessages,current,Date.now());
         record('verified');
-        if(result.kind==='local'){emit(result.text,result.state,result.capitalArtifact);return;}
+        if(result.kind==='local'){
+          const natural=await synthesizeLocal(result.text,result.state,result.capitalArtifact);
+          if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:natural.text,source:natural.source,financeTask:result.state,...(result.capitalArtifact?{capitalArtifact:result.capitalArtifact}:{}),at:Date.now()});
+          return;
+        }
         if(result.kind==='clarify'||result.kind==='out_of_scope'){emit(result.text,result.kind==='out_of_scope'?{frame:{v:1,task:'education',scope:'none',period:'current'}}:undefined);return;}
         if(result.kind==='education'){
           // Public education only, with no vault tools and no raw prior local context.
@@ -760,8 +818,20 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
     }
     if (route.kind==='local') {
       setConsent(null);
-      const state=contextualNekoAgent?(offlineTask??taskForLocalAnswer(q,coachMessages,localIntent,priorTask)):null;
-      store.pushCoachMessageTo(threadId, { role: 'coach', text: route.answer, source: 'rules', ...(state?{financeTask:state}:{}), ...(capitalArtifact&&route.answer===localAnswer?{capitalArtifact}:{}), at: Date.now() });
+      let state=contextualNekoAgent?(offlineTask??taskForLocalAnswer(q,coachMessages,localIntent,priorTask)):null;
+      let verified=route.answer,artifact=capitalArtifact&&route.answer===localAnswer?capitalArtifact:undefined;
+      if(naturalAllowed&&state&&!memoryAnswer&&!previousAnswer){
+        if(!offlineTask){
+          const transition=priorTask&&state.frame.task.startsWith('portfolio_')&&priorTask.frame.task.startsWith('portfolio_')?'continue':'new';
+          const result=runFinancePlan({task:state.frame.task,scope:state.frame.scope,period:state.frame.period,transition,presentation:'brief',language:/\b(?:aku|saya|tolong|dana|aset|berapa|pensiun)\b/i.test(q)?'id':'en'},q,coachMessages,ctx,now);
+          if(result.kind==='local'){state=result.state;verified=result.text;artifact=result.capitalArtifact??artifact;}
+        }
+        store.markCoachPending(threadId);
+        try{
+          const answer=await synthesizeLocal(verified,state,artifact);
+          if(isActive())store.pushCoachMessageTo(threadId,{role:'coach',text:answer.text,source:answer.source,financeTask:state,...(artifact?{capitalArtifact:artifact}:{}),at:Date.now()});
+        }finally{store.clearCoachPending(threadId);}
+      }else store.pushCoachMessageTo(threadId, { role: 'coach', text: verified, source: 'rules', ...(state?{financeTask:state}:{}), ...(artifact?{capitalArtifact:artifact}:{}), at: Date.now() });
       return;
     }
     store.markCoachPending(threadId);
@@ -1109,13 +1179,20 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
           </div>
         </header>
         <div className="gem-privacy-controls">
-        {privateNekoAi && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (hybridNekoAgent&&hybridEligible(routeCoachMarket(draft,coachMessages,ctx?.prefs.baseCurrency??'MYR',null),findActiveOrderArtifact(coachMessages),draft)&&!localVaultIntent(draft,coachMessages)) || (resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
+        {naturalNekoAi&&unlocked&&!!cloudScope&&!!accountId&&(
+          <label className="gem-consent gem-provider-consent">
+            <input type="checkbox" aria-label="Enable Natural AI for this chat" checked={naturalConsentMatches(naturalConsent,{...naturalIdentity,epoch:vaultEpoch.current})} onChange={e=>toggleNatural(e.target.checked)} />
+            <span><strong>Natural AI</strong> · Share your message and relevant financial summaries with your AI provider for this chat. Raw vault records stay here. Never enter bank credentials; the provider’s privacy policy applies.</span>
+          </label>
+        )}
+
+        {privateNekoAi && !naturalAllowed && !usingAdminModel && privateCurrent?.connection.provider && privateCurrent.models.length>0 && (attach || (hybridNekoAgent&&hybridEligible(routeCoachMarket(draft,coachMessages,ctx?.prefs.baseCurrency??'MYR',null),findActiveOrderArtifact(coachMessages),draft)&&!localVaultIntent(draft,coachMessages)) || (resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !resolveSpendFollowup(draft, coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()))) &&
           <label className="gem-consent gem-provider-consent">
             <input type="checkbox" disabled={!draft.trim()} checked={!!accountId && consent?.subject===accountId && consent.ref===privateCurrent.connection.ref && consent?.model===privateModel && consent?.text===draft.trim()} onChange={e=>setConsent(e.target.checked && accountId && privateCurrent.connection.ref?{subject:accountId,ref:privateCurrent.connection.ref,model:privateModel,text:draft.trim()}:null)} />
             <span>Send my next typed message to {providerLabel[privateCurrent.connection.provider]}. {hybridNekoAgent?'A limited task descriptor and public market evidence may be used; no vault balances, private history or attachments are included.':'No vault data or attachments are included.'}</span>
           </label>}
 
-        {privateNekoAi && !attach && !!draft.trim() && shareableHistory.length>0 && resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
+        {privateNekoAi && !naturalAllowed && !attach && !!draft.trim() && shareableHistory.length>0 && resolveMarketDecision(draft,coachMessages,ctx?.prefs.baseCurrency).kind==='none' && !localVaultIntent(draft,coachMessages) && !financeInsightIntent(draft) && !answerInvestorCouncil(draft) && !answerCoachMemory(draft,coachThreads,activeCoachThread,Date.now()) && !resolvePreviousCapitalContext(draft,coachThreads,activeCoachThread,coachMessages,Date.now()) && !resolveSpendFollowup(draft,coachMessages) && (
           <details className="gem-cloud-history">
             <summary>Previous cloud messages (optional)</summary>
             <div className="gem-cloud-history-content">
@@ -1336,7 +1413,7 @@ export function CoachView({ initialDraft = '', compact = false, onPresenceChange
 
             {(!online || degraded) && <p className="gem-disclaimer">{engineLabel}</p>}
             <p className="gem-disclaimer">
-              {privateNekoAi ? (usingAdminModel
+              {naturalAllowed?'Natural AI is on for this chat. Relevant financial summaries and the current message may be sent to your configured AI; exact records remain in your vault. Turn off to return to private answers.':privateNekoAi ? (usingAdminModel
                 ? (hybridNekoAgent?'Private vault answers stay on this device. Cloud AI receives the current typed message, a limited task descriptor and relevant public market evidence; earlier cloud turns require your consent.':'Private vault answers stay on this device. Cloud AI receives the typed message and only previously shared cloud turns you explicitly include.')
                 : (hybridNekoAgent?'Your selected AI receives the approved message, public market evidence and tool status. Private vault values and order artifacts stay on-device.':'Only the message and previous cloud turns you explicitly approve are sent to your selected AI. Verify figures before acting.')) : 'NekoPocket Agent reads only your encrypted vault. Transactions matched to your question are sent to the AI provider you configured. Verify key figures before acting.'}
             </p>

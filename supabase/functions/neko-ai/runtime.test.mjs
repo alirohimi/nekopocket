@@ -164,3 +164,16 @@ test('contextual task descriptor is checked before quota/provider, and correct l
  assert.equal((await r.json()).lookup.args.scope,'combined');
  const sent=JSON.parse(f.outbound.at(-1).body);assert.match(sent.instructions,/portfolio_overview/);assert.equal(sent.input,payload.text);assert.equal(sent.tools.length,1);
 });
+test('natural context requires explicit distinct consent before quota or provider, then uses only verified summary',async()=>{
+ const f=fixture();
+ const naturalEvidence={v:1,frame:{v:1,task:'portfolio_overview',scope:'combined',period:'current'},currency:'MYR',goal:'retirement',reserveStatus:'recorded',estimated:true,facts:{investment_total:60000,reserve_total:30000,combined_total:90000,pending_contributions:2000}};
+ const body={ref:'default-r1',model:'nekopocket-default',text:'Review combined assets',policy:'text-only-v1',allowSend:true,naturalEvidence};
+ for(const invalid of [body,{...body,financeContextPolicy:'explicit-finance-summary-v1',naturalEvidence:{...naturalEvidence,rawVault:[]}},{...body,financeContextPolicy:'explicit-finance-summary-v1',allowSend:false}]){
+  const r=await f.use('chat',{method:'POST',body:invalid});assert.ok([400,428].includes(r.status));
+ }
+ assert.equal(f.outbound.length,0);assert.ok(!f.events.includes('neko_ai_charge'));
+ const r=await f.use('chat',{method:'POST',body:{...body,financeContextPolicy:'explicit-finance-summary-v1'}});
+ assert.equal(r.status,200);
+ const payload=JSON.parse(f.outbound.find(x=>x.url.endsWith('/responses')).body);
+ assert.equal(payload.tools,undefined);assert.match(payload.instructions,/60000/);assert.match(payload.instructions,/your own words/i);
+})

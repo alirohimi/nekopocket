@@ -37,7 +37,8 @@ export function localSpendIntent(question: string) {
   return null;
 }
 
-export function answerLocalSpend(question: string, rows: readonly Expense[], currency: string, now: number): string | null {
+export type LocalSpendFacts={amount:number|null;count:number;excluded:number;day?:number;ties?:number};
+export function answerLocalSpend(question: string, rows: readonly Expense[], currency: string, now: number, onFacts?:(f:LocalSpendFacts)=>void): string | null {
   const intent = localSpendIntent(question);
   if (!intent) return null;
   const q = normalizeExpenseShorthand(question);
@@ -87,14 +88,17 @@ export function answerLocalSpend(question: string, rows: readonly Expense[], cur
     ? id ? ` ${excluded} transaksi tidak ikut dihitung karena tidak punya nominal yang bisa dipakai dalam ${currency}.`
       : ` ${excluded} transaction${excluded === 1 ? '' : 's'} not included because no usable amount was available in ${currency}.`
     : '';
+  if (!count) onFacts?.({amount:null,count:0,excluded});
   if (!count) return (id ? `Belum ada pengeluaran yang bisa dihitung ${range}.` : `No spending I could total ${range}.`) + note;
   const money = (units: number) => formatMoney(units / scale, currency, { locale, decimals: digits });
+  if (intent === 'total') onFacts?.({amount:total/scale,count,excluded});
   if (intent === 'total') return (id ? `Total pengeluaran tercatat ${range}: **${money(total)}** dari ${count} transaksi.`
     : `Total recorded spending ${range}: **${money(total)}** across ${count} transaction${count === 1 ? '' : 's'}.`) + note;
   const sorted = [...days.entries()].sort(([da,a],[db,b]) => (intent === 'low' ? a.units - b.units : b.units - a.units) || db - da);
   const [day, peak] = sorted[0];
   const when = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }).format(day);
   const tie = sorted.filter(([, item]) => item.units === peak.units).length;
+  onFacts?.({amount:peak.units/scale,count:peak.count,excluded,day,ties:tie});
   const tied = tie > 1 ? id ? ` Ada ${tie} hari dengan total yang sama; ini tanggal yang terbaru.`
     : ` ${tie} days tied; this is the most recent.` : '';
   if (intent === 'low') return (id

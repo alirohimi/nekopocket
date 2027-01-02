@@ -229,7 +229,7 @@ export function capitalDeploymentRequest(q:string,history:readonly Turn[]=[]):Re
   if(anchorIndex>=0){
     for(let i=history.length-1;i>anchorIndex;i--){
       const turn=history[i];
-      if(turn.role!=='coach'||turn.source!=='rules')continue;
+      if(turn.role!=='coach'||(turn.source!=='rules'&&!(turn.source==='llm'&&turn.capitalArtifact!==undefined)))continue;
       const artifact=turn.capitalArtifact!==undefined?validCapitalArtifact(turn.capitalArtifact):legacyCapitalArtifact(turn);
       if(artifact&&(!previous.currency||previous.currency===artifact.currency)&&Math.abs(artifact.total-(previous.amount??0))<.005){
         previous={...previous,artifact};break;

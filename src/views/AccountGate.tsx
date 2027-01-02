@@ -104,7 +104,7 @@ export function AccountGate() {
         <p>
           Each account syncs its own <em>encrypted</em> vault across devices.
           Your password doubles as the vault key: data is decrypted only on-device,
-          and the cloud stores ciphertext. No plaintext ever reaches the server.
+          and the synced vault is stored as ciphertext. If you opt into Natural AI, only the relevant financial summary and your message are shared with the configured AI provider.
         </p>
 
         {notice && (

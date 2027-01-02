@@ -1,3 +1,4 @@
+import {naturalRequestValid,validNaturalEvidence} from './naturalFinance.mjs'
 import { contextualRequestValid, validContextualLookup, parseContextualPlan } from './contextualAgent.mjs'
 import { validAgentTask, validAgentEvidence, parseAgentTaskText } from './hybridAgent.mjs'
 import { validMarketIntentTool } from './marketIntentTool.mjs'
@@ -95,13 +96,14 @@ export function makeBroker({store,defaultConnection,adapters}) {
       return {modelCount:list.length}
     },
     async chat(subject,body){
-      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy','agentEvidence','taskFrame'].includes(f))
+      if(!body || !Object.keys(body).every(f=>['ref','model','text','allowSend','policy','toolPolicy','history','historyPolicy','agentEvidence','taskFrame','naturalEvidence','financeContextPolicy','financeContextRetry'].includes(f))
           || typeof body.text!=='string'||!body.text.trim()||body.text.length>4000
           || typeof body.model!=='string')fail('invalid_message')
       if(Object.hasOwn(body,'toolPolicy')&&!['local-vault-v1','local-vault-v2','local-vault-v3','local-vault-v4','hybrid-agent-v1','contextual-agent-v1'].includes(body.toolPolicy))fail('invalid_message')
-      if(!contextualRequestValid(body))fail('invalid_message')
+      if(!contextualRequestValid(body)||!naturalRequestValid(body))fail('invalid_message')
       if(body.allowSend!==true||body.policy!=='text-only-v1')fail('consent_required')
       const history=validatedCloudHistory(body)
+      const naturalEvidence=body.naturalEvidence?validNaturalEvidence(body.naturalEvidence):undefined
       const agentEvidence=Object.hasOwn(body,'agentEvidence')?validAgentEvidence(body.agentEvidence):undefined
       if(Object.hasOwn(body,'agentEvidence')&&(!agentEvidence||body.toolPolicy!==undefined||history?.length))fail('invalid_message')
       if(history===null||(['local-vault-v4','hybrid-agent-v1'].includes(body.toolPolicy)&&history.length))fail('invalid_message')
@@ -125,7 +127,7 @@ export function makeBroker({store,defaultConnection,adapters}) {
         const semantic=body.toolPolicy==='local-vault-v4'
         const agentPlan=body.toolPolicy==='hybrid-agent-v1'
         const market=body.toolPolicy==='local-vault-v3'||semantic||agentPlan
-        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(contextual?{contextualPlan:body.taskFrame}:{}),...(agentEvidence?{agentEvidence}:{}),...(agentPlan?{agentPlan:true}:{}),...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
+        const reply=await adapterChat(c,adapters,model,body.text,{shared,financeOnly:true,...(contextual?{contextualPlan:body.taskFrame}:{}),...(naturalEvidence?{naturalEvidence,naturalRetry:body.financeContextRetry===true}:{}),...(agentEvidence?{agentEvidence}:{}),...(agentPlan?{agentPlan:true}:{}),...(history.length?{history}:{}),...(allowTools?{vaultTools:true,expandedVaultTools:expanded,...(market?{marketTools:true}:{}),...(semantic?{semanticMarket:true}:{})}:{})})
         if(contextual){
           const selected=typeof reply==='string'?parseContextualPlan(reply):validContextualLookup(reply)?.args;
           if(!selected)fail('provider_response_invalid')
@@ -145,7 +147,9 @@ export function makeBroker({store,defaultConnection,adapters}) {
             :(indonesia(body.text)?'Bagian yang mana yang kamu maksud? Sebutkan topiknya supaya aku bisa lanjut tanpa menebak.':'Which part are you referring to? Tell me the topic so I can pick up without guessing.')
         }
         // Never show off-topic, malformed, or unclassified model output.
-        const accepted=financeText(reply)
+        const naturalPlain=naturalEvidence&&typeof reply==='string'&&!/NEKO_|\[ACTION:|https?:\/\//i.test(reply)&&(/\[\[[a-z0-9_-]+\]\]/i.test(reply)||/\b(?:invest\w*|portfolio|retire\w*|cash|liquid\w*|reserve|risk|asset\w*|debt|budget|saving\w*|contribut\w*|spending|financial|allocation|diversif\w*|pensiun|investasi|portofolio|dana|tabungan|alokasi|aset|utang|risiko|pengeluaran|anggaran)\b/i.test(reply))?reply.trim():undefined
+        const accepted=financeText(reply)??naturalPlain
+        if(naturalEvidence&&!accepted)fail('provider_response_invalid')
         if(!accepted)return financeOnlyReply(body.text)
         return shared?safeSharedReply(accepted,c,model,body.text):accepted
       }

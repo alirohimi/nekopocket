@@ -14,7 +14,7 @@ const goalPatterns:Record<Goal,RegExp>={
  home:/\b(?:home (?:purchase|deposit)|buy a house|beli rumah|beli rumah sendiri)\b/i,
  education:/\b(?:education fund|college fund|dana pendidikan)\b/i,
 };
-const goalAnswer=/^(?:(?:(?:it|all(?: of (?:this|it|these|them))?|this(?: money| portfolio| fund)?|everything(?: here| we discussed)?|these(?: assets| funds| investments)?|they|my (?:goal|portfolio|investments|assets|funds)|our goal) (?:is|are|will be)|(?:i|we) (?:am|are) (?:saving|planning)|(?:i|we) (?:plan to |will |want to )?retire|i['’]m (?:saving|planning)|my goal is|for|untuk|semua(?:nya)?|tujuan(?: saya| aku)?)\b|(?:retirement|pension|dana pensiun|pensiun|long[ -]term|jangka panjang)\b)/i;
+const goalAnswer=/^(?:(?:overall|basically|actually|essentially)\s+)?(?:(?:(?:it|all(?: of (?:this|it|these|them))?|this(?: money| portfolio| fund)?|everything(?: here| we discussed)?|these(?: assets| funds| investments)?|they|my (?:(?:overall|whole|entire|investment|total)\s+)*(?:goal|portfolio|investments|assets|funds)|our goal) (?:is|are|will be)|(?:i|we) (?:am|are) (?:saving|planning)|(?:i|we) (?:plan to |will |want to )?retire|i['’]m (?:saving|planning)|my goal is|for|untuk|semua(?:nya)?|tujuan(?: saya| aku)?)\b|(?:retirement|pension|dana pensiun|pensiun|long[ -]term|jangka panjang)\b)/i;
 const horizonAnswer=/^(?:in |about |around |another |in about |in around |for |within |sekitar |dalam |lagi )?(\d{1,2})\s*(?:years?|tahun)(?: (?:away|from now|lagi|until retirement))?$/i;
 const lang=(q:string,prior?:Frame|null):'id'|'en'=>/\b(?:saya|aku|tolong|kalau|jika|cek|yang|pelaburan|tahan|saham|portofolioku|gimana|bagaimana|sebaiknya|semua|tahun|pensiun|dana)\b/i.test(q)?'id':prior?.language??'en';
 export type PortfolioReviewFrame=Frame;
@@ -41,7 +41,7 @@ const ownedSubject=String.raw`(?:my|our)\s+${wholePortfolio}`;
 const overviewEn=new RegExp(String.raw`^${polite}(?:(?:check|review|assess|evaluate|analyse|analyze|show|inspect|look at|take a look at)\s+(?:me\s+)?${ownedSubject}|(?:give|show)\s+me\s+${summary}\s+of\s+${ownedSubject}|${summary}\s+of\s+${ownedSubject}|how (?:is|are)\s+${ownedSubject}(?:\s+doing)?|how (?:does|do)\s+${ownedSubject}\s+look|what (?:is|are)\s+${ownedSubject})(?:\s+and\s+tell me how (?:it|they) (?:looks?|is doing|are doing))?\s*(?:please|for me)?$`,'i');
 const overviewId=/^(?:(?:tolong|boleh|bisa|coba|minta)\s+)*(?:cek|check|semak|review|lihat|periksa|tinjau|analisa|analisis|evaluasi|ringkas)\s+(?:(?:keseluruhan|semua|total|seluruh)\s+)*(?:(?:portofolio|portfolio|investasi|pelaburan|aset)(?:ku| saya| aku| kami)?)(?:\s+(?:investasi|pelaburan|keseluruhan|saya|aku|kami|sekarang|saat ini))*$/i;
 const isOverview=(s:string)=>overviewEn.test(s)||overviewId.test(s)&&own.test(s.replace(/(?:portofolio|portfolio|investasi|pelaburan|aset)ku\b/gi,'aku'));
-const clean=(q:string)=>q.trim().replace(/[.,!?]+/g,' ').replace(/\s+/g,' ').trim();
+const clean=(q:string)=>q.trim().replace(/\b(?:portifolio|portifolios|portofolio|portofolios|porfolio|porfolios)\b/gi,m=>m.toLowerCase().endsWith('s')?'portfolios':'portfolio').replace(/[.,!?]+/g,' ').replace(/\s+/g,' ').trim();
 function advance(q:string,prior:Frame|null):Frame|null{
  const s=clean(q);
  if(!s)return null;
