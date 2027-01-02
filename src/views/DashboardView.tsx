@@ -1,3 +1,4 @@
+import { hasUnverifiedSharePrices } from '../services/quoteIdentity';
 // Home — transaction capture and summaries backed by the user’s data.
 
 import { useMemo, useState, useEffect, useRef } from 'react';
@@ -132,11 +133,12 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
       .slice(0, 5);
   }, [vault.expenses]);
 
+  const unverifiedPrices=hasUnverifiedSharePrices(vault.holdings,live.quotes);
   const valued=live.valuation?.accounts.filter(a=>!a.account.isSubView);
   const unresolved=valued?.some(a=>(a.contributionReconciliation?.reviewBase??0)>0)??false;
   const capital=valued?.reduce((s,a)=>s+a.capitalBase,0)??0;
   const profit=valued?.filter(a=>a.capitalBase>0).reduce((s,a)=>s+a.valueBase-a.capitalBase,0)??0;
-  const ret=unresolved?null:capital>0?profit/capital*100:pnl?.totalReturnPct??live.portfolio?.totalReturnPct??null;
+  const ret=unresolved||unverifiedPrices?null:capital>0?profit/capital*100:pnl?.totalReturnPct??live.portfolio?.totalReturnPct??null;
   const pacePct = expectedFromHistory > 0 ? Math.max(0, Math.min(100, (spentThisMonth / expectedFromHistory) * 100)) : 0;
 
   // Portfolio meta line: only surface live/cached/uncounted counts when there
@@ -174,20 +176,22 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
 
   // Net-worth time series: auto-capture a snapshot on each dashboard visit
   // (deduped to one point per day by captureNetWorth; capped at 365 points).
-  const histRef = useRef(false);
+  const histRef = useRef('');
   useEffect(() => {
-    if (histRef.current || !nw.hasData) return; // only capture once per mount, not per data tick
+    if (!nw.hasData || live.loading || unverifiedPrices) return;
     // Keep existing history on its original basis; statement overlays are display-only.
     if (!pnl && vault.holdings.length > 0) return;
-    histRef.current = true;
     const investments = pnl?.accounts.reduce((sum, row) => sum + (row.account.isSubView ? 0 : row.valueBase), 0) ?? 0;
+    const signature=JSON.stringify([Math.round(investments*100),nw.assets,nw.liabilities]);
+    if(histRef.current===signature)return;
+    histRef.current=signature;
     store.captureNetWorth({
       net: investments + nw.assets - nw.liabilities,
       investments,
       assets: nw.assets,
       liabilities: nw.liabilities,
     });
-  }, [nw, pnl, store.captureNetWorth, vault.holdings.length]);
+  }, [nw, pnl, store.captureNetWorth, vault.holdings.length, live.loading, unverifiedPrices]);
   const netWorthHistory = useMemo(() => vault.netWorthHistory ?? [], [vault.netWorthHistory]);
 
   useEffect(() => {
@@ -280,6 +284,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                 Invested {formatMoney(nw.investments, base)} · Assets {formatMoney(nw.assets, base)}
                 {liabilities.length > 0 && ` · Debts −${formatMoney(nw.liabilities, base)}`}
               </div>
+              {unverifiedPrices&&<div className="small muted">Share price verification pending; entry-price estimate only.</div>}
               {unresolved&&<div className="small muted">Return awaiting contribution reconciliation.</div>}
               <ValuationDetails valuation={live.valuation} currency={base} />
             </section>
@@ -334,7 +339,7 @@ export function DashboardView({ onOpenTab, onImport }: { onOpenTab: (t: Tab) => 
                 </div>
               </div>
 
-              {netWorthHistory.length >= 2 ? (
+              {unverifiedPrices ? <div className="small muted">Trend awaiting verified share prices.</div> : netWorthHistory.length >= 2 ? (
                 <AreaChart
                   points={netWorthHistory.map((p) => ({ at: p.at, value: p.net }))}
                   fmt={(v) => formatMoney(v, base)}

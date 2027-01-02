@@ -1,3 +1,4 @@
+import { quoteForHolding } from '../services/quoteIdentity';
 // ============================================================================
 // OmniFlow — Advisor (offline rule engine + optional LLM enrichment).
 //
@@ -46,7 +47,7 @@ export function portfolioBaseValue(
   let total = 0;
   const base = input.prefs.baseCurrency;
   for (const h of input.holdings) {
-    const q = input.quotes[h.symbol];
+    const q = quoteForHolding(h,input.quotes);
     const priceLocal = q ? q.price : h.currentPriceBase;
     const priceBase =
       rates && h.holdingCurrency !== base
@@ -135,7 +136,7 @@ export function runRules(input: AdvisorInput): Advisory[] {
     if (portVal > 0) {
       const perHolding = holdings.map((h) => ({
         h,
-        val: (input.quotes[h.symbol]?.price ?? h.currentPriceBase) * h.units,
+        val: (quoteForHolding(h,input.quotes)?.price ?? h.currentPriceBase) * h.units,
       }));
       perHolding.sort((a, b) => b.val - a.val);
       const top = perHolding[0];
@@ -155,7 +156,7 @@ export function runRules(input: AdvisorInput): Advisory[] {
   // 5. FX concentration across holdings
   const fxByCur = new Map<string, number>();
   for (const h of holdings) {
-    fxByCur.set(h.holdingCurrency, (fxByCur.get(h.holdingCurrency) ?? 0) + (input.quotes[h.symbol]?.price ?? h.currentPriceBase) * h.units);
+    fxByCur.set(h.holdingCurrency, (fxByCur.get(h.holdingCurrency) ?? 0) + (quoteForHolding(h,input.quotes)?.price ?? h.currentPriceBase) * h.units);
   }
   const nonBase = [...fxByCur.entries()].filter(([c]) => c !== prefs.baseCurrency);
   if (nonBase.length > 0) {

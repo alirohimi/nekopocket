@@ -179,6 +179,7 @@ export interface InvestmentHolding {
   averageEntryPrice: number; // in holdingCurrency
   currentPriceLocal: number; // last known price in holdingCurrency
   currentPriceBase: number;  // last known price in base currency
+  marketPriceSymbol?: string; // instrument identity for verified market cache
   /** Optional: this row is a STASHAWAY-STYLE ALLOCATION, not a named holding.
    *  `allocationPct` is the target weight (0-100). Its live value is
    *  `allocationPct/100 × account.initialDepositBase × (liveTicker / refPrice)`,
@@ -690,6 +691,7 @@ export interface QuoteSnapshot {
   currency: string;
   asOf: number;
   source: 'coingecko' | 'yahoo' | 'manual' | 'cache' | 'failed';
+  instrumentSymbol?: string; // actual upstream instrument, not display alias
   /** Human-readable reason when the quote is a fallback or a failure
  *  (e.g. "live fetch timed out — using stored price", "unknown symbol"). */
   note?: string;

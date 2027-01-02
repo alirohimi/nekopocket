@@ -15,6 +15,7 @@
 
 import type { AssetClass, InvestmentHolding, QuoteSnapshot } from '../domain/types';
 import { CurrencyExchangeService } from './fx';
+import { normalizeInstrument, holdingMarketSymbol, quoteKey, hasLegacyProxyRisk, safeStoredPrice } from './quoteIdentity';
 
 const COINGECKO_COIN_MAP: Record<string, string> = {
   BTC: 'bitcoin',
@@ -28,41 +29,9 @@ const COINGECKO_COIN_MAP: Record<string, string> = {
   DOGE: 'dogecoin',
 };
 
-/** StashAway model-portfolio instrument -> underlying index that the ETF
- *  actually tracks. StashAway prices each model sleeve off these broad
- *  index levels (daily, ~once a day), so the app's live quote must
- *  reference the SAME index — not a US-listed spot proxy that trades in a
- *  different currency on different hours. Values fetched here feed the
- *  crypto/ETF quote path; the PWA polls them on the same 60s cadence. */
-const STASHAWAY_INDEX_MAP: Record<string, string> = {
-  CSPX:  '^GSPC', // S&P 500 (Developed Market / US sleeve)
-  GLDM:  'GC=F',  // Gold (commodity sleeve)
-  GLD:   'GC=F',  // user may type either gold ticker
-};
-
-/** Bloomberg-style exchange suffix -> Yahoo Finance suffix.
- *  Users copying from StashAway factsheets often type `CSPX LN` or `1155 MK`
- *  instead of `CSPX.L` / `1155.KL`. */
-const BLOOMBERG_EXCHANGE_MAP: Record<string, string> = {
-  LN: '.L',   // London Stock Exchange
-  MK: '.KL',  // Bursa Malaysia
-  SP: '.SI',  // Singapore Exchange
-  HK: '.HK',  // Hong Kong
-  US: '',     // US equities/ETFs (no suffix on Yahoo)
-  UP: '',
-  UQ: '',
-  UA: '',
-};
-
-/** Normalize user-entered equity/ETF/gold ticker into a Yahoo Finance symbol. */
+/** Normalize stock/fund identifiers without silently replacing shares with an index. */
 export function normalizeYahooSymbol(raw: string): string {
-  const up = raw.trim().toUpperCase();
-  if (STASHAWAY_INDEX_MAP[up]) return STASHAWAY_INDEX_MAP[up];
-  const parts = up.split(/\s+/);
-  if (parts.length === 2 && parts[1] in BLOOMBERG_EXCHANGE_MAP) {
-    return `${parts[0]}${BLOOMBERG_EXCHANGE_MAP[parts[1]]}`;
-  }
-  return up;
+  return normalizeInstrument(raw);
 }
 
 /** Build the Yahoo Finance v8 chart URL, routing through the CORS-open
@@ -157,6 +126,7 @@ export interface QuoteResult {
   source: QuoteSource;
   asOf: number;
   note?: string;
+  instrumentSymbol?: string;
 }
 
 export class MarketDataService {
@@ -175,11 +145,12 @@ export class MarketDataService {
       ok: true,
       symbol: h.symbol,
       assetClass: h.assetClass,
-      price: h.currentPriceLocal || 0,
+      price: safeStoredPrice(h),
       currency: h.holdingCurrency,
       source: 'cache',
-      asOf: Date.now(),
-      note: 'using last stored / manual price',
+      asOf: hasLegacyProxyRisk(h)&&h.marketPriceSymbol!==holdingMarketSymbol(h)?0:Date.now(),
+      ...(hasLegacyProxyRisk(h)?{instrumentSymbol:holdingMarketSymbol(h)}:{}),
+      note: hasLegacyProxyRisk(h)&&h.marketPriceSymbol!==holdingMarketSymbol(h)?'unverified legacy share-price cache; using entry price':'using last stored / manual price',
     });
 
     try {
@@ -189,19 +160,10 @@ export class MarketDataService {
         case 'equity-us':
         case 'equity-local':
         case 'etf':
-          // StashAway model sleeves (CSPX, GLDM, …) price off the BROAD
-          // INDEX their UCITS fund tracks, and Bloomberg-style tickers like
-          // `CSPX LN` normalize to `CSPX.L` for Yahoo Finance.
-          const idx = normalizeYahooSymbol(h.symbol);
-          return await this.yahooQuote(idx, h.holdingCurrency, h.symbol);
+          return await this.yahooQuote(holdingMarketSymbol(h),h.holdingCurrency,h.symbol);
         case 'gold':
-          // Gold: track the spot reference the StashAway gold sleeve uses.
-          // 'GC=F' = front-month COMEX gold futures (close proxy for spot).
-          {
-            const norm = normalizeYahooSymbol(h.symbol);
-            const g = norm === 'GOLD' ? 'GC=F' : norm;
-            return await this.yahooQuote(g, h.holdingCurrency, h.symbol === g ? undefined : h.symbol);
-          }
+          if(!h.isAllocation&&h.symbol.trim().toUpperCase()==='GOLD')return fallback();
+          return await this.yahooQuote(holdingMarketSymbol(h),h.holdingCurrency,h.symbol);
         case 'cash':
         case 'mmf':
           return {
@@ -219,7 +181,7 @@ export class MarketDataService {
       }
     } catch (e) {
       const r = fallback();
-      r.note = `live fetch failed (${e instanceof Error ? e.message : e}); using stored price`;
+      r.note = `live fetch failed (${e instanceof Error ? e.message : e}); ${r.note}`;
       return r;
     }
   }
@@ -274,7 +236,8 @@ export class MarketDataService {
     const j = await res.json();
     const meta = j?.chart?.result?.[0]?.meta;
     const price = meta?.regularMarketPrice;
-    if (typeof price !== 'number') throw new Error('yahoo: no regularMarketPrice');
+    if (typeof price !== 'number' || !Number.isFinite(price) || price<=0) throw new Error('yahoo: no regularMarketPrice');
+    if(meta.symbol&&String(meta.symbol).toUpperCase()!==symbol.toUpperCase())throw new Error('yahoo: instrument mismatch');
     const cur = meta.currency || holdingCurrency || 'USD';
     // Report the holding's symbol (e.g. 'CSPX') so the UI shows what the user
     // entered; the fetch may have used a reference index ('^GSPC') behind it.
@@ -285,9 +248,10 @@ export class MarketDataService {
       price,
       currency: cur,
       source: 'yahoo',
+      instrumentSymbol:symbol,
       asOf: meta.regularMarketTime ? meta.regularMarketTime * 1000 : Date.now(),
       note: displaySymbol && displaySymbol !== symbol
-        ? `tracked ${symbol} index`
+        ? (symbol.startsWith('^')||symbol==='GC=F'?`tracked ${symbol} index`:`instrument ${symbol}`)
         : undefined,
     };
   }
@@ -303,7 +267,7 @@ export class MarketDataService {
   async batch(holdings: InvestmentHolding[]): Promise<Record<string, QuoteSnapshot>> {
     // Dedupe: two holdings of the same symbol only need one fetch.
     const bySymbol = new Map<string, InvestmentHolding>();
-    for (const h of holdings) bySymbol.set(h.symbol, h);
+    for (const h of holdings) bySymbol.set(quoteKey(h), h);
     const unique = [...bySymbol.values()];
 
     const settled = await Promise.allSettled(unique.map((h) => this.quote(h)));
@@ -312,7 +276,7 @@ export class MarketDataService {
       const s = settled[i];
       if (s.status === 'fulfilled') {
         const q = s.value;
-        out[h.symbol] = {
+        out[quoteKey(h)] = {
           symbol: q.symbol,
           assetClass: h.assetClass,
           price: q.price,
@@ -320,18 +284,20 @@ export class MarketDataService {
           asOf: q.asOf,
           source: q.source,
           note: q.note,
+          instrumentSymbol:q.instrumentSymbol,
         };
       } else {
         // `quote()` should never reject (it catches internally), but be
         // safe: fall back to the stored price and say so.
         const reason = s.reason instanceof Error ? s.reason.message : String(s.reason);
-        out[h.symbol] = {
+        out[quoteKey(h)] = {
           symbol: h.symbol,
           assetClass: h.assetClass,
-          price: h.currentPriceLocal || 0,
+          price: safeStoredPrice(h),
           currency: h.holdingCurrency,
           asOf: Date.now(),
           source: 'failed',
+          ...(hasLegacyProxyRisk(h)?{instrumentSymbol:holdingMarketSymbol(h)}:{}),
           note: `live fetch failed (${reason}); using stored price`,
         };
       }

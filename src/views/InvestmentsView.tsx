@@ -1,3 +1,4 @@
+import { quoteForHolding, hasUnverifiedSharePrices } from '../services/quoteIdentity';
 import { computeAccountAwareDeployment, eligibleDeploymentHoldings } from '../insights/capitalDeployment';
 // ============================================================================
 // Investments — Executive Portfolio Allocation, Rebalancer & Account CRUD.
@@ -61,7 +62,7 @@ async function healUnseededSleeves(
   sleeves: InvestmentHolding[],
   quotes: ReturnType<typeof useLiveData>['quotes'],
 ): Promise<typeof quotes> {
-  const missing = sleeves.filter((s) => !isParClass(s.assetClass) && !isMarketQuote(quotes[s.symbol]));
+  const missing = sleeves.filter((s) => !isParClass(s.assetClass) && !isMarketQuote(quoteForHolding(s,quotes)));
   return missing.length ? marketDataService.batch(missing).catch(() => ({} as typeof quotes)) : {};
 }
 
@@ -247,7 +248,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
 
   const lastCaptured = useRef<string>('');
   useEffect(() => {
-    if (!pnl) return;
+    if (!pnl || live.loading || hasUnverifiedSharePrices(vault.holdings,live.quotes??{})) return;
     const values: Record<string, number> = {};
     for (const line of pnl.accounts) {
       values[line.account.id] = Math.round(line.valueBase * 100) / 100;
@@ -257,7 +258,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     lastCaptured.current = sig;
     store.captureAccountValues(values);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pnl]);
+  }, [pnl,live.loading,live.quotes,vault.holdings]);
 
   const reservedIds = useMemo(
     () => new Set((vault.emergency?.items ?? []).filter((i) => i.kind === 'account' && i.accountId).map((i) => i.accountId!)),
@@ -391,7 +392,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
     () => accountRows.reduce((s, r) => s + r.depositBase, 0) + simAddTotal,
     [accountRows, simAddTotal],
   );
-  const totalPnlBase = totalDepositBase > 0 && reviewContributionBase===0 ? totalCurrentBase - totalDepositBase : null;
+  const priceVerificationPending=hasUnverifiedSharePrices(vault.holdings,live.quotes??{});
+  const totalPnlBase = totalDepositBase > 0 && reviewContributionBase===0 && !priceVerificationPending ? totalCurrentBase - totalDepositBase : null;
   const totalPnlPct = totalDepositBase > 0 && totalPnlBase != null ? (totalPnlBase / totalDepositBase) * 100 : null;
 
   const investTotalBase = useMemo(
@@ -428,7 +430,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
       const raw=accLine?.lines.reduce((sum,l)=>sum+l.valueBase,0)??0;
       return found.ok?(pending>0&&raw>0&&row?found.valueBase*Math.max(0,row.valueBase-pending)/raw:found.valueBase):0;
     }
-    const q = live.quotes[h.symbol];
+    const q = quoteForHolding(h,live.quotes??{});
     const { valueBase, ok } = valueInBase(h, q, base, rateToBase);
     return ok ? valueBase : 0;
   };
@@ -1124,7 +1126,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             l.holding.isAllocation ? sum : sum + l.valueBase / (l.appliedScale ?? 1), 0);
           const patches = calibrateRoboSleeves(
             acctAllocSleeves.map((s) => {
-              const q = healedRefs[s.symbol] ?? live.quotes[s.symbol];
+              const q = quoteForHolding(s,healedRefs) ?? quoteForHolding(s,live.quotes);
               const quoteCurrency = isMarketQuote(q) ? q.currency : s.holdingCurrency;
               return {
                 id: s.id,
@@ -1583,7 +1585,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
             )}
           </div>
           <p className="kpi-card-sub">
-            {reviewContributionBase>0 ? 'P&L awaiting broker reconciliation · '+fmtDisplay(reviewContributionBase) : pendingContributionBase>0 ? 'Estimated P&L · includes unreconciled contribution cash' : totalPnlBase != null ? otherCurrenciesLine(totalPnlBase) : 'Add holdings & deposits to track P&L'}
+            {priceVerificationPending ? 'P&L awaiting verified share prices' : reviewContributionBase>0 ? 'P&L awaiting broker reconciliation · '+fmtDisplay(reviewContributionBase) : pendingContributionBase>0 ? 'Estimated P&L · includes unreconciled contribution cash' : totalPnlBase != null ? otherCurrenciesLine(totalPnlBase) : 'Add holdings & deposits to track P&L'}
           </p>
         </div>
 
@@ -2239,7 +2241,8 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                           const hasDeposit = typeof a.initialDepositBase === 'number' && a.initialDepositBase > 0;
                           const reserved = reservedIds.has(a.id);
                           const effCost = line ? (line.capitalBase || (line.costBase > 0 ? line.costBase : null)) : null;
-                          const effPnl = line && effCost != null && line.valueBase > 0 && !(line.contributionReconciliation?.reviewBase??0) ? (line.pnlBase ?? line.valueBase - effCost) : null;
+                          const accountPricePending=hasUnverifiedSharePrices(vault.holdings.filter(h=>h.accountId===a.id),live.quotes??{});
+                          const effPnl = !accountPricePending && line && effCost != null && line.valueBase > 0 && !(line.contributionReconciliation?.reviewBase??0) ? (line.pnlBase ?? line.valueBase - effCost) : null;
                           const effRet = effPnl != null && effCost && effCost > 0 ? (effPnl / effCost) * 100 : null;
                           const pnlGood = effPnl != null && effPnl >= 0;
                           const pnlBad = effPnl != null && effPnl < 0;
@@ -2300,6 +2303,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                               )}
                               {(a.accountType === 'robo' || a.accountType === 'cash') && <StashAwayMonthlyReports reports={a.stashAwayMonthlyReports} onImport={() => openCostBasis()} />}
                               {line && <div className="small muted">{valuationLabel(line.provenance)}</div>}
+                              {accountPricePending&&<div className="small muted">Share prices unverified; entry-price estimate.</div>}
                               {!!line?.contributionReconciliation?.pendingBase&&<div className="small muted">+{formatMoney(line.contributionReconciliation.pendingBase,base)} unreconciled contribution (estimated cash)</div>}
                               {!!line?.contributionReconciliation?.reviewBase&&<div className="small muted">Reconcile {formatMoney(line.contributionReconciliation.reviewBase,base)} before using P&L.</div>}
                               <div className="acc-value">
@@ -2354,7 +2358,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                                 </div>
                               )}
                               <div className="acc-daily">
-                                <DailyChangePill delta={dailyChange.get(a.id) ?? null} base={base} />
+                                <DailyChangePill delta={accountPricePending?null:dailyChange.get(a.id) ?? null} base={base} />
                               </div>
                               <div className="acc-foot">
                                 <button type="button" className="btn ghost sm" onClick={() => openHolding(a.id)}>
@@ -2410,7 +2414,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                     </div>
                     <div className="list" style={{ marginTop: 0 }}>
                       {holds.map((h) => {
-                        const q = live.quotes[h.symbol];
+                        const q = quoteForHolding(h,live.quotes??{});
                         const par = isParClass(h.assetClass);
                         if (h.isAllocation) {
                           const acct = vault.accounts.find((a) => a.id === h.accountId);
@@ -2465,7 +2469,7 @@ export function InvestmentsView({ onSectionChange }: { onSectionChange: (section
                             <div className="grow">
                               <div className="title">{h.symbol} <span className="muted small">× {Number.isFinite(h.units) ? h.units : '—'}</span></div>
                               <div className="meta">
-                                {!par && cost > 0 && (
+                                {!par && cost > 0 && !hasUnverifiedSharePrices([h],live.quotes??{}) && (
                                   <span className={profit >= 0 ? 'pos' : 'neg'}>
                                     {profit >= 0 ? '+' : ''}{formatMoney(profit, base)} ({ret >= 0 ? '+' : ''}{ret.toFixed(1)}%)
                                   </span>

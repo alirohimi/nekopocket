@@ -236,7 +236,7 @@ export interface VaultStore {
   deleteHolding: (id: string) => void;
   /** Patch an existing holding (units, entry, symbol, class, currency, account). */
   updateHolding: (id: string, patch: Partial<Omit<InvestmentHolding, 'id'>>) => void;
-  updateHoldingPrice: (id: string, local: number, base: number) => void;
+  updateHoldingPrice: (id: string, local: number, base: number, instrumentSymbol?: string) => void;
 
   // ---- extended entities (budgets / recurring / liabilities / assets / dividends / disposals)
   addBudget: (input: Omit<Budget, 'id' | 'createdAt'> & { createdAt?: number }) => string;
@@ -1422,8 +1422,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           holdings: prev.holdings.map((h) => {
             if (h.id !== id) return h;
             const merged = { ...h, ...clean };
+            if((clean.currentPriceLocal!==undefined&&clean.currentPriceLocal!==h.currentPriceLocal)&&!clean.marketPriceSymbol)delete merged.marketPriceSymbol;
+            if(h.holdingCurrency!==merged.holdingCurrency||h.isAllocation!==merged.isAllocation)delete merged.marketPriceSymbol;
             if (h.symbol !== merged.symbol || h.assetClass !== merged.assetClass) {
               delete merged.calibrationQuote;
+              delete merged.marketPriceSymbol;
               if (!clean.refFxRate) delete merged.refFxRate;
               if (!clean.refPrice) delete merged.refPrice;
             }
@@ -1439,13 +1442,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   );
 
   const updateHoldingPrice = useCallback(
-    (id: string, local: number, base: number) => {
+    (id: string, local: number, base: number, instrumentSymbol?: string) => {
       setVault((prev) => {
         if (!prev) return prev;
         const next = {
           ...prev,
           holdings: prev.holdings.map((h) =>
-            h.id === id ? { ...h, currentPriceLocal: local, currentPriceBase: base } : h,
+            h.id === id ? { ...h, currentPriceLocal: local, currentPriceBase: base, ...(instrumentSymbol?{marketPriceSymbol:instrumentSymbol}:{}) } : h,
           ),
           updatedAt: Date.now(),
         };

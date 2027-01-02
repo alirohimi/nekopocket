@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { MarketDataService, baseCoin, normalizeYahooSymbol } from '../src/services/marketData';
+import { buildPortfolio, planQuoteWritebacks, valueInBase } from '../src/ai/portfolio';
 import { CurrencyExchangeService } from '../src/services/fx';
 import type { InvestmentHolding } from '../src/domain/types';
 
@@ -200,7 +201,7 @@ describe('MarketDataService.quote — equity (yahoo)', () => {
 
   it('a StashAway CSPX sleeve fetches the S&P 500 index, not a US spot proxy', async () => {
     const f = mockFetchJson(yahooBody(5_600, 'USD'));
-    const r = await svc.quote(h({ assetClass: 'etf', symbol: 'CSPX', holdingCurrency: 'USD' }));
+    const r = await svc.quote(h({ assetClass: 'etf', symbol: 'CSPX', holdingCurrency: 'USD', isAllocation: true }));
     expect(r.ok).toBe(true);
     expect(r.price).toBe(5_600);
     // The UI keeps the user's symbol; the fetch went to the reference index.
@@ -211,11 +212,80 @@ describe('MarketDataService.quote — equity (yahoo)', () => {
 
   it('a StashAway GLDM gold sleeve fetches the gold spot reference (GC=F)', async () => {
     const f = mockFetchJson(yahooBody(4_074.9, 'USD'));
-    const r = await svc.quote(h({ assetClass: 'gold', symbol: 'GLDM', holdingCurrency: 'USD' }));
+    const r = await svc.quote(h({ assetClass: 'gold', symbol: 'GLDM', holdingCurrency: 'USD', isAllocation: true }));
     expect(r.ok).toBe(true);
     expect(r.price).toBe(4_074.9);
     expect(String(f.mock.calls[0][0])).toContain('GC%3DF');
     expect(r.symbol).toBe('GLDM');
+  });
+
+  it('prices actual CSPX and GLDM shares using their own instrument, never index or futures levels', async () => {
+    const f = vi.fn(async (url: string) => {
+      const symbol = new URL(String(url)).searchParams.get('symbol') ?? decodeURIComponent(String(url).split('/chart/')[1].split('?')[0]);
+      return { ok: true, json: async () => yahooBody(symbol === 'CSPX.L' ? 790.25 : symbol === 'GLDM' ? 70.5 : 7200) } as Response;
+    });
+    vi.stubGlobal('fetch', f);
+    const cspx = h({ symbol: 'CSPX', assetClass: 'etf', units: 12.5, averageEntryPrice: 862, currentPriceLocal: 7270 });
+    const gold = h({ id: 'g', symbol: 'GLDM', assetClass: 'gold', units: 9.75, averageEntryPrice: 79, currentPriceLocal: 3588 });
+    const q = await svc.batch([cspx, gold]);
+    expect(q.CSPX.price).toBe(790.25);
+    expect(q.GLDM.price).toBe(70.5);
+    const rates = (c: string) => c === 'USD' ? 4.18 : 1;
+    expect(valueInBase(cspx, q.CSPX, 'MYR', rates).valueBase).toBeCloseTo(790.25 * 12.5 * 4.18, 2);
+    expect(valueInBase(gold, q.GLDM, 'MYR', rates).valueBase).toBeCloseTo(70.5 * 9.75 * 4.18, 2);
+    expect(planQuoteWritebacks([cspx,gold],q,rates).map(x=>x.local)).toEqual([790.25,70.5]);
+  });
+
+  it('rejects old proxy quotes and quarantines unverified legacy cached share prices when offline', async () => {
+    const cspx = h({ symbol:'CSPX', assetClass:'etf', units: 12.5, averageEntryPrice: 862, currentPriceLocal: 7270 });
+    const legacy = { symbol:'CSPX', assetClass:'etf' as const, price:7270, currency:'USD', source:'yahoo' as const, asOf:Date.now(), note:'tracked ^GSPC index' };
+    const rates = (c:string)=>c==='USD'?4.18:1;
+    expect(planQuoteWritebacks([cspx], {CSPX:legacy},rates)).toEqual([]);
+    expect(valueInBase(cspx,legacy,'MYR',rates).valueBase).toBeCloseTo(862*12.5*4.18,2);
+    mockFetchFail();
+    const q=await svc.batch([cspx]);
+    expect(q.CSPX.price).toBe(862);
+    expect(q.CSPX.note).toContain('entry price');
+  });
+
+  it('keeps simultaneous unit-share and allocation-proxy quotes separate', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url:string)=>{
+      const value=decodeURIComponent(String(url)).includes('^GSPC')?5600:790;
+      return {ok:true,json:async()=>yahooBody(value)} as Response;
+    }));
+    const direct=h({symbol:'CSPX',assetClass:'etf',units:1,averageEntryPrice:790,currentPriceLocal:790});
+    const sleeve=h({id:'s',accountId:'b',symbol:'CSPX',assetClass:'etf',isAllocation:true,allocationPct:100,refPrice:5000,refFxRate:1});
+    const q=await svc.batch([direct,sleeve]);
+    const accounts:Parameters<typeof buildPortfolio>[0]=[{id:'a1',platformName:'direct',accountType:'crypto',baseCurrencyValue:0,lastUpdated:0,initialDepositBase:790},{id:'b',platformName:'allocation',accountType:'robo',baseCurrencyValue:0,lastUpdated:0,initialDepositBase:1000}];
+    const result=buildPortfolio(accounts,[direct,sleeve],q,'USD',()=>1);
+    expect(result.byAccount[0].valueBase).toBe(790);
+    expect(result.byAccount[1].valueBase).toBeCloseTo(1120,2);
+  });
+
+  it('does not capture history while unit quotes are unverified; allows a corrected live snapshot',async()=>{
+    const {hasUnverifiedSharePrices}=await import('../src/services/quoteIdentity');
+    const cspx=h({symbol:'CSPX',assetClass:'etf',currentPriceLocal:7200,averageEntryPrice:790});
+    expect(hasUnverifiedSharePrices([cspx],{})).toBe(true);
+    const q={symbol:'CSPX',assetClass:'etf' as const,source:'yahoo' as const,price:790,currency:'USD',asOf:Date.now(),instrumentSymbol:'CSPX.L'};
+    expect(hasUnverifiedSharePrices([cspx],{CSPX:q})).toBe(false);
+    expect(hasUnverifiedSharePrices([cspx],{CSPX:{...q,instrumentSymbol:'^GSPC'}})).toBe(true);
+    expect(hasUnverifiedSharePrices([{...cspx,marketPriceSymbol:'CSPX.L',currentPriceLocal:790}],{})).toBe(false);
+  });
+
+  it('does not generate an investment allocation from an unverified entry-price fallback',async()=>{
+    const {eligibleDeploymentHoldings}=await import('../src/insights/capitalDeployment');
+    const position=h({symbol:'CSPX',assetClass:'etf',units:3,averageEntryPrice:790,currentPriceLocal:7200});
+    const accounts:Parameters<typeof buildPortfolio>[0]=[{id:'a1',platformName:'Broker',accountType:'robo',baseCurrencyValue:0,lastUpdated:0,initialDepositBase:2100}];
+    const portfolio=buildPortfolio(accounts,[position],{},'USD',()=>1);
+    const ctx={portfolio,accounts,holdings:[position],prefs:{baseCurrency:'USD'}} as Parameters<typeof eligibleDeploymentHoldings>[0];
+    expect(eligibleDeploymentHoldings(ctx)).toBeNull();
+  });
+
+  it('rejects an upstream symbol mismatch instead of relabeling it',async()=>{
+    mockFetchJson({chart:{result:[{meta:{symbol:'^GSPC',regularMarketPrice:7200,currency:'USD'}}]}});
+    const r=await svc.quote(h({symbol:'CSPX',assetClass:'etf',currentPriceLocal:7200,averageEntryPrice:790}));
+    expect(r.source).toBe('cache');
+    expect(r.price).toBe(790);
   });
 
   it('normalizes Bloomberg-style tickers (CSPX LN -> CSPX.L, 1155 MK -> 1155.KL)', async () => {

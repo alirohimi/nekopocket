@@ -14,6 +14,7 @@ import type {
   AssetClass,
   Contribution,
 } from '../domain/types';
+import { hasLegacyProxyRisk, isCompatibleQuote, quoteForHolding, safeStoredPrice, holdingMarketSymbol, hasUnverifiedSharePrices } from '../services/quoteIdentity';
 import { currencyInfo } from '../domain/enums';
 import { autoTrackDrift } from '../insights/autotrack';
 import {reconcileContributions,contributionValuationAnchor} from '../insights/contributionAccounting';
@@ -21,6 +22,7 @@ import {reconcileContributions,contributionValuationAnchor} from '../insights/co
 export interface HoldingLine {
   /** Exact NAV and drift multipliers used when this unit position was priced. */
   appliedScale?: number;
+  priceUnverified?: boolean;
   holding: InvestmentHolding;
   quote: QuoteSnapshot | undefined;
   valueBase: number;      // value in base currency
@@ -77,7 +79,8 @@ export function valueInBase(
   // or a "MYR 1,500 cash" row would silently read as RM0 (the "cash input
   // off" bug). Every other asset class with a missing price contributes 0.
   const isPar = h.assetClass === 'cash' || h.assetClass === 'mmf';
-  const rawPrice = quote?.price ?? h.currentPriceLocal;
+  quote = isCompatibleQuote(h,quote) ? quote : undefined;
+  const rawPrice = quote?.price ?? (isPar ? h.currentPriceLocal : safeStoredPrice(h));
   const priceLocal = Number.isFinite(rawPrice) ? rawPrice : isPar ? 1 : 0;
   // Par rows are ALWAYS denominated in the holding's own currency — the "price"
   // is the par unit (1.0), not a market quote. batch() dedupes quotes by
@@ -119,22 +122,22 @@ export function planQuoteWritebacks(
   holdings: InvestmentHolding[],
   quotes: Record<string, QuoteSnapshot>,
   rateToBase: (code: string) => number,
-): Array<{ id: string; local: number; base: number }> {
-  const out: Array<{ id: string; local: number; base: number }> = [];
+): Array<{ id: string; local: number; base: number; instrumentSymbol?:string }> {
+  const out: Array<{ id: string; local: number; base: number; instrumentSymbol?:string }> = [];
   for (const h of holdings) {
     if (h.isAllocation) continue;
-    const q = quotes[h.symbol];
+    const q = quoteForHolding(h,quotes);
     if (!q) continue;
     if (q.source !== 'coingecko' && q.source !== 'yahoo') continue;
     if (!Number.isFinite(q.price) || q.price <= 0) continue;
     if (q.currency.toUpperCase() !== h.holdingCurrency.toUpperCase()) continue;
     const stored = h.currentPriceLocal;
-    if (Number.isFinite(stored) && stored > 0 && Math.abs(q.price - stored) / stored <= 0.001) {
+    if ((!hasLegacyProxyRisk(h)||h.marketPriceSymbol===holdingMarketSymbol(h)) && Number.isFinite(stored) && stored > 0 && Math.abs(q.price - stored) / stored <= 0.001) {
       continue;
     }
     const r = rateToBase(q.currency);
     const base = Number.isFinite(r) && r > 0 ? q.price * r : q.price;
-    out.push({ id: h.id, local: q.price, base });
+    out.push({ id: h.id, local: q.price, base, ...(hasLegacyProxyRisk(h)?{instrumentSymbol:q.instrumentSymbol}:{}) });
   }
   return out;
 }
@@ -147,7 +150,7 @@ export function isMarketQuote(q: QuoteSnapshot | undefined): q is QuoteSnapshot 
 
 export function seedAllocationQuote(h: InvestmentHolding, q: QuoteSnapshot | undefined, fx: number) {
   if (!h.isAllocation || h.assetClass === 'cash' || h.assetClass === 'mmf') return null;
-  if (!isMarketQuote(q) || !Number.isFinite(fx) || fx <= 0) return null;
+  if (!isCompatibleQuote(h,q) || !isMarketQuote(q) || !Number.isFinite(fx) || fx <= 0) return null;
   if ((h.refPrice ?? 0) > 0 && (h.refPrice !== 1 || h.refFxRate || h.calibrationQuote)) return null;
   const factor = h.calibrationQuote?.factor ?? 1;
   return {
@@ -184,7 +187,7 @@ export function buildPortfolio(
     if (drift.factor !== 1) driftById.set(a.id, drift.factor);
   }
   const lines: HoldingLine[] = holdings.map((h) => {
-    const q = quotes[h.symbol];
+    const q = quoteForHolding(h,quotes);
     // Allocation sleeve: value = pct/100 × netDeposit × (livePrice / refPrice).
     // The slice scales with how the REAL ticker has moved since it was set —
     // this is what makes a StashAway-style allocation track auto-rebalance.
@@ -228,6 +231,7 @@ export function buildPortfolio(
       holding: h,
       quote: q,
       appliedScale: scale,
+      priceUnverified:hasUnverifiedSharePrices([h],quotes),
       valueBase: valueBase * scale,
       valueLocal: valueLocal * scale,
       costBase,

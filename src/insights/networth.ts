@@ -1,3 +1,4 @@
+import { quoteForHolding } from '../services/quoteIdentity';
 // ============================================================================
 // OmniFlow — Net worth engine (pure, $0, offline).
 //
@@ -34,7 +35,7 @@ export function investmentValueNow(
 ): number {
   let total = 0;
   for (const h of holdings) {
-    const q = quotes[h.symbol];
+    const q = quoteForHolding(h,quotes);
     const isPar = h.assetClass === 'cash' || h.assetClass === 'mmf';
     const rawPrice = q?.price ?? h.currentPriceLocal;
     const priceLocal = Number.isFinite(rawPrice) ? rawPrice : isPar ? 1 : 0;

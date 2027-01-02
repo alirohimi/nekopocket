@@ -1,3 +1,4 @@
+import { quoteForHolding } from '../services/quoteIdentity';
 // ============================================================================
 // OmniFlow — Rebalance engine (pure, $0, offline).
 //
@@ -50,7 +51,7 @@ export function sizeByClass(
   const byClass: Record<string, number> = {};
   let total = 0;
   for (const h of holdings) {
-    const q = quotes[h.symbol];
+    const q = quoteForHolding(h,quotes);
     const priceBase = q ? toBase(q.price, q.currency) : (h.currentPriceBase ?? 0);
     if (!Number.isFinite(priceBase) || !Number.isFinite(h.units)) continue;
     const v = priceBase * h.units;
@@ -109,7 +110,7 @@ export function planRebalance(
 
   for (const h of holdings) {
     const cls = (h.assetClass as string) || 'other';
-    const q = quotes[h.symbol];
+    const q = quoteForHolding(h,quotes);
     const priceBase = q ? toBase(q.price, q.currency) : (h.currentPriceBase ?? 0);
     if (!Number.isFinite(priceBase) || !Number.isFinite(h.units)) continue;
     const currentVal = priceBase * h.units;

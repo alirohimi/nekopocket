@@ -33,6 +33,7 @@ export function eligibleDeploymentHoldings(ctx:DeploymentContext) {
       ids.add(h.id);
       const line=current.lines.find(row=>row.holding.id===h.id);
       if(!line||!line.ok||!Number.isFinite(line.valueBase)||line.valueBase<0)return null;
+      if(line.priceUnverified)return null;
       raw.push(line.valueBase);
     }
     const sum=raw.reduce((s,v)=>s+v,0);

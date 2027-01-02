@@ -11,6 +11,7 @@ import { isMarketQuote, seedAllocationQuote, buildPortfolio, planQuoteWritebacks
 import { useVaultStore } from '../store/store';
 import { portfolioPnl, type PortfolioPnl } from '../insights/autoinvest';
 import { selectInvestmentValuation, type InvestmentValuation } from '../insights/portfolioStatementValue';
+import { quoteForHolding } from '../services/quoteIdentity';
 import { useStashAwayMarket } from './useStashAwayMarket';
 
 export interface LiveData {
@@ -57,7 +58,7 @@ function useLiveDataState(): LiveData {
   const holdingsHash = useMemo(() => {
     if (holdings.length === 0) return '0';
     return holdings
-      .map((h) => `${h.symbol}:${h.assetClass}:${h.holdingCurrency}:${h.units}:${h.averageEntryPrice}`)
+      .map((h) => `${h.symbol}:${h.isAllocation===true}:${h.assetClass}:${h.holdingCurrency}:${h.units}:${h.averageEntryPrice}`)
       .join('|');
   }, [holdings]);
 
@@ -98,7 +99,7 @@ function useLiveDataState(): LiveData {
   useEffect(() => {
     if (!base || !fx) return;
     for (const h of holdings) {
-      const q = quotes[h.symbol];
+      const q = quoteForHolding(h,quotes);
       if (!isMarketQuote(q)) continue;
       const rate = q.currency === base ? 1 : fxService.toBase(1, q.currency, fx);
       const patch = seedAllocationQuote(h, q, rate);
@@ -117,7 +118,7 @@ function useLiveDataState(): LiveData {
     const rateToBase = (code: string): number =>
       code === base ? 1 : fxService.toBase(1, code, fx);
     for (const p of planQuoteWritebacks(holdings, quotes, rateToBase)) {
-      store.updateHoldingPrice(p.id, p.local, p.base);
+      store.updateHoldingPrice(p.id, p.local, p.base,p.instrumentSymbol);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quotes, fx, base]);

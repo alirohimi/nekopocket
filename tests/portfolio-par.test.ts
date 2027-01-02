@@ -491,11 +491,11 @@ describe('buildPortfolio — StashAway-style allocation sleeves', () => {
     };
     const cspx: InvestmentHolding = {
       id: 'h1', accountId: 'acc-monthly', symbol: 'CSPX', assetClass: 'equity-us',
-      holdingCurrency: 'USD', units: 1.5, averageEntryPrice: 5000, currentPriceLocal: 5600, currentPriceBase: 23072,
+      holdingCurrency: 'USD', units: 1.5, averageEntryPrice: 700, currentPriceLocal: 790, currentPriceBase: 3254.8,
     };
     const gldm: InvestmentHolding = {
       id: 'h2', accountId: 'acc-monthly', symbol: 'GLDM', assetClass: 'gold',
-      holdingCurrency: 'USD', units: 0.7, averageEntryPrice: 3400, currentPriceLocal: 3600, currentPriceBase: 14832,
+      holdingCurrency: 'USD', units: 0.7, averageEntryPrice: 65, currentPriceLocal: 70, currentPriceBase: 288.4,
     };
     const cash: InvestmentHolding = {
       id: 'h3', accountId: 'acc-monthly', symbol: 'CASH', assetClass: 'cash',
@@ -503,8 +503,8 @@ describe('buildPortfolio — StashAway-style allocation sleeves', () => {
     };
     const fx = myrFx(4.12);
     const qToday: Record<string, QuoteSnapshot> = {
-      CSPX: { symbol: 'CSPX', assetClass: 'equity-us', price: 5600, currency: 'USD', asOf: 0, source: 'yahoo' },
-      GLDM: { symbol: 'GLDM', assetClass: 'gold', price: 3600, currency: 'USD', asOf: 0, source: 'yahoo' },
+      CSPX: { symbol: 'CSPX', assetClass: 'equity-us', price: 790, instrumentSymbol:'CSPX.L', currency: 'USD', asOf: 0, source: 'yahoo' },
+      GLDM: { symbol: 'GLDM', assetClass: 'gold', price: 70, instrumentSymbol:'GLDM', currency: 'USD', asOf: 0, source: 'yahoo' },
     };
     const raw = buildPortfolio([acc], [cspx, gldm, cash], qToday, 'MYR', ratesOf(fx));
     const navFactor = calibrateAccountNavFactor(raw.byAccount[0].lines, acc.navFactor, 47_171.40)!;
@@ -514,11 +514,11 @@ describe('buildPortfolio — StashAway-style allocation sleeves', () => {
 
     // Next day: CSPX +2% -> portfolio moves automatically without static broker override
     const qTomorrow: Record<string, QuoteSnapshot> = {
-      CSPX: { symbol: 'CSPX', assetClass: 'equity-us', price: 5600 * 1.02, currency: 'USD', asOf: 1, source: 'yahoo' },
+      CSPX: { symbol: 'CSPX', assetClass: 'equity-us', price: 790 * 1.02, instrumentSymbol:'CSPX.L', currency: 'USD', asOf: 1, source: 'yahoo' },
       GLDM: qToday.GLDM,
     };
     const nextDay = buildPortfolio([{ ...acc, navFactor }], [cspx, gldm, cash], qTomorrow, 'MYR', ratesOf(fx));
-    expect(nextDay.byAccount[0].valueBase).toBeGreaterThan(47_171.40);
+    expect(nextDay.byAccount[0].valueBase).toBeGreaterThan(47_500);
   });
 
   it('effectiveBrokerValueBase compounds daily APY and scales by live FX automatically', () => {

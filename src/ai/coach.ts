@@ -1,3 +1,4 @@
+import { quoteForHolding } from '../services/quoteIdentity';
 // ============================================================================
 // NekoPocket — Coach (conversational financial advisor agent).
 //
@@ -698,7 +699,7 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
   let totalVal = 0;
   const perHolding: { symbol: string; val: number; assetClass: string; cur: string }[] = [];
   for (const h of holdings) {
-    const q = quotes[h.symbol];
+    const q = quoteForHolding(h,quotes);
     const priceBase = q?.price ?? h.currentPriceBase;
     const val = priceBase * h.units;
     totalVal += val;
@@ -923,7 +924,7 @@ export function buildBrief(ctx: CoachContext): CoachBrief {
     );
   } else {
     holdingsDetail = holdings.map((h) => {
-      const q = quotes[h.symbol];
+      const q = quoteForHolding(h,quotes);
       const priceBase = q?.price ?? h.currentPriceBase ?? 0;
       const units = Number.isFinite(h.units) ? h.units : 0;
       const valueBase = priceBase * units;
