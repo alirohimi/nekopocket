@@ -29,6 +29,7 @@ interface VaultRow {
   salt: string;
   iv: string;
   body: string;
+  managed_recovery?: boolean;
 }
 
 /**
@@ -44,7 +45,7 @@ export async function fetchCloudVaultStrict(userId: string): Promise<VaultCipher
   const sb: SupabaseClient = getSupabase()!;
   const { data, error } = await sb
     .from(VAULT_TABLE)
-    .select('v, salt, iv, body')
+    .select('v, salt, iv, body, managed_recovery')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) {
@@ -53,7 +54,7 @@ export async function fetchCloudVaultStrict(userId: string): Promise<VaultCipher
   }
   const r = data as unknown as VaultRow | null;
   if (!r) return undefined;
-  return { v: r.v, salt: r.salt, iv: r.iv, body: r.body };
+  return { v: r.v, salt: r.salt, iv: r.iv, body: r.body, managedRecovery: r.managed_recovery === true };
 }
 
 /** Read the encrypted blob for a user, or undefined when none / cloud off. */
@@ -62,7 +63,7 @@ export async function fetchCloudVault(userId: string): Promise<VaultCipher | und
   const sb: SupabaseClient = getSupabase()!;
   const { data, error } = await sb
     .from(VAULT_TABLE)
-    .select('v, salt, iv, body')
+    .select('v, salt, iv, body, managed_recovery')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) {
@@ -73,7 +74,7 @@ export async function fetchCloudVault(userId: string): Promise<VaultCipher | und
   }
   const r = data as unknown as VaultRow | null;
   if (!r) return undefined;
-  return { v: r.v, salt: r.salt, iv: r.iv, body: r.body };
+  return { v: r.v, salt: r.salt, iv: r.iv, body: r.body, managedRecovery: r.managed_recovery === true };
 }
 
 /** Upsert the encrypted blob for a user. Returns true on success. */
@@ -118,6 +119,29 @@ export async function archiveCloudVault(userId:string, expected:VaultCipher, cip
   });
   if(error)throw error;
   return data===true;
+}
+/** Pin the JWT to the verified account before sending a sensitive recovery RPC.
+ * Never log response text or key material, and do not follow redirects. */
+async function recoveryRpc(userId:string,name:string,body:object):Promise<unknown>{
+  const sb=getSupabase(), ep=cloudEndpoints();
+  if(!sb||!ep)throw Error('Recovery service unavailable.');
+  const session=(await sb.auth.getSession()).data.session;
+  if(session?.user.id!==userId||!session.access_token)throw Error('Sign in again.');
+  const response=await fetch(ep.url.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',headers:{apikey:ep.anonKey,authorization:'Bearer '+session.access_token,'content-type':'application/json'},body:JSON.stringify(body)});
+  if(!response.ok)throw Error('Recovery service unavailable. Sign in again or retry.');
+  const result=await response.json();
+  if((await sb.auth.getSession()).data.session?.user.id!==userId)throw Error('Account changed.');
+  return result;
+}
+export async function getManagedRecoveryKey(userId:string,generation:number):Promise<string>{
+  const key=await recoveryRpc(userId,'nekopocket_managed_recovery_key',{p_generation:generation});
+  if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))throw Error('Recovery key unavailable.');
+  return key;
+}
+export async function switchManagedRecovery(userId:string,expected:VaultCipher,next:VaultCipher,key:string|null):Promise<boolean>{
+  if(next.v!==expected.v+1||next.managedRecovery!==(key!==null))return false;
+  const result=await recoveryRpc(userId,'nekopocket_switch_recovery',{p_expected_v:expected.v,p_expected_iv:expected.iv,p_new_salt:next.salt,p_new_iv:next.iv,p_new_body:next.body,p_mode:key?'managed':'private',p_key:key,p_consent:key?'managed-recovery-v1':'disable-recovery-v1'});
+  return result===true;
 }
 export interface VaultArchive {v:number;archived_at:string}
 export async function listVaultArchives(userId:string):Promise<VaultArchive[]>{

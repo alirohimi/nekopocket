@@ -60,6 +60,9 @@ const cloudRef = vi.hoisted(() => ({
   ) => Promise<import('../src/security/vault').VaultCipher | undefined>),
   saves: [] as Array<{ userId: string; cipher: import('../src/security/vault').VaultCipher }>,
   archives: [] as Array<{ userId: string; cipher: import('../src/security/vault').VaultCipher }>,
+  managed: new Map<string,{generation:number,key:string}>(),
+  keyUnavailable:false,
+  beforeReplace:undefined as (()=>void)|undefined,
 }));
 
 vi.mock('../src/auth/AuthProvider', () => {
@@ -81,6 +84,7 @@ vi.mock('../src/auth/AuthProvider', () => {
       signIn: async () => undefined,
       signOut: async () => undefined,
       updateAccountPassword: async () => undefined,
+      verifyAccountPassword: async (password:string) => {if(password!==authRef.state.accountPassword)throw Error('Invalid login');},
       clearError: () => undefined,
       setAccountPassword: (val: string) =>
         authRef.set({ accountPassword: val || null }),
@@ -97,6 +101,7 @@ vi.mock('../src/services/cloudVault', () => ({
     return true;
   },
   replaceCloudVault: async (userId: string, expected: import('../src/security/vault').VaultCipher, cipher: import('../src/security/vault').VaultCipher) => {
+    cloudRef.beforeReplace?.();
     const row = await cloudRef.strict(userId);
     if (!row || row.iv !== expected.iv || row.v !== expected.v) return false;
     cloudRef.saves.push({ userId, cipher });
@@ -109,6 +114,23 @@ vi.mock('../src/services/cloudVault', () => ({
     cloudRef.archives.push({userId,cipher:row});
     cloudRef.saves.push({userId,cipher});
     cloudRef.strict=async id=>id===userId?cipher:undefined;
+    return true;
+  },
+  getManagedRecoveryKey: async (id:string,generation:number) => {
+    if(cloudRef.keyUnavailable)throw Error('Key service unavailable');
+    const k=cloudRef.managed.get(id);
+    if(!k||k.generation!==generation)throw Error('Managed recovery unavailable');
+    return k.key;
+  },
+  switchManagedRecovery: async (id:string,expected:import('../src/security/vault').VaultCipher,next:import('../src/security/vault').VaultCipher,key:string|null) => {
+    const prior=await cloudRef.strict(id);
+    if(!prior||prior.iv!==expected.iv||prior.v!==expected.v)return false;
+    if(key){
+      cloudRef.archives.push({userId:id,cipher:prior});
+      cloudRef.managed.set(id,{generation:next.v,key});
+    }else cloudRef.managed.delete(id);
+    cloudRef.saves.push({userId:id,cipher:next});
+    cloudRef.strict=async owner=>owner===id?next:undefined;
     return true;
   },
   deleteCloudVault: async () => undefined,
@@ -915,13 +937,11 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
     const other = await encryptVault({...emptyVault(), coachLog:[{id:'concurrent',role:'user',text:'Latest',at:123}]}, PASSWORD);
     cloudRef.saves = [];
     let latest = encrypted;
-    let reads = 0;
-    cloudRef.strict = async id => {
-      if (id!==user) return undefined;
-      reads++;
-      if (reads >= 4) latest = other;
-      return latest;
-    };
+    cloudRef.strict = async id => id===user?latest:undefined;
+    // Simulate the competing device at compare-and-swap, not at an arbitrary
+    // render-dependent read number.
+    cloudRef.beforeReplace=()=>{latest=other;};
+
     authRef.set({user:{id:user},accountPassword:next,accessToken:'fake-jwt',restoring:false});
     const storeRef=React.createRef<VaultStore|null>(); const container=document.createElement('div'); document.body.appendChild(container); const root=createRoot(container);
     try {
@@ -931,7 +951,7 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
       expect(cloudRef.saves).toHaveLength(0);
       expect(localStorage.getItem(key)).toBeNull();
       expect(storeRef.current!.status).toBe('locked');
-    } finally {await act(async()=>root.unmount());container.remove();localStorage.removeItem(key)}
+    } finally {cloudRef.beforeReplace=undefined;await act(async()=>root.unmount());container.remove();localStorage.removeItem(key)}
   });
 
   it('archives the exact locked ciphertext before opening a new vault with the authenticated password', async () => {
@@ -955,6 +975,65 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
       expect(localStorage.getItem(key)).toBe(next);
       expect((await decryptVault<{coachLog:{text:string}[]}>(cloudRef.archives[0].cipher,PASSWORD)).coachLog[0].text).toBe('Retained old data');
     } finally {await act(async()=>root.unmount());container.remove();localStorage.removeItem(key)}
+  });
+
+  it('enrolls explicitly, keeps the same data, and resets auth without persisting a managed key', async () => {
+    const user='synthetic-managed-enrollment', path='ofv:pass:'+user;
+    const original=await encryptVault({...emptyVault(),coachLog:[{id:'original',role:'user',text:'keep me',at:123}]},PASSWORD);
+    cloudRef.strict=async id=>id===user?original:undefined;
+    cloudRef.saves=[];cloudRef.archives=[];cloudRef.managed.clear();
+    authRef.set({user:{id:user},accountPassword:PASSWORD,accessToken:'fake-jwt',restoring:false});
+    const storeRef=React.createRef<VaultStore|null>(), container=document.createElement('div');document.body.append(container);let root=createRoot(container);
+    try{
+      await act(async()=>root.render(React.createElement(VaultProvider,null,React.createElement(Probe,{storeRef}))));
+      await waitFor(()=>storeRef.current?.status==='unlocked',6000,'private vault open');
+      expect(cloudRef.managed.size).toBe(0);
+      await act(async()=>{await storeRef.current!.setManagedRecovery(true)});
+      const binding=cloudRef.managed.get(user)!;
+      expect(binding.key).toMatch(/^[a-f0-9]{64}$/);
+      expect(binding.generation).toBe(original.v+1);
+      expect(cloudRef.archives[0].cipher).toEqual(original);
+      expect(localStorage.getItem(path)).toBeNull();
+      expect(storeRef.current?.managedRecovery).toBe(true);
+      expect(storeRef.current?.coachLog[0].text).toBe('keep me');
+      await act(async()=>root.unmount());root=createRoot(container);
+      authRef.set({user:{id:user},accountPassword:'new-login-password',accessToken:'fake-jwt'});
+      await act(async()=>root.render(React.createElement(VaultProvider,null,React.createElement(Probe,{storeRef}))));
+      await waitFor(()=>storeRef.current?.status==='unlocked',6000,'managed password reset');
+      expect(storeRef.current?.coachLog[0].text).toBe('keep me');
+      expect(localStorage.getItem(path)).toBeNull();
+      await act(async()=>root.unmount());root=createRoot(container);
+      authRef.set({user:{id:user},accountPassword:null,accessToken:'fake-jwt'});
+      await act(async()=>root.render(React.createElement(VaultProvider,null,React.createElement(Probe,{storeRef}))));
+      await waitFor(()=>storeRef.current?.status==='unlocked',6000,'restored managed session');
+      expect(storeRef.current?.coachLog[0].text).toBe('keep me');
+      await expect(storeRef.current!.setManagedRecovery(false)).rejects.toThrow(/sign in/i);
+      expect(cloudRef.managed.get(user)).toEqual(binding);
+      await act(async()=>authRef.set({accountPassword:'new-login-password'}));
+      await act(async()=>{await storeRef.current!.setManagedRecovery(false)});
+      expect(cloudRef.managed.has(user)).toBe(false);
+      const last=cloudRef.saves[cloudRef.saves.length-1]!.cipher;
+      expect(last.v).toBe(original.v+2);
+      expect(last.managedRecovery).toBe(false);
+      expect((await decryptVault<{coachLog:{text:string}[]}>(last,'new-login-password')).coachLog[0].text).toBe('keep me');
+    }finally{await act(async()=>root.unmount());container.remove();localStorage.removeItem(path);cloudRef.managed.clear();}
+  });
+  it('fails closed when managed key service is unavailable and never falls back to archive',async()=>{
+    const user='synthetic-managed-offline', path='ofv:pass:'+user, key='a'.repeat(64);
+    const cipher={...await encryptVault(emptyVault(),key),v:2,managedRecovery:true};
+    cloudRef.strict=async id=>id===user?cipher:undefined;cloudRef.saves=[];cloudRef.archives=[];
+    cloudRef.managed.set(user,{generation:2,key});cloudRef.keyUnavailable=true;
+    authRef.set({user:{id:user},accountPassword:'new-login-password',accessToken:'fake-jwt',restoring:false});
+    localStorage.removeItem(path);
+    const storeRef=React.createRef<VaultStore|null>();const container=document.createElement('div');document.body.append(container);const root=createRoot(container);
+    try{
+      await act(async()=>root.render(React.createElement(VaultProvider,null,React.createElement(Probe,{storeRef}))));
+      await waitFor(()=>storeRef.current?.status==='unavailable',6000,'managed key error');
+      expect(storeRef.current?.managedRecovery).toBe(true);
+      expect(cloudRef.saves).toHaveLength(0);
+      expect(cloudRef.archives).toHaveLength(0);
+      expect(localStorage.getItem(path)).toBeNull();
+    }finally{await act(async()=>root.unmount());container.remove();cloudRef.keyUnavailable=false;cloudRef.managed.clear();}
   });
 
 });

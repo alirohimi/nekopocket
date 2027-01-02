@@ -166,6 +166,7 @@ function Shell() {
     // or manual lock lands on the one-field password gate (VaultGate) below.
   }
 
+  if (store.recoverySwitching) return <div className="gate"><div className="panel" role="status"><span className="spinner"/><h1>Securing your account…</h1><p>Keep this page open while the encryption key is updated.</p></div></div>;
   if (store.status !== 'unlocked') return <VaultGate onReady={() => {}} />;
 
   const moreItem = (id: MoreTab) => MORE_ITEMS.find((i) => i.id === id)!;

@@ -17,6 +17,8 @@
 export interface VaultCipher {
   // base64 of: version | salt(16) | iv(12) | authTag(16) | body
   v: number;
+  /** Server-owned mode metadata; not a cryptographic secret. */
+  managedRecovery?: boolean;
   salt: string;
   iv: string;
   body: string;

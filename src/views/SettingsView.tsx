@@ -1,3 +1,4 @@
+import { ManagedRecoverySettings } from '../components/ManagedRecoverySettings';
 import { VaultArchives } from '../components/VaultArchives';
 import { NekoAiConnection } from '../components/NekoAiConnection';
 import { privateNekoAi, nekoAiClient } from '../services/nekoAiClient';
@@ -202,7 +203,7 @@ export function SettingsView() {
       setPwCurrent('');
       setPwNext('');
       setPwNext2('');
-      setPwMsg('Password changed. The vault was re-encrypted under the new key.');
+      setPwMsg(store.managedRecovery?'Password changed. Your recovery key and data are unchanged.':'Password changed. The vault was re-encrypted under the new key.');
     } catch (e) {
       setPwMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -272,7 +273,7 @@ export function SettingsView() {
                       {auth.user.user_metadata?.display_name
                         ? ` ${auth.user.user_metadata.display_name}'s`
                         : ''}{' '}
-                      account ({auth.user.email}). Only ciphertext is stored.
+                      account ({auth.user.email}). Financial records are stored encrypted.
                     </p>
                   </>
                 ) : (
@@ -329,6 +330,7 @@ export function SettingsView() {
               </p>
             </div>
 
+            {auth.cloudAvailable && auth.user && <ManagedRecoverySettings key={store.scope} enabled={store.managedRecovery} hasFreshPassword={!!auth.accountPassword} onChange={store.setManagedRecovery} onSignIn={()=>void auth.signOut('local')}/>}
             {auth.cloudAvailable && <VaultArchives scope={store.scope} key={store.scope}/>}
             <div className="card">
               <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Plan</h2>
@@ -357,9 +359,7 @@ export function SettingsView() {
               <div className="card">
                 <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Change Password</h2>
                 <p className="muted small">
-                  Your password is the vault key. Changing it re-encrypts the whole
-                  vault under the new key, so the two can never get out of sync.
-                  At least 6 characters, must differ from the current one.
+                  {store.managedRecovery?'Your data has a separate recovery key. Changing your password does not change your encrypted data.':'In private mode, changing your password also rotates your vault encryption key.'} At least 6 characters, must differ from the current one.
                 </p>
                 <label className="field"><span>Current password</span>
                   <input type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
@@ -436,7 +436,7 @@ export function SettingsView() {
             <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Vault encryption</h2>
             <p className="muted small" style={{ margin: 0 }}>
               NekoPocket encrypts vault records in your browser with AES-256-GCM before cloud storage.
-              The vault key is derived from your password.
+              {store.managedRecovery?'Automatic recovery is enabled. Your separate data key is protected by Supabase Vault and recoverable through your verified account.':'Private mode: the vault key is derived from your password.'}
             </p>
           </div>
 

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   unlock: vi.fn(),
   recover: vi.fn(),
   archive: vi.fn(),
+  managed:false,
   erase: vi.fn(),
   create: vi.fn(),
 }));
@@ -17,7 +18,7 @@ vi.mock('../src/auth/AuthProvider', () => ({
   useAuthStore: () => ({ resetAccountPassword: state.reset, signOut: state.signOut }),
 }));
 vi.mock('../src/store/store', () => ({
-  useVaultStore: () => ({ unlock: state.unlock, unlockWithAccountPassword: state.unlock, recoverVault: state.recover, archiveLockedVault: state.archive, eraseAll: state.erase, createVault: state.create }),
+  useVaultStore: () => ({ managedRecovery:state.managed, unlock: state.unlock, unlockWithAccountPassword: state.unlock, recoverVault: state.recover, archiveLockedVault: state.archive, eraseAll: state.erase, createVault: state.create }),
 }));
 
 beforeAll(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
@@ -39,6 +40,7 @@ describe('Password recovery preserves the existing vault', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    state.managed=false;
     state.unlock.mockResolvedValue('locked');
     state.recover.mockResolvedValue('unlocked');
     panel = document.createElement('div');
@@ -116,6 +118,21 @@ describe('Password recovery preserves the existing vault', () => {
     expect(state.archive).toHaveBeenCalledWith('synthetic-new-password');
     expect(state.erase).not.toHaveBeenCalled();
     expect(state.create).not.toHaveBeenCalled();
+  });
+
+  it('managed recovery resets with no previous-password or additional consent prompt',async()=>{
+    state.managed=true;state.unlock.mockResolvedValue('unlocked');
+    await act(async()=>root.render(createElement(RecoveryGate,{onDone:vi.fn()})));
+    expect(panel.textContent).toMatch(/Automatic recovery is enabled/);
+    expect(panel.querySelector('input[type=checkbox]')).toBeNull();
+    const inputs=panel.querySelectorAll<HTMLInputElement>('input[type=password]');
+    await fill(inputs[0],'new-login-password');await fill(inputs[1],'new-login-password');
+    expect(button('Set password').disabled).toBe(false);
+    await submit();
+    expect(state.reset).toHaveBeenCalledWith('new-login-password');
+    expect(state.unlock).toHaveBeenCalledWith('new-login-password');
+    expect(state.recover).not.toHaveBeenCalled();
+    expect(state.archive).not.toHaveBeenCalled();
   });
 
 });

@@ -93,7 +93,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
     e.preventDefault();
     setErr(null);
     if (busy) return;
-    if (!acceptedVaultRisk) {
+    if (!store.managedRecovery && !acceptedVaultRisk) {
       setErr('Confirm that you understand the effect on your old vault.');
       return;
     }
@@ -157,10 +157,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
           <div className="emblem"><IShield size={40} /></div>
           <h1>Set a new password</h1>
           <p id={warningId}>
-            <strong>A new password usually cannot unlock your old vault.</strong>{' '}
-            Resetting your password changes how you sign in. It does not erase
-            your data or change the key that encrypted it. If you can still
-            open your vault on another device, back it up there before continuing.
+            {store.managedRecovery?<><strong>Automatic recovery is enabled.</strong> Your new password changes how you sign in; your existing encrypted data can be opened through your verified account.</>:<><strong>A new password usually cannot unlock your old vault.</strong> Resetting your password changes how you sign in. It does not erase your data or change the key that encrypted it. If you can still open your vault on another device, back it up there before continuing.</>}
           </p>
           <form onSubmit={submit} noValidate>
             <label className="field">
@@ -184,7 +181,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
                 autoComplete="new-password"
               />
             </label>
-            <label className="recovery-ack">
+            {!store.managedRecovery&&<label className="recovery-ack">
               <input
                 type="checkbox"
                 checked={acceptedVaultRisk}
@@ -193,8 +190,8 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
                 disabled={busy}
               />
               <span>I understand that resetting my password may leave my old vault locked.</span>
-            </label>
-            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy || !acceptedVaultRisk} type="submit">
+            </label>}
+            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={busy || store.openingAccount || (!store.managedRecovery&&!acceptedVaultRisk)} type="submit">
               {busy ? 'Saving…' : 'Set password'}
             </button>
           </form>
@@ -255,7 +252,7 @@ export function RecoveryGate({ onDone }: { onDone: () => void }) {
         <div className="err" role="status">{err ?? ''}</div>
 
         <p className="muted small" style={{ marginTop: 14 }}>
-          <IShield size={13} /> The previous password is required to open data encrypted under it.
+          <IShield size={13} /> {store.managedRecovery?'Your data key remains protected in managed recovery.':'The previous password is required to open data encrypted under it.'}
         </p>
       </div>
     </div>

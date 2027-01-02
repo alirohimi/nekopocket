@@ -64,6 +64,7 @@ export interface AuthStore {
   signOut: (scope?: 'local' | 'global') => Promise<void>;
   /** Change the Supabase auth password (used by the vault-key migration). */
   updateAccountPassword: (current: string, next: string) => Promise<void>;
+  verifyAccountPassword:(current:string)=>Promise<void>;
   /**
    * Request a GoTrue password-recovery email. The recovery link lands back on
    * this app (origin + base path), where detectSessionInUrl completes the
@@ -268,12 +269,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearRecovery();
   }, [clearRecovery]);
 
+  const verifyAccountPassword=useCallback(async(current:string)=>{
+    const sb=getSupabase();if(!sb)throw Error('Cloud sync is not configured.');
+    const prior=(await sb.auth.getSession()).data.session;
+    if(!prior?.user.email||!current)throw Error('Sign in again.');
+    const {data,error}=await sb.auth.signInWithPassword({email:prior.user.email,password:current});
+    if(error||data.user?.id!==prior.user.id)throw Error('Current password is incorrect.');
+    setAccountPasswordState({userId:prior.user.id,value:current});
+  },[]);
+
   const updateAccountPassword = useCallback(
     async (current: string, next: string) => {
+      await verifyAccountPassword(current);
       const sb = getSupabase();
       if (!sb) throw new Error('Cloud sync is not configured.');
       const { data, error } = await sb.auth.updateUser({
-        password: next,
+        password: next, current_password:current,
       });
       if (error) {
         setLastError(error.message);
@@ -283,7 +294,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The new password becomes the active vault key.
       if (data.user) setAccountPasswordState({userId: data.user.id, value: next});
     },
-    [],
+    [verifyAccountPassword],
   );
 
   const resetPassword = useCallback(async (email: string) => {
@@ -343,13 +354,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       signOut,
       updateAccountPassword,
+      verifyAccountPassword,
       resetPassword,
       resetAccountPassword,
       pendingRecovery,
       clearRecovery,
       clearError,
     }),
-    [cloudAvailable, user, restoring, lastError, accountPassword, setAccountPassword, accessToken, signUp, signIn, signOut, updateAccountPassword, resetPassword, resetAccountPassword, pendingRecovery, clearRecovery, clearError],
+    [cloudAvailable, user, restoring, lastError, accountPassword, setAccountPassword, accessToken, signUp, signIn, signOut, updateAccountPassword, verifyAccountPassword, resetPassword, resetAccountPassword, pendingRecovery, clearRecovery, clearError],
   );
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;

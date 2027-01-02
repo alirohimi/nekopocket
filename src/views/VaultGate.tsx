@@ -20,7 +20,7 @@ import { ArchiveLockedVault } from '../components/ArchiveLockedVault';
 
 export function VaultGate({ onReady }: { onReady: () => void }) {
   const auth = useAuthStore();
-  const { status, error, openingAccount, unlock, recoverVault, archiveLockedVault, createVault } = useVaultStore();
+  const { status, error, openingAccount, managedRecovery, unlock, recoverVault, archiveLockedVault, createVault } = useVaultStore();
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -79,6 +79,9 @@ export function VaultGate({ onReady }: { onReady: () => void }) {
       <p>Securely loading your encrypted data.</p>
     </div></div>;
   }
+
+  // Managed accounts have no previous-password fallback, even on a failed key request.
+  if(managedRecovery)return <div className="gate"><div className="panel"><h1>Open your account</h1><p>Your recovery key is protected. Sign in again to reconnect securely.</p><button className="btn" onClick={()=>void auth.signOut('local')}>Sign in</button></div></div>;
 
   // A new account has no existing encrypted row. The store rechecks this
   // before creating a vault so password changes cannot overwrite old data.

@@ -69,7 +69,7 @@ import { LLMConfig } from '../ai/categorize';
 import { resolveLlmConfig } from '../ai/resolveLlm';
 import { makeEntitlements, DEFAULT_TIER, type Tier } from '../entitlements';
 import { useAuthStore } from '../auth/AuthProvider';
-import { fetchCloudVaultStrict, saveCloudVault, replaceCloudVault, archiveCloudVault, flushVaultKeepalive } from '../services/cloudVault';
+import { fetchCloudVaultStrict, saveCloudVault, replaceCloudVault, archiveCloudVault, getManagedRecoveryKey, switchManagedRecovery, flushVaultKeepalive } from '../services/cloudVault';
 import { classReferenceSymbol } from '../services';
 import {
   type LlmPolicyRow,
@@ -179,6 +179,9 @@ export interface VaultStore {
   recoverVault: (previous: string, next: string) => Promise<VaultStatus>;
   unlockWithAccountPassword: (password: string) => Promise<VaultStatus>;
   archiveLockedVault: (authenticatedPassword: string) => Promise<VaultStatus>;
+  managedRecovery:boolean;
+  recoverySwitching:boolean;
+  setManagedRecovery:(enabled:boolean)=>Promise<void>;
   lock: () => void;
   /**
    * Change the account password. The password doubles as the vault key:
@@ -421,6 +424,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const probeSettledRef = useRef(false);
   const [probeSettled, setProbeSettled] = useState(false);
   const [autoOpening, setAutoOpening] = useState(false);
+  const [managedRecovery,setManagedRecoveryState]=useState(false);
+  const [recoverySwitching,setRecoverySwitching]=useState(false);
+  const recoveryTransitionRef=useRef<{scope:string;pending:VaultBlob|null}|null>(null);
+  const manuallyLockedRef=useRef(false);
   // ---- admin / LLM-policy state (populated only for a signed-in cloud user;
   // ---- every read/write is RLS-gated server-side, see services/admin.ts) ----
   const [verifiedAdminScope, setVerifiedAdminScope] = useState<string | null>(null);
@@ -510,6 +517,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const cloudOn = cloudOnRef.current;
       const pass = passRef.current;
       const generation = cipherRef.current?.v ?? 1;
+      if(recoveryTransitionRef.current?.scope===scope){recoveryTransitionRef.current.pending=next;return;}
       if (!pass || !cloudOn) return; // unsigned-in scope: in-memory only
       chainRef.current = chainRef.current.then(
         async () => {
@@ -570,6 +578,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const cipher = cipherRef.current;
       // 'local' scope is the unsigned-in fallback; only a real cloud user has
       // a row to flush and a JWT to authenticate it with.
+      if (recoveryTransitionRef.current) return;
       if (!s.cloudOn || s.user === 'local' || !s.token || !cipher) return;
       flushVaultKeepalive(s.user, cipher, s.token);
     };
@@ -611,6 +620,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     let alive = true;
     // Reset any in-memory secrets for the previous scope.
     autoAttemptRef.current = null;
+    recoveryTransitionRef.current=null;
+    manuallyLockedRef.current=false;
+    setManagedRecoveryState(false);setRecoverySwitching(false);
     passRef.current = '';
     cipherRef.current = null;
     setVault(null);
@@ -625,9 +637,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     (async () => {
       // DB-only: a vault exists iff the signed-in user has a row.
       try {
-        const exists = cloudOn ? (await resolveCipher()) != null : false;
+        const existing = cloudOn ? await resolveCipher() : undefined;
         if (!alive) return;
-        setStatus(exists ? 'locked' : 'creating');
+        setManagedRecoveryState(existing?.managedRecovery===true);
+        setStatus(existing ? 'locked' : 'creating');
       } catch (e) {
         // The DB was unreachable (network / PostgREST down). That is NOT a
         // first run: landing on 'creating' would let the auto-create effect
@@ -673,12 +686,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     async (cipher: VaultCipher, password: string): Promise<VaultBlob> => {
       const raw = await decryptVault<VaultBlob>(cipher, password);
       const { blob, changed } = healVault(raw);
+      if(!aliveRef.current||scopeRef.current!==scope)throw Error('Account changed.');
       if (changed && cloudOn) {
         const cleaned = { ...blob, updatedAt: Date.now() };
         try {
-          const c2 = { ...(await encryptVault(cleaned, password)), v: cipher.v };
+          const c2 = { ...(await encryptVault(cleaned, password)), v: cipher.v, managedRecovery:cipher.managedRecovery };
+          if(!aliveRef.current||scopeRef.current!==scope)throw Error('Account changed.');
           cipherRef.current = c2;
           const ok = await saveCloudVault(scope, c2);
+          if(!aliveRef.current||scopeRef.current!==scope)throw Error('Account changed.');
           if (ok) {
             setSyncState('synced');
             setError(null);
@@ -687,6 +703,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
             setError('Healed some stored data, but syncing the repair failed — retry from the banner.');
           }
         } catch {
+          if(!aliveRef.current||scopeRef.current!==scope)throw Error('Account changed.');
           // Keep the healed in-memory copy; the cipher stays corrupt until
           // the next normal write (which re-encrypts the healed blob).
           cipherRef.current = cipher;
@@ -718,6 +735,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           setError(e instanceof Error ? e.message : 'Could not reach your data store.');
           setStatus('unavailable');
           return;
+        }
+        if (existing?.managedRecovery) {
+          setManagedRecoveryState(true);setError('Account data changed. Sign in again.');setStatus('unavailable');return;
         }
         if (existing) {
           // A vault row exists: this is a returning user, not first run.
@@ -761,31 +781,43 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       try {
         cipher = await resolveCipher();
       } catch (e) {
+        if(!aliveRef.current||scopeRef.current!==scope)return 'locked';
         // The DB was unreachable (network / PostgREST down). Not a wrong-
         // password case — 'unavailable' shows a retry screen instead.
         setError(e instanceof Error ? e.message : 'Could not reach your data store.');
         setStatus('unavailable');
         return 'unavailable';
       }
+      if(!aliveRef.current||scopeRef.current!==scope||manuallyLockedRef.current)return 'locked';
       if (!cipher) {
         // No vault row yet: the caller (App) sees 'creating' and auto-
         // creates a fresh vault under this password.
         setStatus('creating');
         return 'creating';
       }
+      const managed=cipher.managedRecovery===true;
+      setManagedRecoveryState(managed);
       try {
-        const v = await decryptAndHeal(cipher, password);
-        if (!aliveRef.current || scopeRef.current !== scope) return 'locked';
-        passRef.current = password;
+        const key=managed ? await getManagedRecoveryKey(scope,cipher.v):password;
+        if(!aliveRef.current||scopeRef.current!==scope||manuallyLockedRef.current)return 'locked';
+        const v = await decryptAndHeal(cipher, key);
+        if (!aliveRef.current || scopeRef.current !== scope||manuallyLockedRef.current) return 'locked';
+        passRef.current = key;
         setVault(v);
         setStatus('unlocked');
-        // Persist the per-user device handle so a subsequent page refresh
-        // auto-reopens without re-asking. Revoked on manual lock / sign-out.
         if (cloudOn && scope !== 'local') {
-          try { localStorage.setItem(`ofv:pass:${scope}`, password); } catch { /* ignore */ }
+          try {
+            if(managed)localStorage.removeItem(`ofv:pass:${scope}`);
+            else localStorage.setItem(`ofv:pass:${scope}`,password);
+          } catch { /* ignore */ }
         }
         return 'unlocked';
       } catch {
+        if(!aliveRef.current||scopeRef.current!==scope)return 'locked';
+        if(managed){
+          setError('Automatic recovery is temporarily unavailable. Your encrypted data is unchanged. Retry after signing in.');
+          setStatus('unavailable');return 'unavailable';
+        }
         setError('Wrong password. Your data stays encrypted until you type it right.');
         setStatus('locked');
         return 'locked';
@@ -803,7 +835,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try {
       await chainRef.current;
       original = await resolveCipher();
-      if (!original || !aliveRef.current || scopeRef.current !== scope) {
+      if (!original || original.managedRecovery || !aliveRef.current || scopeRef.current !== scope) {
         setError('Could not verify your existing vault. No data was changed.');
         return 'unavailable';
       }
@@ -851,7 +883,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try{
       await chainRef.current;
       const original=await resolveCipher();
-      if(!original||!aliveRef.current||scopeRef.current!==scope)return 'unavailable';
+      if(!original||original.managedRecovery||!aliveRef.current||scopeRef.current!==scope)return 'unavailable';
       // If a concurrent recovery already made the password work, keep the data.
       try{await decryptVault(original,password);return await unlock(password);}catch{/* old key still unavailable */}
       const fresh=emptyVault();
@@ -871,6 +903,47 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
   },[auth.accountPassword,cloudOn,scope,status,resolveCipher,unlock]);
 
+  const setManagedRecovery=useCallback(async(enabled:boolean)=>{
+    if(!cloudOn||status!=='unlocked'||!passRef.current||!cipherRef.current||recoveryTransitionRef.current)throw Error('Unlock and sync your vault first.');
+    if(managedRecovery===enabled)return;
+    const password=auth.accountPassword;
+    if(!enabled&&!password)throw Error('Sign in again before disabling automatic recovery.');
+    const oldKey=passRef.current;
+    const transition={scope,pending:null as VaultBlob|null};
+    recoveryTransitionRef.current=transition;setRecoverySwitching(true);
+    let attemptedWrite=false, completed=false;
+    try{
+      await chainRef.current;
+      if(!aliveRef.current||scopeRef.current!==scope||passRef.current!==oldKey)throw Error('Account changed.');
+      const original=await resolveCipher();
+      if(!original||original.v!==cipherRef.current?.v||original.iv!==cipherRef.current?.iv||!!original.managedRecovery!==managedRecovery)throw Error('Your vault changed elsewhere. Sign in again before retrying.');
+      // Verify the private-mode password against Auth before using it as a new data key.
+      if(!enabled)await auth.verifyAccountPassword(password!);
+      const raw=await decryptVault<VaultBlob>(original,oldKey);
+      const key=enabled?Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join(''):password!;
+      const next={...(await encryptVault(raw,key)),v:original.v+1,managedRecovery:enabled};
+      if(!aliveRef.current||scopeRef.current!==scope||passRef.current!==oldKey)throw Error('Account changed.');
+      attemptedWrite=true;
+      if(!await switchManagedRecovery(scope,original,next,enabled?key:null))throw Error('Your vault changed. Sign in again and retry.');
+      if(!aliveRef.current||scopeRef.current!==scope)return;
+      // Re-read confirmed ciphertext before replacing the live key/handle.
+      const confirmed=await resolveCipher();
+      if(!aliveRef.current||scopeRef.current!==scope||passRef.current!==oldKey)return;
+      if(!confirmed||confirmed.v!==next.v||confirmed.iv!==next.iv||confirmed.managedRecovery!==enabled)throw Error('Could not verify the recovery update. Sign in again.');
+      passRef.current=key;cipherRef.current=confirmed;setManagedRecoveryState(enabled);
+      try{if(enabled)localStorage.removeItem(`ofv:pass:${scope}`);else localStorage.setItem(`ofv:pass:${scope}`,key)}catch{/* ignore */}
+      setSyncState('synced');setError(null);completed=true;
+    }catch{
+      if(aliveRef.current&&scopeRef.current===scope&&attemptedWrite){setError('Could not confirm recovery change. Your data remains encrypted. Sign in again.');setStatus('unavailable');}
+      throw Error(attemptedWrite?'Could not confirm recovery change. Sign in again.':'Recovery settings not changed. Sign in again and retry.');
+    }finally{
+      if(recoveryTransitionRef.current===transition){
+        recoveryTransitionRef.current=null;setRecoverySwitching(false);
+        if(completed&&scopeRef.current===scope&&transition.pending)void persist(transition.pending);
+      }
+    }
+  },[auth,cloudOn,scope,status,managedRecovery,resolveCipher,persist]);
+
   const unlockWithAccountPassword = useCallback(async (password: string): Promise<VaultStatus> => {
     const result = await unlock(password);
     if (result !== 'locked' || !cloudOn || scopeRef.current !== scope) return result;
@@ -881,6 +954,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [unlock, recoverVault, cloudOn, scope]);
 
   const lock = useCallback(() => {
+    manuallyLockedRef.current=managedRecovery;
     autoAttemptRef.current = null;
     setVault(null);
     passRef.current = '';
@@ -895,7 +969,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     if (cloudOn && scope !== 'local') {
       try { localStorage.removeItem(`ofv:pass:${scope}`); } catch { /* ignore */ }
     }
-  }, [auth, cloudOn, scope]);
+    if(managedRecovery)void auth.signOut('local').catch(()=>setError('Sign out to reopen your vault.'));
+  }, [auth, cloudOn, scope,managedRecovery]);
 
   // ---- single-credential auto flow: account password == vault key ----
   // A fresh sign-in stores the password in auth (pp). First run (no DB row
@@ -920,24 +995,24 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try { return localStorage.getItem(`ofv:pass:${scope}`); } catch { return null; }
   })();
   useEffect(() => {
-    if (!probeSettledRef.current || !auth.user || auth.pendingRecovery) return;
+    if (!probeSettledRef.current || !auth.user || auth.pendingRecovery || manuallyLockedRef.current) return;
     // Let recovery own reconciliation. Ordinary sign-in can still use the
     // password, but only a successful unlock/create may persist a device key.
-    const key = pp || (status === 'locked' ? deviceHandle : null);
+    const key = status==='locked'&&managedRecovery ? (auth.accessToken?'managed-session':null) : pp || (status === 'locked' ? deviceHandle : null);
     if (!key) return;
     if (status !== 'locked' && status !== 'creating') return;
     if (autoAttemptRef.current?.scope === scope && autoAttemptRef.current.key === key) return;
     autoAttemptRef.current = { scope, key };
     setAutoOpening(true);
     const work = status === 'locked'
-      ? (pp ? unlockWithAccountPassword(key) : unlock(key))
+      ? (managedRecovery?unlock(''):(pp ? unlockWithAccountPassword(key) : unlock(key)))
       : createVault(key);
     void work.catch(() => {
       if (aliveRef.current && scopeRef.current === scope) setError('Could not open your account. Please retry.');
     }).finally(() => {
       if (aliveRef.current && scopeRef.current === scope) setAutoOpening(false);
     });
-  }, [probeSettled, pp, deviceHandle, auth.user, auth.pendingRecovery, status, unlock, unlockWithAccountPassword, createVault, scope]);
+  }, [probeSettled, pp, deviceHandle, auth.user, auth.pendingRecovery,auth.accessToken,managedRecovery,status, unlock, unlockWithAccountPassword, createVault, scope]);
 
   /** Change login password and rotate the encrypted key, preserving the old
    * key until cloud reconciliation succeeds. Never claim rollback if it
@@ -950,6 +1025,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const original = await resolveCipher();
     if (!original || original.iv !== cipherRef.current?.iv || original.v !== cipherRef.current?.v)
       throw new Error('Your vault changed on another device. Sync or reopen before changing the password.');
+    if(original.managedRecovery){
+      await auth.updateAccountPassword(current,next);
+      return;
+    }
     try { await decryptVault<VaultBlob>(original, current); }
     catch { throw new Error('Current password is wrong.'); }
     if (scopeRef.current !== scope) throw new Error('Account changed.');
@@ -1026,7 +1105,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const syncNativeCapture=useCallback(async()=>{
     const expected=scopeRef.current;
     const pairings=vaultRef.current?.nativeCapturePairings?.filter(p=>p.registered)??[];
-    if(!pairings.length||!nativeCaptureEnabled()||!passRef.current||nativeBusyRef.current)return;
+    if(!pairings.length||!nativeCaptureEnabled()||!passRef.current||nativeBusyRef.current||recoveryTransitionRef.current)return;
     nativeBusyRef.current=true;
     try{
       for(const mode of ['live','test'] as const){
@@ -1036,7 +1115,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if(scopeRef.current!==expected||!passRef.current)return;
       const decrypted=await decryptNativeCaptures(remote.envelopes,pairings.filter(p=>pairingMode(p)===mode));
       if(scopeRef.current!==expected||!passRef.current)return;
-      if(!decrypted.length)continue;
+      if(!decrypted.length||recoveryTransitionRef.current)continue;
       // Existing capture import writes to encrypted vault. Read back before ack;
       // a missed save leaves the opaque event in the queue for a later retry.
       importCaptureEvents(decrypted.map(x=>x.event));
@@ -2267,6 +2346,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     recoverVault,
     unlockWithAccountPassword,
     archiveLockedVault,
+    managedRecovery,recoverySwitching,setManagedRecovery,
     lock,
     changePassword,
     vault,

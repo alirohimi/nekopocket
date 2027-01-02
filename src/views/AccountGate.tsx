@@ -103,8 +103,7 @@ export function AccountGate() {
         <h1>{mode === 'signin' ? 'Sign in to NekoPocket' : 'Create an account'}</h1>
         <p>
           Each account syncs its own <em>encrypted</em> vault across devices.
-          Your password doubles as the vault key: data is decrypted only on-device,
-          and the synced vault is stored as ciphertext. Natural AI can share relevant financial summaries and your messages with your configured AI provider after a one-time privacy choice.
+          In private mode your password protects your vault. Optional automatic recovery stores a protected data key after your consent. Vault records are encrypted in your browser before syncing. Natural AI can share relevant financial summaries and your messages with your configured AI provider after a one-time privacy choice.
         </p>
 
         {notice && (
